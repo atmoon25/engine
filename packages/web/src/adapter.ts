@@ -1,0 +1,325 @@
+import type {
+  CameraIntent, ColorRGBA, DrawingEngine, LayerId, NormalizedInputEvent,
+  PointerType, StrokeId, ToolMode,
+} from '@drawtopia/engine-core'
+import { CoordinateMapper } from './normalize/coordinates.js'
+import {
+  normalizeBeginEvent, normalizeCancelEvent, normalizeEndEvent, normalizeMoveEvent,
+} from './normalize/pointer-event.js'
+import { computeContactRadius } from './normalize/contact-radius.js'
+import { RAFBatcher } from './batching/raf-batcher.js'
+import {
+  type TouchRoutingPolicy, standardPolicy,
+} from './policy/touch-routing.js'
+import {
+  type PalmRejectionPolicy, noneRejection,
+} from './policy/palm-rejection.js'
+import { TwoFingerGesture } from './gestures/two-finger-gesture.js'
+import { WheelGesture } from './gestures/wheel-gesture.js'
+import { capturePointer, releasePointer } from './pointer-capture.js'
+import { CanvasResizeObserver } from './resize/observer.js'
+
+export type WebInputAdapterOptions = {
+  readonly canvas: HTMLCanvasElement
+  readonly engine: DrawingEngine
+  readonly defaultBrushId: string
+  readonly getStrokeColor?: () => ColorRGBA
+  readonly getToolMode?: () => ToolMode
+  readonly getActiveLayerId?: () => LayerId | null
+  /** Optional per-stroke brush override — called on beginStroke. */
+  readonly getBrushId?: () => string
+  readonly touchRouting?: TouchRoutingPolicy
+  readonly palmRejection?: PalmRejectionPolicy
+  readonly observeResize?: boolean
+}
+
+export type WebInputAdapter = {
+  dispose(): void
+  setTouchRoutingPolicy(p: TouchRoutingPolicy): void
+  setPalmRejectionPolicy(p: PalmRejectionPolicy): void
+  invalidateLayout(): void
+}
+
+export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInputAdapter => {
+  const { canvas, engine, defaultBrushId } = options
+  let touchPolicy = options.touchRouting ?? standardPolicy()
+  let palmPolicy = options.palmRejection ?? noneRejection()
+  const mapper = new CoordinateMapper(canvas)
+
+  // Active strokes are keyed by browser pointer id.
+  const activeStrokes = new Map<number, StrokeId>()
+  const activePointers = new Map<number, PointerType>()
+  // Last-known client position per pointer. Used when promoting an in-flight
+  // touch draw into a gesture: we need a last position to seed the gesture.
+  const lastClient = new Map<number, { x: number; y: number }>()
+  let stylusActive = false
+
+  // Keep the coordinate mapper synced with engine viewport state so that
+  // samples taken mid-stroke (while another pointer drives a gesture, or the
+  // host applies a camera change) convert to document space correctly.
+  const syncTransform = () => { mapper.update(asTransform(engine)) }
+  syncTransform()
+
+  const sink = (event: NormalizedInputEvent) => {
+    if (event.kind === 'begin') {
+      // Stroke begin happens in the pointer-down path, not here. The batcher
+      // never emits a synthetic begin.
+      return
+    }
+    if (event.kind === 'cancel') {
+      const sid = activeStrokes.get(event.pointerId)
+      if (sid) {
+        engine.cancelStroke(sid)
+        activeStrokes.delete(event.pointerId)
+      }
+      return
+    }
+    if (event.kind === 'end') {
+      const sid = activeStrokes.get(event.sample.pointerId)
+      if (sid) {
+        engine.finalizeStroke(sid, event)
+        activeStrokes.delete(event.sample.pointerId)
+      }
+      return
+    }
+    // move — batcher guarantees all samples share one pointerId
+    const samples = event.samples
+    if (samples.length === 0) return
+    const first = samples[0]
+    if (!first) return
+    const sid = activeStrokes.get(first.pointerId)
+    if (!sid) return
+    engine.appendInput(sid, event)
+  }
+
+  // Caps per-pointer queue growth so a runaway input device can't balloon memory.
+  const batcher = new RAFBatcher(sink, { maxBucketSize: 512 })
+
+  const gestureEmit = (intent: CameraIntent) => {
+    engine.applyCameraIntent(intent)
+  }
+  const gesture = new TwoFingerGesture(gestureEmit)
+  const wheel = new WheelGesture(gestureEmit)
+
+  // Cancel any draw stroke in flight for a pointer id — used by both the
+  // pen-preempts-touch path and the gesture-preempts-touch path below.
+  const cancelActiveDrawStroke = (pid: number): boolean => {
+    const sid = activeStrokes.get(pid)
+    if (!sid) return false
+    batcher.discardPointer(pid)
+    engine.cancelStroke(sid)
+    activeStrokes.delete(pid)
+    releasePointer(canvas, pid)
+    return true
+  }
+
+  const onPointerDown = (event: PointerEvent) => {
+    syncTransform()
+    lastClient.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    // If a stale stroke exists for this pointer id (missed up/cancel), tear
+    // it down before starting a new one — drivers sometimes recycle ids.
+    cancelActiveDrawStroke(event.pointerId)
+    activePointers.set(event.pointerId, mapType(event.pointerType))
+    if (event.pointerType === 'pen') stylusActive = true
+    // A pen going down while touches are drawing pre-empts those touches —
+    // the user clearly switched tools. Cancel in-flight touch strokes so they
+    // don't draw alongside the pen.
+    if (event.pointerType === 'pen') {
+      for (const [pid, pt] of activePointers) {
+        if (pid === event.pointerId) continue
+        if (pt !== 'touch') continue
+        cancelActiveDrawStroke(pid)
+      }
+    }
+    // Stylus priority applies universally: once a pen is down, any touch is
+    // ignored outright (before routing), so palm contacts can't drive gestures
+    // or palm-rejection policies that expose a small radius.
+    if (event.pointerType === 'touch' && stylusActive) {
+      activePointers.delete(event.pointerId)
+      lastClient.delete(event.pointerId)
+      return
+    }
+    const radius = computeContactRadius(event)
+    const palm = palmPolicy.evaluate({
+      pointerType: mapType(event.pointerType),
+      ...(radius !== undefined ? { contactRadius: radius } : {}),
+      stylusActive,
+    })
+    if (palm === 'reject') {
+      activePointers.delete(event.pointerId)
+      lastClient.delete(event.pointerId)
+      return
+    }
+    const route = touchPolicy.route({
+      pointerType: mapType(event.pointerType),
+      activePointers: activePointers.size,
+      isPrimary: event.isPrimary,
+    })
+    if (route === 'ignore') {
+      activePointers.delete(event.pointerId)
+      lastClient.delete(event.pointerId)
+      return
+    }
+    if (route === 'gesture') {
+      // Promoting to gesture: if any touch pointer is currently mid-draw,
+      // cancel its stroke and fold that pointer into the gesture using its
+      // last-known position. Without this, a single-finger draw would keep
+      // drawing while only the new pointer sits in the gesture's 2-finger map,
+      // which never fires.
+      for (const [pid, pt] of activePointers) {
+        if (pid === event.pointerId) continue
+        if (pt !== 'touch') continue
+        if (!activeStrokes.has(pid)) continue
+        cancelActiveDrawStroke(pid)
+        const last = lastClient.get(pid)
+        if (last) gesture.pointerDown(pid, last.x, last.y)
+      }
+      gesture.pointerDown(event.pointerId, event.clientX, event.clientY)
+      capturePointer(canvas, event.pointerId)
+      return
+    }
+    const layerId = options.getActiveLayerId?.() ?? engine.getSnapshot()?.activeLayerId ?? null
+    if (!layerId) return
+    const begin = normalizeBeginEvent(event, mapper)
+    const result = engine.beginStroke({
+      brushId: options.getBrushId?.() ?? defaultBrushId,
+      color: options.getStrokeColor?.() ?? { r: 0, g: 0, b: 0, a: 1 },
+      toolMode: options.getToolMode?.() ?? 'draw',
+      layerId,
+    }, begin)
+    if (!result.ok) return
+    activeStrokes.set(event.pointerId, result.value.strokeId)
+    capturePointer(canvas, event.pointerId)
+  }
+
+  const onPointerMove = (event: PointerEvent) => {
+    lastClient.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (gesture.activeCount() >= 1 && !activeStrokes.has(event.pointerId)) {
+      gesture.pointerMove(event.pointerId, event.clientX, event.clientY)
+      return
+    }
+    if (!activeStrokes.has(event.pointerId)) return
+    // Viewport may have shifted since pointerdown — refresh the inverse so
+    // move samples convert against the current camera.
+    syncTransform()
+    batcher.push(normalizeMoveEvent(event, mapper))
+  }
+
+  const onPointerUp = (event: PointerEvent) => {
+    activePointers.delete(event.pointerId)
+    lastClient.delete(event.pointerId)
+    if (event.pointerType === 'pen') stylusActive = hasAnyPen()
+    if (gesture.activeCount() >= 1 && !activeStrokes.has(event.pointerId)) {
+      gesture.pointerUp(event.pointerId)
+      releasePointer(canvas, event.pointerId)
+      return
+    }
+    if (activeStrokes.has(event.pointerId)) {
+      batcher.flush()
+      syncTransform()
+      sink(normalizeEndEvent(event, mapper))
+      releasePointer(canvas, event.pointerId)
+    } else {
+      // Orphan up (no prior down, or already cleaned up). Release capture
+      // defensively so we don't leak a pointer capture lease on the canvas.
+      releasePointer(canvas, event.pointerId)
+    }
+  }
+
+  const onPointerCancel = (event: PointerEvent) => {
+    activePointers.delete(event.pointerId)
+    lastClient.delete(event.pointerId)
+    if (event.pointerType === 'pen') stylusActive = hasAnyPen()
+    if (gesture.activeCount() >= 1 && !activeStrokes.has(event.pointerId)) {
+      gesture.pointerUp(event.pointerId)
+      releasePointer(canvas, event.pointerId)
+      return
+    }
+    if (activeStrokes.has(event.pointerId)) {
+      // Any queued moves for this pointer are now meaningless; drop them
+      // before cancelling so the engine doesn't see samples after cancel.
+      // `sink(cancel)` cleans up activeStrokes internally.
+      batcher.discardPointer(event.pointerId)
+      sink(normalizeCancelEvent(event))
+      releasePointer(canvas, event.pointerId)
+    } else {
+      releasePointer(canvas, event.pointerId)
+    }
+  }
+
+  const hasAnyPen = (): boolean => {
+    for (const pt of activePointers.values()) if (pt === 'pen') return true
+    return false
+  }
+
+  const onWheel = (event: WheelEvent) => {
+    event.preventDefault()
+    const rect = canvas.getBoundingClientRect()
+    wheel.handle(event, { x: (event.clientX - rect.left), y: (event.clientY - rect.top) })
+  }
+
+  canvas.addEventListener('pointerdown', onPointerDown)
+  canvas.addEventListener('pointermove', onPointerMove)
+  canvas.addEventListener('pointerup', onPointerUp)
+  canvas.addEventListener('pointercancel', onPointerCancel)
+  canvas.addEventListener('wheel', onWheel, { passive: false })
+
+  let resize: CanvasResizeObserver | null = null
+  if (options.observeResize !== false) {
+    resize = new CanvasResizeObserver(canvas, ({ width, height, dpr }) => {
+      engine.setViewportSize({ width, height }, dpr)
+    })
+  }
+
+  return {
+    dispose() {
+      canvas.removeEventListener('pointerdown', onPointerDown)
+      canvas.removeEventListener('pointermove', onPointerMove)
+      canvas.removeEventListener('pointerup', onPointerUp)
+      canvas.removeEventListener('pointercancel', onPointerCancel)
+      canvas.removeEventListener('wheel', onWheel as EventListener)
+      batcher.dispose()
+      gesture.reset()
+      resize?.dispose()
+      for (const [pid, sid] of activeStrokes) {
+        engine.cancelStroke(sid)
+        releasePointer(canvas, pid)
+      }
+      activeStrokes.clear()
+      activePointers.clear()
+      lastClient.clear()
+    },
+    setTouchRoutingPolicy(p: TouchRoutingPolicy) { touchPolicy = p },
+    setPalmRejectionPolicy(p: PalmRejectionPolicy) { palmPolicy = p },
+    invalidateLayout() { mapper.recomputeRect() },
+  }
+}
+
+const mapType = (raw: string): PointerType => {
+  switch (raw) {
+    case 'mouse': return 'mouse'
+    case 'pen': return 'pen'
+    case 'touch': return 'touch'
+    default: return 'unknown'
+  }
+}
+
+const asTransform = (engine: DrawingEngine) => {
+  const state = engine.getViewport()
+  // Build a forward-only matrix from state — the mapper only uses the inverse.
+  const c = Math.cos(state.rotation), s = Math.sin(state.rotation), k = state.scale
+  const matrix = {
+    a: c * k, b: s * k, c: -s * k, d: c * k,
+    tx: state.translation.x, ty: state.translation.y,
+  }
+  const det = matrix.a * matrix.d - matrix.b * matrix.c
+  const inv = det === 0 ? { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } : {
+    a: matrix.d / det,
+    b: -matrix.b / det,
+    c: -matrix.c / det,
+    d: matrix.a / det,
+    tx: (matrix.c * matrix.ty - matrix.d * matrix.tx) / det,
+    ty: (matrix.b * matrix.tx - matrix.a * matrix.ty) / det,
+  }
+  return { matrix, inverse: inv }
+}

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+    <title>Drawtopia Engine Demo</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; font-family: system-ui, sans-serif; height: 100vh; display: flex; flex-direction: column; background: #1a1a1a; color: #eaeaea; overflow: hidden; }
+      header { padding: 8px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #222; border-bottom: 1px solid #333; }
+      header button, header label { background: #333; color: #eaeaea; border: 1px solid #444; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+      header button:hover { background: #444; }
+      header button.active { background: #2563eb; border-color: #3b82f6; }
+      header input[type="color"] { width: 32px; height: 28px; padding: 0; background: transparent; border: 1px solid #444; border-radius: 6px; }
+      header input[type="range"] { vertical-align: middle; width: 110px; }
+      header select { background: #2a2a2a; color: #eaeaea; border: 1px solid #444; border-radius: 6px; padding: 4px 6px; font-size: 13px; }
+      header .slider { display: inline-flex; align-items: center; gap: 6px; background: #2a2a2a; border: 1px solid #444; border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+      header .slider span.val { display: inline-block; min-width: 28px; text-align: right; color: #9ca3af; font-variant-numeric: tabular-nums; }
+      header .brush-active { background: #1f2937; border: 1px solid #374151; padding: 4px 10px; border-radius: 6px; font-size: 12px; color: #93c5fd; }
+      main { flex: 1; position: relative; }
+      canvas#stage { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; background: #ffffff; display: block; }
+      canvas#fx-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; display: block; }
+      canvas#overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; display: block; }
+      header label.toggle { background: #2a2a2a; user-select: none; }
+      header label.toggle input { margin-right: 6px; }
+      header .tier { font-size: 12px; color: #888; padding-left: 8px; }
+      footer { padding: 6px 12px; font-size: 12px; color: #888; background: #222; border-top: 1px solid #333; }
+
+      /* Brush settings panel */
+      .panel-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; z-index: 100; }
+      .panel-backdrop.open { display: block; }
+      .panel { position: fixed; top: 4vh; left: 4vw; right: 4vw; bottom: 4vh; background: #1f2937; border: 1px solid #374151; border-radius: 12px; box-shadow: 0 30px 80px rgba(0,0,0,0.6); z-index: 101; display: none; flex-direction: column; overflow: hidden; }
+      .panel.open { display: flex; }
+      .panel-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid #374151; }
+      .panel-header h2 { margin: 0; font-size: 18px; color: #f3f4f6; }
+      .panel-header .close { background: #374151; border: none; color: #f3f4f6; padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+      .panel-header .close:hover { background: #4b5563; }
+      .panel-body { display: grid; grid-template-columns: 1fr 1fr; gap: 0; flex: 1; min-height: 0; }
+      .panel-controls { padding: 16px 20px; overflow-y: auto; border-right: 1px solid #374151; }
+      .panel-preview { display: flex; flex-direction: column; padding: 16px 20px; }
+      .panel-preview h3 { margin: 0 0 8px 0; font-size: 14px; color: #d1d5db; }
+      .panel-preview .preview-stage { flex: 1; min-height: 0; background: #ffffff; border-radius: 8px; border: 1px solid #374151; position: relative; overflow: hidden; }
+      .panel-preview .preview-stage canvas { width: 100%; height: 100%; display: block; }
+      .panel-preview .preview-actions { margin-top: 8px; display: flex; gap: 8px; }
+      .panel-preview .preview-actions button { background: #374151; border: none; color: #f3f4f6; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+      .panel-preview .preview-actions button:hover { background: #4b5563; }
+
+      .control-group { margin-bottom: 22px; }
+      .control-group h3 { margin: 0 0 8px 0; font-size: 13px; color: #93c5fd; text-transform: uppercase; letter-spacing: 0.04em; }
+      .control-row { display: grid; grid-template-columns: 130px 1fr 50px; gap: 10px; align-items: center; padding: 4px 0; }
+      .control-row label { font-size: 13px; color: #d1d5db; }
+      .control-row input[type="range"] { width: 100%; }
+      .control-row .val { font-size: 12px; color: #9ca3af; text-align: right; font-variant-numeric: tabular-nums; }
+      .control-row.toggle-row { grid-template-columns: 130px auto 1fr; gap: 10px; }
+      .control-row.toggle-row input[type="checkbox"] { width: 18px; height: 18px; }
+      .panel-footer { padding: 12px 20px; border-top: 1px solid #374151; display: flex; gap: 10px; justify-content: flex-end; }
+      .panel-footer button { background: #374151; border: none; color: #f3f4f6; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+      .panel-footer button.primary { background: #2563eb; }
+      .panel-footer button:hover { background: #4b5563; }
+      .panel-footer button.primary:hover { background: #3b82f6; }
+
+      /* Diagnostics overlay */
+      #diagnostics-panel {
+        position: absolute; top: 8px; right: 8px; background: rgba(17, 24, 39, 0.88);
+        color: #e5e7eb; border: 1px solid #374151; border-radius: 6px;
+        padding: 8px 12px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        min-width: 210px; z-index: 50; pointer-events: none; line-height: 1.5;
+      }
+      #diagnostics-panel .diag-row { display: flex; justify-content: space-between; gap: 12px; }
+      #diagnostics-panel b { color: #93c5fd; font-weight: 600; font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <button data-tool="draw" id="btn-pencil">Draw</button>
+      <button data-tool="erase" id="btn-eraser">Eraser</button>
+      <button id="btn-undo" title="⌘/Ctrl+Z">Undo</button>
+      <button id="btn-redo" title="⇧⌘/Ctrl+Z">Redo</button>
+      <button id="btn-clear">Clear</button>
+      <label>
+        Color
+        <input id="color-picker" type="color" value="#222222" />
+      </label>
+      <label>
+        Brush
+        <select id="brush-select">
+          <option value="preset-pencil" selected>Pencil</option>
+          <option value="preset-marker">Marker</option>
+          <option value="preset-crayon">Crayon</option>
+          <option value="preset-watercolor">Watercolor</option>
+        </select>
+      </label>
+      <span class="slider">Size <input id="size-slider" type="range" min="1" max="100" value="14" /><span class="val" id="size-val">14</span></span>
+      <span class="slider">Opacity <input id="opacity-slider" type="range" min="5" max="100" value="100" /><span class="val" id="opacity-val">100%</span></span>
+      <button id="btn-brush-settings">Brush Settings…</button>
+      <span class="brush-active" id="active-brush">Pencil</span>
+      <button id="btn-reset-view">Reset View</button>
+      <button id="btn-export">Export PNG</button>
+      <label class="toggle"><input type="checkbox" id="toggle-smoothing" /> Show smoothing</label>
+      <label class="toggle"><input type="checkbox" id="toggle-spacing" /> Show spacing</label>
+      <label class="toggle"><input type="checkbox" id="toggle-fx" /> FX: Bubbles</label>
+      <label class="toggle"><input type="checkbox" id="toggle-diagnostics" /> Diagnostics</label>
+      <span class="tier" id="tier-label">tier: —</span>
+      <span class="tier" id="fx-count-label"></span>
+      <span id="status"></span>
+    </header>
+    <main>
+      <canvas id="stage"></canvas>
+      <canvas id="fx-overlay"></canvas>
+      <canvas id="overlay"></canvas>
+      <div id="diagnostics-panel"></div>
+    </main>
+    <footer>
+      Phase 5 reusable engine demo. Choose a brush, adjust size/opacity, click <em>Brush Settings…</em> for full controls. Pen/mouse/touch draw, wheel zoom, space+drag pan, ⌘/Ctrl+Z undo. Toggle <em>FX: Bubbles</em> to see a non-blocking FxHook in action.
+    </footer>
+
+    <div class="panel-backdrop" id="brush-panel-backdrop"></div>
+    <div class="panel" id="brush-panel" role="dialog" aria-modal="true" aria-labelledby="brush-panel-title">
+      <div class="panel-header">
+        <h2 id="brush-panel-title">Brush Settings</h2>
+        <button class="close" id="brush-panel-close">Close</button>
+      </div>
+      <div class="panel-body">
+        <div class="panel-controls" id="brush-panel-controls"><!-- populated by panel.ts --></div>
+        <div class="panel-preview">
+          <h3>Live preview</h3>
+          <div class="preview-stage"><canvas id="brush-preview-canvas"></canvas></div>
+          <div class="preview-actions">
+            <button id="brush-preview-redraw">Replay Sample Stroke</button>
+          </div>
+        </div>
+      </div>
+      <div class="panel-footer">
+        <button id="brush-panel-reset">Reset to preset</button>
+        <button class="primary" id="brush-panel-apply">Apply</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

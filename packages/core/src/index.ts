@@ -1,0 +1,95 @@
+export { createDrawingEngine } from './engine/create.js'
+export { validateBrushDefinition } from './brush/validate.js'
+export {
+  builtInBrushPresets,
+  pencilPreset, markerPreset, crayonPreset, watercolorPreset, eraserPreset,
+} from './brush/presets.js'
+
+export {
+  documentId, layerId, strokeId, historyEntryId, transactionId,
+} from './types/ids.js'
+
+export type {
+  Vec2, Rect, Size, AffineMatrix, ColorRGBA, DocumentPoint, ScreenPoint, ViewportPoint,
+} from './types/primitives.js'
+export type {
+  EngineWarning, EngineError, EngineErrorCode, EngineResult,
+} from './types/result.js'
+export type {
+  LayerId, StrokeId, HistoryEntryId, DocumentId, TransactionId,
+} from './types/ids.js'
+export type {
+  PointerType, InputPhase, NormalizedInputSample, NormalizedInputEvent,
+} from './types/input.js'
+export type {
+  BrushDefinition, BrushSmoothingMode, BrushShapeKind, BrushTextureKind,
+  BrushTextureMapping, BrushDynamicsSpeed, BrushDynamicsAxis, BrushDynamicsJitter,
+  BrushDynamicsCurve, BrushDynamicsCurvePoint, BrushDynamicsSource, BrushDynamicsTarget,
+  BrushPathSpacing, BrushPathSmoothing,
+} from './types/brush.js'
+export type {
+  StrokeInvocation, LockedStrokeConfig, EngineDerivedStrokeState,
+  StrokeSession, StrokePhase, ToolMode,
+} from './types/stroke.js'
+export type {
+  Layer, LayerKind, PaintRasterLayer, MaterialRasterLayer, GroupLayer,
+  LiveFxLayer, BlendMode, LayerCommonProps, MaterialFamily,
+} from './types/layer.js'
+export type { DocumentDefinition, DocumentSnapshot, DocumentBackground } from './types/document.js'
+export type {
+  HistoryEntry, HistoryPayload, HistoryPayloadKind,
+  PaintRasterTileDelta, StructuralDelta, HistoryBudget,
+} from './types/history.js'
+export type {
+  ViewportState, ViewportTransform, ViewportConstraints, CameraIntent, BoundsMode,
+} from './types/viewport.js'
+export { ViewportController } from './viewport/controller.js'
+export {
+  buildViewportTransform, composeViewportMatrix,
+  documentToViewport, viewportToDocument,
+  documentToScreen, screenToDocument,
+  visibleDocumentRect,
+} from './viewport/transform.js'
+export { defaultViewportConstraints, clampScale, applyPanBounds } from './viewport/constraints.js'
+export type {
+  FlatExportOptions, FlatExportResult, ExportFormat, ExportBackground, ExportRegion,
+} from './types/export.js'
+export type {
+  DrawingRenderer, StampCommand, RendererCapabilities, RendererMemoryStats, BrushTextureSource,
+} from './types/renderer.js'
+export type {
+  DrawingEngine, CreateEngineOptions, CreateDocumentResult, AddLayerOptions, EngineEventName,
+  StrokeDebugEvent,
+  RichExportOptions, RichImportPlanContext, ImportPlanResult, RichImportOptions,
+  RichImportResult,
+} from './types/engine.js'
+
+export { buildDocumentPackageManifest, planRichImport, flattenDocumentForRuntime } from './document/rich-package.js'
+export type { SerializeRichOptions, RichImportContext, RichImportPlan } from './document/rich-package.js'
+export { bridgeManifestToCurrent } from './document/format-bridge.js'
+export type { FormatBridgeResult } from './document/format-bridge.js'
+
+export {
+  createMaterialsModule, createEffectsModule,
+} from './modules/index.js'
+export type {
+  MaterialsModule, MaterialsModuleOptions, MaterialState,
+  EffectsModule, EffectsModuleOptions, EffectInstance, EffectSample,
+} from './modules/index.js'
+
+export type { PerformanceTier } from './performance/index.js'
+
+export type {
+  FxHook,
+  FxStrokeEvent, FxStrokeEventKind, FxStrokePoint,
+  Bubble, BubbleSpawnerHook, BubbleSpawnerOptions,
+} from './fx/index.js'
+export { createBubbleSpawnerHook } from './fx/index.js'
+
+export type {
+  DrawingDocument, DocumentMetadata, DocumentPackageManifest,
+  AssetManifestEntry, PayloadManifestEntry,
+  LayerNode, LayerBaseNode, PaintRasterLayerNode, MaterialRasterLayerNode,
+  LiveFxLayerNode, GroupLayerNode, StandardCapability,
+} from './types/document-package.js'
+export { STANDARD_CAPABILITIES, DRAWING_DOCUMENT_VERSION } from './types/document-package.js'

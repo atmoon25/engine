@@ -1,0 +1,127 @@
+import type { StampCommand } from '@drawtopia/engine-core'
+import { GLProgram } from '../gl/program.js'
+import { STAMP_FRAG, STAMP_VERT } from '../shaders/sources.js'
+import { createStaticBuffer, createStreamBuffer, uploadBuffer } from '../gl/buffer.js'
+import type { Texture2D } from '../gl/texture.js'
+
+const QUAD_CORNERS = new Float32Array([
+  -1, -1,
+   1, -1,
+  -1,  1,
+  -1,  1,
+   1, -1,
+   1,  1,
+])
+
+const FLOATS_PER_INSTANCE = 8 // pos.xy(2) + size(1) + rotation(1) + color.rgba(4)
+
+export type StampDrawOptions = {
+  readonly documentSize: { width: number; height: number }
+  readonly hardness: number
+  readonly texture?: Texture2D | null
+  readonly textureScale?: number
+}
+
+export type StampProgram = {
+  draw: (stamps: readonly StampCommand[], options: StampDrawOptions) => void
+  dispose: () => void
+}
+
+export const createStampProgram = (gl: WebGL2RenderingContext): StampProgram => {
+  const program = new GLProgram(gl, STAMP_VERT, STAMP_FRAG)
+  const vao = gl.createVertexArray()
+  if (!vao) throw new Error('createVertexArray failed')
+  gl.bindVertexArray(vao)
+
+  const cornerBuf = createStaticBuffer(gl, QUAD_CORNERS)
+  const cornerLoc = program.attribute('a_corner')
+  gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuf)
+  gl.enableVertexAttribArray(cornerLoc)
+  gl.vertexAttribPointer(cornerLoc, 2, gl.FLOAT, false, 0, 0)
+
+  let instanceCapacity = 256
+  let instanceBuf = createStreamBuffer(gl, instanceCapacity * FLOATS_PER_INSTANCE * 4)
+  const instanceData = new Float32Array(instanceCapacity * FLOATS_PER_INSTANCE)
+
+  const posLoc = program.attribute('a_position')
+  const sizeLoc = program.attribute('a_size')
+  const rotLoc = program.attribute('a_rotation')
+  const colorLoc = program.attribute('a_color')
+  const stride = FLOATS_PER_INSTANCE * 4
+
+  const setupInstancedAttribs = () => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuf)
+    gl.enableVertexAttribArray(posLoc)
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, stride, 0)
+    gl.vertexAttribDivisor(posLoc, 1)
+    gl.enableVertexAttribArray(sizeLoc)
+    gl.vertexAttribPointer(sizeLoc, 1, gl.FLOAT, false, stride, 8)
+    gl.vertexAttribDivisor(sizeLoc, 1)
+    gl.enableVertexAttribArray(rotLoc)
+    gl.vertexAttribPointer(rotLoc, 1, gl.FLOAT, false, stride, 12)
+    gl.vertexAttribDivisor(rotLoc, 1)
+    gl.enableVertexAttribArray(colorLoc)
+    gl.vertexAttribPointer(colorLoc, 4, gl.FLOAT, false, stride, 16)
+    gl.vertexAttribDivisor(colorLoc, 1)
+  }
+  setupInstancedAttribs()
+  gl.bindVertexArray(null)
+
+  const ensureCapacity = (count: number) => {
+    if (count <= instanceCapacity) return
+    while (instanceCapacity < count) instanceCapacity *= 2
+    gl.deleteBuffer(instanceBuf)
+    instanceBuf = createStreamBuffer(gl, instanceCapacity * FLOATS_PER_INSTANCE * 4)
+    gl.bindVertexArray(vao)
+    setupInstancedAttribs()
+    gl.bindVertexArray(null)
+  }
+
+  const draw: StampProgram['draw'] = (stamps, options) => {
+    if (stamps.length === 0) return
+    ensureCapacity(stamps.length)
+    const data = instanceData.length >= stamps.length * FLOATS_PER_INSTANCE
+      ? instanceData
+      : new Float32Array(stamps.length * FLOATS_PER_INSTANCE)
+    let o = 0
+    for (const s of stamps) {
+      data[o++] = s.position.x
+      data[o++] = s.position.y
+      data[o++] = s.size
+      data[o++] = s.rotation
+      data[o++] = s.color.r
+      data[o++] = s.color.g
+      data[o++] = s.color.b
+      data[o++] = s.color.a * s.opacity
+    }
+    program.use()
+    gl.bindVertexArray(vao)
+    uploadBuffer(gl, instanceBuf, data.subarray(0, stamps.length * FLOATS_PER_INSTANCE))
+    gl.uniform2f(program.uniform('u_documentSize'), options.documentSize.width, options.documentSize.height)
+    gl.uniform1f(program.uniform('u_hardness'), options.hardness)
+    const useTex = options.texture ? 1 : 0
+    gl.uniform1f(program.uniform('u_useTexture'), useTex)
+    gl.uniform1f(program.uniform('u_textureScale'), options.textureScale ?? 1)
+    if (options.texture) {
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, options.texture.handle)
+      gl.uniform1i(program.uniform('u_texture'), 0)
+    }
+    gl.enable(gl.BLEND)
+    gl.blendEquation(gl.FUNC_ADD)
+    // Premultiplied: src is non-premultiplied in our pipeline, so use SRC_ALPHA, ONE_MINUS_SRC_ALPHA.
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, stamps.length)
+    gl.bindVertexArray(null)
+  }
+
+  return {
+    draw,
+    dispose: () => {
+      gl.deleteBuffer(cornerBuf)
+      gl.deleteBuffer(instanceBuf)
+      gl.deleteVertexArray(vao)
+      program.dispose()
+    },
+  }
+}

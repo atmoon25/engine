@@ -1,0 +1,125 @@
+import type {
+  BrushTextureSource, DrawingRenderer, RendererMemoryStats, StampCommand,
+} from '../../src/types/renderer.js'
+import type { DocumentSnapshot } from '../../src/types/document.js'
+import type { LayerId, StrokeId } from '../../src/types/ids.js'
+import type { Layer } from '../../src/types/layer.js'
+import type { LockedStrokeConfig } from '../../src/types/stroke.js'
+import type { Size } from '../../src/types/primitives.js'
+import type { ViewportTransform, ViewportState } from '../../src/types/viewport.js'
+import type { FlatExportOptions, FlatExportResult } from '../../src/types/export.js'
+
+const TILE_BYTES = (size: number): number => size * size * 4
+
+export class MockRenderer implements DrawingRenderer {
+  readonly calls: string[] = []
+  private readonly layerTiles = new Map<string, Uint8Array>()
+  private readonly stampLog: { strokeId: StrokeId; stamps: StampCommand[] }[] = []
+  private readonly activeConfigs: { strokeId: StrokeId; config: LockedStrokeConfig }[] = []
+  private contextLostHandlers: (() => void)[] = []
+  private contextRestoredHandlers: (() => void)[] = []
+  private docSize: Size = { width: 0, height: 0 }
+  private layerCount = 0
+  private brushTextureCount = 0
+
+  initialize(_canvas: HTMLCanvasElement): void {
+    this.calls.push('initialize')
+  }
+  dispose(): void { this.calls.push('dispose') }
+  attachDocument(snapshot: DocumentSnapshot): void {
+    this.calls.push('attachDocument')
+    this.docSize = snapshot.size
+  }
+  detachDocument(): void {
+    this.calls.push('detachDocument')
+    this.layerTiles.clear()
+  }
+  resizeDocument(size: Size): void {
+    this.calls.push(`resizeDocument:${size.width}x${size.height}`)
+    this.docSize = size
+  }
+  ensureLayerTexture(layer: Layer, _size: Size): void {
+    this.calls.push(`ensureLayerTexture:${layer.id}`)
+    this.layerCount++
+  }
+  releaseLayerTexture(id: LayerId): void {
+    this.calls.push(`releaseLayerTexture:${id}`)
+    this.layerCount = Math.max(0, this.layerCount - 1)
+    for (const key of Array.from(this.layerTiles.keys())) {
+      if (key.startsWith(`${id}:`)) this.layerTiles.delete(key)
+    }
+  }
+  registerBrushTexture(assetRef: string, _source: BrushTextureSource): void {
+    this.calls.push(`registerBrushTexture:${assetRef}`)
+    this.brushTextureCount++
+  }
+  releaseBrushTexture(assetRef: string): void {
+    this.calls.push(`releaseBrushTexture:${assetRef}`)
+    this.brushTextureCount = Math.max(0, this.brushTextureCount - 1)
+  }
+  getMemoryStats(): RendererMemoryStats {
+    const layerBytes = this.layerCount * this.docSize.width * this.docSize.height * 4
+    return {
+      layerTextureBytes: layerBytes,
+      layerCount: this.layerCount,
+      activeStrokeBytes: this.docSize.width * this.docSize.height * 4,
+      scratchPoolBytes: 0,
+      scratchSlotCount: 0,
+      brushTextureBytes: this.brushTextureCount * 256 * 256 * 4,
+      brushTextureCount: this.brushTextureCount,
+    }
+  }
+  beginActiveStroke(id: StrokeId, config: LockedStrokeConfig): void {
+    this.calls.push(`beginActiveStroke:${id}`)
+    this.activeConfigs.push({ strokeId: id, config })
+  }
+  getActiveConfigLog(): readonly { strokeId: StrokeId; config: LockedStrokeConfig }[] {
+    return this.activeConfigs
+  }
+  drawStamps(id: StrokeId, stamps: readonly StampCommand[]): void {
+    this.calls.push(`drawStamps:${id}:${stamps.length}`)
+    this.stampLog.push({ strokeId: id, stamps: [...stamps] })
+  }
+  compositeActiveStrokeIntoLayer(strokeId: StrokeId, layerId: LayerId): void {
+    this.calls.push(`composite:${strokeId}->${layerId}`)
+    const key = `${layerId}:0:0`
+    const existing = this.layerTiles.get(key) ?? new Uint8Array(TILE_BYTES(128))
+    const next = new Uint8Array(existing.length)
+    next.set(existing)
+    next[0] = (existing[0] ?? 0) + 1
+    this.layerTiles.set(key, next)
+  }
+  discardActiveStroke(id: StrokeId): void {
+    this.calls.push(`discardActiveStroke:${id}`)
+  }
+  readLayerTile(layerId: LayerId, tileX: number, tileY: number, tileSize: number): Uint8Array {
+    const key = `${layerId}:${tileX}:${tileY}`
+    const existing = this.layerTiles.get(key)
+    const out = new Uint8Array(TILE_BYTES(tileSize))
+    if (existing) out.set(existing.subarray(0, out.length))
+    return out
+  }
+  writeLayerTile(layerId: LayerId, tileX: number, tileY: number, _tileSize: number, pixels: Uint8Array): void {
+    const key = `${layerId}:${tileX}:${tileY}`
+    this.layerTiles.set(key, new Uint8Array(pixels))
+  }
+  presentScene(_viewport: ViewportTransform, _state: ViewportState): void {
+    this.calls.push('presentScene')
+  }
+  async exportFlat(_options: FlatExportOptions): Promise<FlatExportResult> {
+    this.calls.push('exportFlat')
+    const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/png' })
+    return { format: 'png', blob, width: this.docSize.width, height: this.docSize.height }
+  }
+  onContextLost(handler: () => void): () => void {
+    this.contextLostHandlers.push(handler)
+    return () => { this.contextLostHandlers = this.contextLostHandlers.filter(h => h !== handler) }
+  }
+  onContextRestored(handler: () => void): () => void {
+    this.contextRestoredHandlers.push(handler)
+    return () => { this.contextRestoredHandlers = this.contextRestoredHandlers.filter(h => h !== handler) }
+  }
+  triggerContextLost(): void { for (const h of this.contextLostHandlers) h() }
+  triggerContextRestored(): void { for (const h of this.contextRestoredHandlers) h() }
+  getStampLog(): readonly { strokeId: StrokeId; stamps: StampCommand[] }[] { return this.stampLog }
+}

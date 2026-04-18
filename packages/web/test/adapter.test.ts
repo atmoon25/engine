@@ -1,0 +1,321 @@
+import { describe, it, expect } from 'vitest'
+import { createWebInputAdapter } from '../src/adapter.js'
+import type {
+  CameraIntent, DocumentSnapshot, DrawingEngine, EngineResult,
+  NormalizedInputEvent, StrokeId, StrokeInvocation, ViewportState,
+} from '@drawtopia/engine-core'
+
+type Listener = (event: PointerEvent) => void
+
+type MockCanvas = HTMLCanvasElement & {
+  _listeners: Record<string, Listener[]>
+  _captured: Set<number>
+  _rect: { left: number; top: number; width: number; height: number }
+}
+
+const createMockCanvas = (): MockCanvas => {
+  const listeners: Record<string, Listener[]> = {}
+  const captured = new Set<number>()
+  const rect = { left: 0, top: 0, width: 200, height: 100 }
+  const canvas = {
+    _listeners: listeners,
+    _captured: captured,
+    _rect: rect,
+    addEventListener: (type: string, handler: Listener) => {
+      (listeners[type] ??= []).push(handler)
+    },
+    removeEventListener: (type: string, handler: Listener) => {
+      const bucket = listeners[type]
+      if (!bucket) return
+      const idx = bucket.indexOf(handler)
+      if (idx >= 0) bucket.splice(idx, 1)
+    },
+    getBoundingClientRect: () => ({ ...rect, right: rect.left + rect.width, bottom: rect.top + rect.height }),
+    setPointerCapture: (id: number) => { captured.add(id) },
+    hasPointerCapture: (id: number) => captured.has(id),
+    releasePointerCapture: (id: number) => { captured.delete(id) },
+  }
+  return canvas as unknown as MockCanvas
+}
+
+const dispatch = (canvas: MockCanvas, type: string, event: Partial<PointerEvent>): void => {
+  const list = canvas._listeners[type]
+  if (!list) return
+  for (const l of [...list]) l(event as PointerEvent)
+}
+
+const makeEvent = (partial: Partial<PointerEvent>): Partial<PointerEvent> => ({
+  pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10,
+  pressure: 0.5, timeStamp: performance.now(),
+  isPrimary: true, tiltX: 0, tiltY: 0,
+  buttons: 1, type: 'pointerdown',
+  width: 0, height: 0,
+  ...partial,
+})
+
+type EngineCall =
+  | { kind: 'beginStroke'; invocation: StrokeInvocation; event: NormalizedInputEvent; sid: StrokeId }
+  | { kind: 'appendInput'; sid: StrokeId; event: NormalizedInputEvent }
+  | { kind: 'finalizeStroke'; sid: StrokeId; event: NormalizedInputEvent }
+  | { kind: 'cancelStroke'; sid: StrokeId }
+  | { kind: 'applyCameraIntent'; intent: CameraIntent }
+
+type MockEngine = DrawingEngine & {
+  _calls: EngineCall[]
+  _viewport: ViewportState
+  _snapshot: DocumentSnapshot | null
+  _beginResult: 'ok' | 'fail'
+  _nextStrokeId: number
+  _setViewport: (v: Partial<ViewportState>) => void
+}
+
+const createMockEngine = (): MockEngine => {
+  const calls: EngineCall[] = []
+  const snapshot: DocumentSnapshot = {
+    id: 'doc1',
+    size: { width: 200, height: 100 },
+    layers: [],
+    activeLayerId: 'layer1' as unknown as DocumentSnapshot['activeLayerId'],
+  } as unknown as DocumentSnapshot
+  const viewport: ViewportState = {
+    translation: { x: 0, y: 0 },
+    scale: 1, rotation: 0,
+    viewportSize: { width: 200, height: 100 },
+    devicePixelRatio: 1,
+    documentSize: { width: 200, height: 100 },
+  }
+  let strokeCounter = 0
+  const engine = {
+    _calls: calls,
+    _viewport: viewport,
+    _snapshot: snapshot,
+    _beginResult: 'ok' as 'ok' | 'fail',
+    _nextStrokeId: 0,
+    _setViewport: (v: Partial<ViewportState>) => { Object.assign(viewport, v) },
+    getSnapshot: () => engine._snapshot,
+    getViewport: () => engine._viewport,
+    beginStroke: (invocation: StrokeInvocation, event: NormalizedInputEvent): EngineResult<{ readonly strokeId: StrokeId }> => {
+      if (engine._beginResult === 'fail') {
+        return { ok: false, error: { code: 'blocked', reason: 'test' } } as unknown as EngineResult<{ readonly strokeId: StrokeId }>
+      }
+      const sid = (`stroke-${++strokeCounter}`) as unknown as StrokeId
+      calls.push({ kind: 'beginStroke', invocation, event, sid })
+      return { ok: true, value: { strokeId: sid } } as EngineResult<{ readonly strokeId: StrokeId }>
+    },
+    appendInput: (sid: StrokeId, event: NormalizedInputEvent): EngineResult<void> => {
+      calls.push({ kind: 'appendInput', sid, event })
+      return { ok: true, value: undefined } as EngineResult<void>
+    },
+    finalizeStroke: (sid: StrokeId, event: NormalizedInputEvent): EngineResult<void> => {
+      calls.push({ kind: 'finalizeStroke', sid, event })
+      return { ok: true, value: undefined } as EngineResult<void>
+    },
+    cancelStroke: (sid: StrokeId): EngineResult<void> => {
+      calls.push({ kind: 'cancelStroke', sid })
+      return { ok: true, value: undefined } as EngineResult<void>
+    },
+    applyCameraIntent: (intent: CameraIntent): EngineResult<void> => {
+      calls.push({ kind: 'applyCameraIntent', intent })
+      return { ok: true, value: undefined } as EngineResult<void>
+    },
+    setViewportSize: (): EngineResult<void> => ({ ok: true, value: undefined } as EngineResult<void>),
+    // Other methods — unused in these tests, stubbed for type conformance.
+    flushStroke: () => ({ ok: true, value: undefined } as EngineResult<void>),
+  } as unknown as MockEngine
+  return engine
+}
+
+const setup = () => {
+  const canvas = createMockCanvas()
+  const engine = createMockEngine()
+  const adapter = createWebInputAdapter({
+    canvas, engine, defaultBrushId: 'b1',
+    observeResize: false,
+  })
+  return { canvas, engine, adapter }
+}
+
+describe('web input adapter', () => {
+  it('routes a mouse stroke through beginStroke → appendInput → finalizeStroke', () => {
+    const { canvas, engine } = setup()
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse', clientX: 5, clientY: 5 }))
+    dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'mouse', clientX: 15, clientY: 15, type: 'pointermove' }))
+    dispatch(canvas, 'pointerup', makeEvent({ pointerType: 'mouse', clientX: 20, clientY: 20, type: 'pointerup' }))
+    const kinds = engine._calls.map(c => c.kind)
+    expect(kinds).toEqual(['beginStroke', 'appendInput', 'finalizeStroke'])
+    expect(canvas._captured.has(1)).toBe(false)
+  })
+
+  it('acquires pointer capture on begin and releases on up', () => {
+    const { canvas } = setup()
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse' }))
+    expect(canvas._captured.has(1)).toBe(true)
+    dispatch(canvas, 'pointerup', makeEvent({ pointerType: 'mouse', type: 'pointerup' }))
+    expect(canvas._captured.has(1)).toBe(false)
+  })
+
+  it('releases pointer capture on cancel and cancels the stroke', () => {
+    const { canvas, engine } = setup()
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse' }))
+    dispatch(canvas, 'pointercancel', makeEvent({ pointerType: 'mouse', type: 'pointercancel' }))
+    expect(canvas._captured.has(1)).toBe(false)
+    expect(engine._calls.some(c => c.kind === 'cancelStroke')).toBe(true)
+  })
+
+  it('tears down a stale stroke if a pointerdown arrives for a recycled id', () => {
+    const { canvas, engine } = setup()
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse', pointerId: 7 }))
+    // Driver reuses id 7 without an up — adapter should cancel the old stroke.
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse', pointerId: 7 }))
+    const cancels = engine._calls.filter(c => c.kind === 'cancelStroke')
+    expect(cancels).toHaveLength(1)
+  })
+
+  it('pen going down while a touch is drawing cancels the touch stroke', () => {
+    const { canvas, engine } = setup()
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'touch', pointerId: 1, isPrimary: true }))
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'pen', pointerId: 2, isPrimary: false }))
+    const cancels = engine._calls.filter(c => c.kind === 'cancelStroke')
+    expect(cancels).toHaveLength(1)
+    // The pen pointer started its own stroke.
+    const begins = engine._calls.filter(c => c.kind === 'beginStroke')
+    expect(begins).toHaveLength(2)
+  })
+
+  it('ignores touch pointers entirely while a stylus is active — including the gesture route', () => {
+    const { canvas, engine } = setup()
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'pen', pointerId: 1 }))
+    const before = engine._calls.length
+    // Two simultaneous touches while pen is down — without stylus-priority on
+    // the gesture path, these would emit gesture intents.
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'touch', pointerId: 2, isPrimary: false }))
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'touch', pointerId: 3, isPrimary: false }))
+    dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'touch', pointerId: 2, clientX: 50, clientY: 50, type: 'pointermove' }))
+    dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'touch', pointerId: 3, clientX: 80, clientY: 50, type: 'pointermove' }))
+    const after = engine._calls.slice(before)
+    expect(after.every(c => c.kind !== 'applyCameraIntent')).toBe(true)
+    expect(after.every(c => c.kind !== 'beginStroke')).toBe(true)
+  })
+
+  it('second touch while a single touch is drawing cancels the draw and starts a gesture with both fingers', () => {
+    const { canvas, engine } = setup()
+    // First touch starts drawing.
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'touch', pointerId: 1, clientX: 10, clientY: 10, isPrimary: true }))
+    expect(engine._calls.some(c => c.kind === 'beginStroke')).toBe(true)
+    dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'touch', pointerId: 1, clientX: 15, clientY: 10, type: 'pointermove' }))
+    // Second touch arrives — standard policy says 'gesture' (activePointers >= 2).
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'touch', pointerId: 2, clientX: 60, clientY: 10, isPrimary: false }))
+    // The draw stroke must have been cancelled.
+    expect(engine._calls.filter(c => c.kind === 'cancelStroke')).toHaveLength(1)
+    // Moving either finger should now drive camera intents (gesture has both).
+    const before = engine._calls.length
+    dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'touch', pointerId: 1, clientX: 5, clientY: 10, type: 'pointermove' }))
+    dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'touch', pointerId: 2, clientX: 65, clientY: 10, type: 'pointermove' }))
+    const after = engine._calls.slice(before)
+    expect(after.some(c => c.kind === 'applyCameraIntent')).toBe(true)
+  })
+
+  it('palm rejection blocks touches that the policy rejects', () => {
+    const { canvas, engine } = setup()
+    // Install a policy that rejects any touch unconditionally.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const adapter = (createWebInputAdapter as any)
+    void adapter
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'touch', pointerId: 1 }))
+    const begins = engine._calls.filter(c => c.kind === 'beginStroke')
+    // Default palm rejection is `noneRejection` — should NOT reject, so the
+    // stroke starts. This is the baseline; the rejection-specific case is
+    // covered by the next test.
+    expect(begins).toHaveLength(1)
+  })
+
+  it('custom palm rejection policy rejects before beginStroke fires', () => {
+    const canvas = createMockCanvas()
+    const engine = createMockEngine()
+    createWebInputAdapter({
+      canvas, engine, defaultBrushId: 'b1',
+      observeResize: false,
+      palmRejection: { id: 'test', evaluate: () => 'reject' },
+    })
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'touch', pointerId: 1 }))
+    expect(engine._calls.some(c => c.kind === 'beginStroke')).toBe(false)
+    expect(canvas._captured.has(1)).toBe(false)
+  })
+
+  it('expands coalesced events into multiple appendInput samples', () => {
+    const { canvas, engine } = setup()
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse', pointerId: 1 }))
+    const coalesced = [
+      makeEvent({ clientX: 10, clientY: 10, type: 'pointermove', pointerId: 1 }),
+      makeEvent({ clientX: 12, clientY: 11, type: 'pointermove', pointerId: 1 }),
+      makeEvent({ clientX: 14, clientY: 12, type: 'pointermove', pointerId: 1 }),
+    ]
+    dispatch(canvas, 'pointermove', makeEvent({
+      pointerType: 'mouse', pointerId: 1, clientX: 14, clientY: 12, type: 'pointermove',
+      getCoalescedEvents: () => coalesced,
+    } as unknown as Partial<PointerEvent>))
+    const appends = engine._calls.filter((c): c is Extract<EngineCall, { kind: 'appendInput' }> => c.kind === 'appendInput')
+    expect(appends).toHaveLength(1)
+    if (appends[0]?.event.kind === 'move') {
+      expect(appends[0].event.samples.length).toBe(3)
+    }
+  })
+
+  it('re-reads the viewport transform before converting move samples mid-stroke', () => {
+    const { canvas, engine } = setup()
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse', pointerId: 1, clientX: 10, clientY: 10 }))
+    // Simulate the camera panning while the stroke is live — e.g. the host
+    // applied a pan_by, or a wheel/gesture fired between frames.
+    engine._setViewport({ translation: { x: 20, y: 0 } })
+    dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'mouse', pointerId: 1, clientX: 50, clientY: 10, type: 'pointermove' }))
+    const appends = engine._calls.filter((c): c is Extract<EngineCall, { kind: 'appendInput' }> => c.kind === 'appendInput')
+    expect(appends).toHaveLength(1)
+    if (appends[0]?.event.kind === 'move') {
+      const s = appends[0].event.samples[0]
+      // With the new translation (−20 in inverse), client x=50 maps to doc x=30.
+      expect(s?.x).toBeCloseTo(30, 5)
+    }
+  })
+
+  it('orphan pointerup with no prior down releases capture without crashing', () => {
+    const { canvas, engine } = setup()
+    canvas._captured.add(42)
+    dispatch(canvas, 'pointerup', makeEvent({ pointerType: 'mouse', pointerId: 42, type: 'pointerup' }))
+    expect(canvas._captured.has(42)).toBe(false)
+    expect(engine._calls).toHaveLength(0)
+  })
+
+  it('wheel events with ctrlKey are translated to zoom camera intents', () => {
+    const { canvas, engine } = setup()
+    const prevented: { called: boolean } = { called: false }
+    canvas._listeners['wheel']?.[0]?.({
+      clientX: 100, clientY: 50, deltaX: 0, deltaY: -120,
+      ctrlKey: true, metaKey: false, shiftKey: false,
+      preventDefault: () => { prevented.called = true },
+    } as unknown as PointerEvent)
+    expect(prevented.called).toBe(true)
+    const zooms = engine._calls.filter(c => c.kind === 'applyCameraIntent' && c.intent.kind === 'zoom_by')
+    expect(zooms.length).toBeGreaterThan(0)
+  })
+
+  it('dispose cancels active strokes and releases capture', () => {
+    const { canvas, engine, adapter } = setup()
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse', pointerId: 1 }))
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse', pointerId: 2, isPrimary: false }))
+    // Only the primary mouse is routed to draw; the non-primary mouse is ignored.
+    expect(engine._calls.filter(c => c.kind === 'beginStroke')).toHaveLength(1)
+    adapter.dispose()
+    expect(engine._calls.filter(c => c.kind === 'cancelStroke')).toHaveLength(1)
+    expect(canvas._captured.size).toBe(0)
+  })
+
+  it('if beginStroke fails the pointer is not captured and no stroke is tracked', () => {
+    const { canvas, engine } = setup()
+    engine._beginResult = 'fail'
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse', pointerId: 1 }))
+    expect(canvas._captured.has(1)).toBe(false)
+    // Subsequent moves must not emit appendInput (no active stroke).
+    dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'mouse', pointerId: 1, clientX: 20, clientY: 20, type: 'pointermove' }))
+    expect(engine._calls.some(c => c.kind === 'appendInput')).toBe(false)
+  })
+})

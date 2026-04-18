@@ -1,0 +1,90 @@
+import type { DocumentSnapshot } from './document.js'
+import type { Layer } from './layer.js'
+import type { LayerId, StrokeId } from './ids.js'
+import type { LockedStrokeConfig } from './stroke.js'
+import type { ViewportTransform, ViewportState } from './viewport.js'
+import type { Size, ColorRGBA, DocumentPoint } from './primitives.js'
+import type { FlatExportOptions, FlatExportResult } from './export.js'
+
+export type StampCommand = {
+  readonly position: DocumentPoint
+  readonly size: number
+  readonly opacity: number
+  readonly rotation: number
+  readonly color: ColorRGBA
+}
+
+export type RendererCapabilities = {
+  readonly gpuVendor?: string
+  readonly gpuRenderer?: string
+  readonly maxTextureSize?: number
+}
+
+export type RendererMemoryStats = {
+  readonly layerTextureBytes: number
+  readonly layerCount: number
+  readonly activeStrokeBytes: number
+  readonly scratchPoolBytes: number
+  readonly scratchSlotCount: number
+  readonly brushTextureBytes: number
+  readonly brushTextureCount: number
+}
+
+/**
+ * Raw RGBA data for a brush texture to upload to GPU. Hosts pass either a
+ * pre-decoded ImageBitmap/ImageData or raw Uint8Array pixels.
+ */
+export type BrushTextureSource =
+  | { readonly kind: 'rgba'; readonly width: number; readonly height: number; readonly pixels: Uint8Array }
+  | { readonly kind: 'image-bitmap'; readonly bitmap: ImageBitmap }
+  | { readonly kind: 'image-data'; readonly data: ImageData }
+
+export interface DrawingRenderer {
+  initialize(canvas: HTMLCanvasElement): void
+  dispose(): void
+
+  /** Best-effort introspection about the GPU. Populated after initialize(). */
+  getCapabilities?(): RendererCapabilities
+
+  /** Optional per-surface memory accounting for diagnostics. */
+  getMemoryStats?(): RendererMemoryStats
+
+  attachDocument(snapshot: DocumentSnapshot): void
+  detachDocument(): void
+
+  /**
+   * Resize the persistent document resources (layer textures + active stroke
+   * surface) when the document size changes. Phase 2 contract: renderer-side
+   * hook only — engine-level resizeDocument operations (anchor, fill/crop
+   * policy) land in a later phase. Implementations should preserve texture
+   * contents where possible and fall back to clear-on-grow.
+   */
+  resizeDocument(size: Size): void
+
+  ensureLayerTexture(layer: Layer, size: Size): void
+  releaseLayerTexture(layerId: LayerId): void
+
+  /**
+   * Uploads an alpha-modulating brush texture addressable by assetRef.
+   * The shader multiplies sampled alpha with the stamp's per-vertex alpha.
+   */
+  registerBrushTexture(assetRef: string, source: BrushTextureSource): void
+  releaseBrushTexture(assetRef: string): void
+
+  beginActiveStroke(strokeId: StrokeId, config: LockedStrokeConfig): void
+  drawStamps(strokeId: StrokeId, stamps: readonly StampCommand[]): void
+  compositeActiveStrokeIntoLayer(strokeId: StrokeId, layerId: LayerId): void
+  discardActiveStroke(strokeId: StrokeId): void
+
+  /** Read RGBA from a layer texture at a tile location (used by history). */
+  readLayerTile(layerId: LayerId, tileX: number, tileY: number, tileSize: number): Uint8Array
+  /** Write RGBA into a layer texture at a tile location (used by undo/redo). */
+  writeLayerTile(layerId: LayerId, tileX: number, tileY: number, tileSize: number, pixels: Uint8Array): void
+
+  presentScene(viewport: ViewportTransform, state: ViewportState): void
+
+  exportFlat(options: FlatExportOptions): Promise<FlatExportResult>
+
+  onContextLost(handler: () => void): () => void
+  onContextRestored(handler: () => void): () => void
+}

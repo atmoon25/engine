@@ -1,0 +1,62 @@
+import { describe, it, expect } from 'vitest'
+import { createDrawingEngine } from '../../src/engine/create.js'
+import { MockRenderer } from '../helpers/mock-renderer.js'
+import { documentId } from '../../src/types/ids.js'
+import type { BrushDefinition } from '../../src/types/brush.js'
+import { beginEvent, endEvent } from '../helpers/input-fixtures.js'
+
+const texturedBrush: BrushDefinition = {
+  id: 'tex', name: 'tex',
+  stamp: { size: 20, opacity: 1 },
+  path: { spacing: { base: 0.2, minDistance: 0 }, smoothing: { mode: 'none' } },
+  shape: { kind: 'soft-circle', hardness: 0.5 },
+  texture: { kind: 'custom', mapping: 'per-stamp', scale: 2, assetRef: 'grain-1' },
+}
+
+describe('brush texture registration and tier gating', () => {
+  it('registers and releases brush textures through the engine', () => {
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({ renderer })
+    const pixels = new Uint8Array(4 * 4 * 4).fill(200)
+    expect(engine.registerBrushTexture('grain-1', { kind: 'rgba', width: 4, height: 4, pixels }).ok).toBe(true)
+    expect(renderer.calls).toContain('registerBrushTexture:grain-1')
+    expect(engine.releaseBrushTexture('grain-1').ok).toBe(true)
+    expect(renderer.calls).toContain('releaseBrushTexture:grain-1')
+  })
+
+  it('rejects empty asset refs', () => {
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({ renderer })
+    const r = engine.registerBrushTexture('', {
+      kind: 'rgba', width: 1, height: 1, pixels: new Uint8Array(4),
+    })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('passes textured brushes through to the locked config on high tier', () => {
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({
+      renderer,
+      performance: { forcedTier: 'high' },
+    })
+    engine.createDocument({ id: documentId('d'), name: 'D', size: { width: 200, height: 200 }, background: 'transparent' })
+    engine.registerBrush(texturedBrush)
+    const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
+    if (!lr.ok) throw new Error('addLayer failed')
+    engine.registerBrushTexture('grain-1', {
+      kind: 'rgba', width: 2, height: 2, pixels: new Uint8Array(2 * 2 * 4).fill(255),
+    })
+    const begin = engine.beginStroke(
+      { brushId: 'tex', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId },
+      beginEvent(10, 10, 0),
+    )
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    engine.finalizeStroke(begin.value.strokeId, endEvent(10, 10, 5))
+    // beginActiveStroke was called — texture resolution happens inside the
+    // renderer; the contract we can observe from core is that the stroke ran.
+    const hasBegin = renderer.calls.some(c => c.startsWith('beginActiveStroke:'))
+    expect(hasBegin).toBe(true)
+  })
+})

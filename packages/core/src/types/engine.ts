@@ -1,0 +1,226 @@
+import type { DocumentDefinition, DocumentSnapshot } from './document.js'
+import type { Layer, LayerKind, MaterialFamily } from './layer.js'
+import type { LayerId, StrokeId, TransactionId } from './ids.js'
+import type { BrushDefinition } from './brush.js'
+import type { StrokeInvocation } from './stroke.js'
+import type { NormalizedInputEvent } from './input.js'
+import type { CameraIntent, ViewportConstraints, ViewportState } from './viewport.js'
+import type { FlatExportOptions, FlatExportResult } from './export.js'
+import type { EngineResult } from './result.js'
+import type { DrawingRenderer, BrushTextureSource } from './renderer.js'
+import type { HistoryBudget } from './history.js'
+import type { PerformanceManager, PerformanceManagerOptions, PerformanceTier } from '../performance/index.js'
+import type { FxManager, FxManagerOptions } from '../fx/index.js'
+import type { DiagnosticsManager } from '../diagnostics/index.js'
+import type { EngineState } from '../engine/state-machine.js'
+import type { ModuleRegistry } from '../registry/module-registry.js'
+import type { AssetRegistry } from '../registry/asset-registry.js'
+import type { OfficialEngineModule } from './module.js'
+import type { OperationDescriptor } from './operation-catalog.js'
+import type {
+  DocumentMetadata, DocumentPackageManifest, DrawingDocument,
+} from './document-package.js'
+
+export type CreateEngineOptions = {
+  readonly renderer: DrawingRenderer
+  readonly history?: HistoryBudget
+  readonly performance?: PerformanceManagerOptions | PerformanceManager
+  readonly fx?: FxManager | FxManagerOptions
+  /**
+   * Pre-registered official modules (plan section 2.A — boot order step 3).
+   * Hosts that want the materials/effects modules can pass them here so
+   * `onDocumentOpen` fires before the host has a chance to call
+   * `registerModule` between document creation and the first stroke.
+   */
+  readonly modules?: readonly OfficialEngineModule[]
+}
+
+export type CreateDocumentResult = { readonly snapshot: DocumentSnapshot }
+
+export type RichExportOptions = {
+  readonly metadata?: DocumentMetadata
+  readonly viewportState?: ViewportState
+  readonly extraCapabilities?: readonly string[]
+  readonly packageMetadata?: Readonly<Record<string, unknown>>
+}
+
+export type RichImportPlanContext = {
+  readonly supportedCapabilities: readonly string[]
+}
+
+export type ImportPlanResult = {
+  readonly status: 'success' | 'degraded' | 'failed' | 'blocked'
+  readonly document?: DrawingDocument
+  readonly missingCapabilities: readonly string[]
+  readonly warnings: readonly string[]
+  readonly reason?: string
+}
+
+export type RichImportOptions = {
+  readonly name?: string
+  readonly allowDegradedImport?: boolean
+  readonly seedAssets?: boolean
+}
+
+export type RichImportResult = {
+  readonly snapshot: DocumentSnapshot
+  readonly plan: ImportPlanResult
+}
+
+export type AddLayerOptions = {
+  readonly kind: LayerKind
+  readonly name: string
+  /**
+   * Insertion index within the target parent. When `parentGroupId` is null/
+   * omitted the layer is placed at the top level; otherwise it becomes a
+   * child of that group at the given index.
+   */
+  readonly index?: number
+  readonly parentGroupId?: LayerId | null
+  readonly opacity?: number
+  readonly visible?: boolean
+  readonly blendMode?: Layer['blendMode']
+  /** Material-only: which paint medium policy this material_raster represents. */
+  readonly materialFamily?: MaterialFamily
+  /** Material-only: persistent params handed to the materials module. */
+  readonly materialParams?: Readonly<Record<string, unknown>>
+  /** live_fx-only: effect type id for the effects module. */
+  readonly effectType?: string
+  /** live_fx-only: persistent effect parameters. */
+  readonly effectParams?: Readonly<Record<string, unknown>>
+}
+
+export type EngineEventName =
+  | 'document_changed'
+  | 'history_changed'
+  | 'viewport_changed'
+  | 'stroke_finalized'
+  | 'stroke_debug'
+  | 'state_changed'
+  | 'module_registered'
+  | 'error'
+
+export type StrokeDebugEvent = {
+  readonly strokeId: StrokeId
+  readonly processedPoints: ReadonlyArray<{ readonly x: number; readonly y: number; readonly pressure: number }>
+  readonly stamps: ReadonlyArray<{ readonly x: number; readonly y: number; readonly size: number }>
+}
+
+export interface DrawingEngine {
+  createDocument(def: DocumentDefinition): EngineResult<CreateDocumentResult>
+  closeDocument(): EngineResult<void>
+  getSnapshot(): DocumentSnapshot | null
+
+  addLayer(options: AddLayerOptions): EngineResult<{ readonly layerId: LayerId }>
+  removeLayer(id: LayerId): EngineResult<void>
+  reorderLayer(id: LayerId, toIndex: number): EngineResult<void>
+  /**
+   * Relocate a layer within the document tree. Pass `parentGroupId = null` to
+   * move it back to the top level. Moving a group into its own subtree is
+   * rejected. History records a single `move_layer` delta per call.
+   */
+  moveLayer(id: LayerId, parentGroupId: LayerId | null, index: number): EngineResult<void>
+  setLayerVisible(id: LayerId, visible: boolean): EngineResult<void>
+  setLayerLocked(id: LayerId, locked: boolean): EngineResult<void>
+  setLayerOpacity(id: LayerId, opacity: number): EngineResult<void>
+  setLayerBlendMode(id: LayerId, blendMode: Layer['blendMode']): EngineResult<void>
+  setLayerName(id: LayerId, name: string): EngineResult<void>
+  setActiveLayer(id: LayerId): EngineResult<void>
+
+  registerBrush(def: BrushDefinition): EngineResult<void>
+  getBrush(id: string): BrushDefinition | null
+
+  /**
+   * Uploads a brush-alpha texture keyed by assetRef. Brushes reference these
+   * via `texture.assetRef` on their BrushDefinition. Tier gating may skip
+   * texture usage at stroke start — registration still succeeds.
+   */
+  registerBrushTexture(assetRef: string, source: BrushTextureSource): EngineResult<void>
+  releaseBrushTexture(assetRef: string): EngineResult<void>
+
+  beginStroke(invocation: StrokeInvocation, beginEvent: NormalizedInputEvent): EngineResult<{ readonly strokeId: StrokeId }>
+  appendInput(strokeId: StrokeId, event: NormalizedInputEvent): EngineResult<void>
+  flushStroke(strokeId: StrokeId): EngineResult<void>
+  finalizeStroke(strokeId: StrokeId, endEvent: NormalizedInputEvent): EngineResult<void>
+  cancelStroke(strokeId: StrokeId): EngineResult<void>
+
+  undo(): EngineResult<void>
+  redo(): EngineResult<void>
+  beginTransaction(label: string): EngineResult<{ readonly transactionId: TransactionId }>
+  commitTransaction(id: TransactionId): EngineResult<void>
+  rollbackTransaction(id: TransactionId): EngineResult<void>
+
+  configureViewport(constraints: Partial<ViewportConstraints>): EngineResult<void>
+  applyCameraIntent(intent: CameraIntent): EngineResult<void>
+  setViewportSize(size: { readonly width: number; readonly height: number }, dpr: number): EngineResult<void>
+  getViewport(): ViewportState
+
+  /** Forces a presentation render. The engine also schedules its own. */
+  requestRender(): void
+
+  /** Device tier (high / medium / low) used for feature gating at stroke start. */
+  getPerformanceTier(): PerformanceTier
+  /** Direct access to the performance manager for advanced hosts. */
+  getPerformanceManager(): PerformanceManager
+
+  /**
+   * Direct access to the FX manager. FX hooks observe stroke events
+   * asynchronously and never block the paint pipeline.
+   */
+  getFxManager(): FxManager
+
+  /**
+   * Opt-in diagnostics hub — frame timing, stroke latency, memory usage.
+   * Disabled by default; call `getDiagnostics().setEnabled(true)` to begin
+   * collecting stats. No overhead when disabled.
+   */
+  getDiagnostics(): DiagnosticsManager
+
+  exportFlat(options: FlatExportOptions): Promise<EngineResult<FlatExportResult>>
+
+  /**
+   * Plan section 9 — assemble a {@link DocumentPackageManifest} for the open
+   * document. Pure: state is unchanged. Module-owned payloads ride in the
+   * manifest's `metadata.modulePayloads` so the result is a single
+   * JSON-serializable object.
+   */
+  exportRich(options?: RichExportOptions): EngineResult<DocumentPackageManifest>
+
+  /**
+   * Inspect a manifest without applying it. Returns a plan describing which
+   * capabilities the runtime cannot satisfy. Useful for UI prompts before
+   * accepting a degraded import.
+   */
+  planImportRich(manifest: DocumentPackageManifest, ctx?: RichImportPlanContext): EngineResult<ImportPlanResult>
+
+  /**
+   * Open a document from a {@link DocumentPackageManifest}. Replaces any open
+   * document. Honors `allowDegradedImport` to permit unsupported-capability
+   * documents to load in view-only/baked form.
+   */
+  importRich(manifest: DocumentPackageManifest, options?: RichImportOptions): EngineResult<RichImportResult>
+
+  on(event: EngineEventName, handler: (payload: unknown) => void): () => void
+
+  // Phase 1 contract surface --------------------------------------------------
+
+  /** Current canonical engine lifecycle state (plan section 2). */
+  getEngineState(): EngineState
+
+  /** Module registry for official material / effect modules (plan section 3). */
+  getModuleRegistry(): ModuleRegistry
+
+  /** Asset registry for portable shape / texture / effect assets (section 6). */
+  getAssetRegistry(): AssetRegistry
+
+  /**
+   * Register an official engine module. Returns `blocked` if a stroke is
+   * active or `invalid_argument` if the module shape is malformed.
+   */
+  registerModule(module: OfficialEngineModule): EngineResult<void>
+
+  /** Look up the operation descriptor for a first-class op (section 7). */
+  getOperationDescriptor(name: string): OperationDescriptor | null
+
+  dispose(): void
+}

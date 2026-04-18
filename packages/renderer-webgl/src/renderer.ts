@@ -1,0 +1,459 @@
+import type {
+  AffineMatrix, BlendMode, BrushTextureSource, DocumentSnapshot, DrawingRenderer,
+  FlatExportOptions, FlatExportResult, GroupLayer, Layer, LayerId, LockedStrokeConfig,
+  RendererCapabilities, RendererMemoryStats, Size, StampCommand, StrokeId, ViewportState,
+  ViewportTransform,
+} from '@drawtopia/engine-core'
+import { acquireContext, attachLossHandlers, type ContextLossHandlers } from './gl/context.js'
+import { GLState } from './gl/state.js'
+import { LayerTextureStore } from './surfaces/layer-textures.js'
+import { ActiveStrokeSurface } from './surfaces/active-stroke-surface.js'
+import { ScratchPool } from './surfaces/scratch-pool.js'
+import { BrushTextureStore } from './surfaces/brush-textures.js'
+import { createStampProgram, type StampProgram } from './programs/stamp-program.js'
+import { createCompositeProgram, type CompositeProgram } from './programs/composite-program.js'
+import { createPresentProgram, type PresentProgram } from './programs/present-program.js'
+import { exportFlat } from './export/flat-export.js'
+
+const texturesEnabledForTier = (tier: 'low' | 'medium' | 'high'): boolean => tier !== 'low'
+
+export type CreateWebGLRendererOptions = {
+  // Reserved for future tuning. Intentionally empty in Phase 1.
+}
+
+const PIXEL_TILE = 128
+
+/**
+ * Walk a group's subtree to see if it (or any nested group) contains the
+ * target layer id. Used to decide whether the top-level pass should emit the
+ * active-stroke preview itself or defer to a group's internal composition.
+ */
+const groupContains = (group: GroupLayer, targetId: LayerId, snapshot: DocumentSnapshot): boolean => {
+  for (const childId of group.children) {
+    if (childId === targetId) return true
+    const child = snapshot.layers.find(l => l.id === childId)
+    if (child?.kind === 'group' && groupContains(child, targetId, snapshot)) return true
+  }
+  return false
+}
+
+const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilities => {
+  const caps: { gpuVendor?: string; gpuRenderer?: string; maxTextureSize?: number } = {}
+  try {
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE)
+    if (typeof maxTex === 'number') caps.maxTextureSize = maxTex
+    const ext = gl.getExtension('WEBGL_debug_renderer_info')
+    if (ext) {
+      const vendor = gl.getParameter((ext as unknown as { UNMASKED_VENDOR_WEBGL: number }).UNMASKED_VENDOR_WEBGL)
+      const renderer = gl.getParameter((ext as unknown as { UNMASKED_RENDERER_WEBGL: number }).UNMASKED_RENDERER_WEBGL)
+      if (typeof vendor === 'string') caps.gpuVendor = vendor
+      if (typeof renderer === 'string') caps.gpuRenderer = renderer
+    }
+  } catch {
+    // getParameter can throw in locked-down contexts — fall through with partial data.
+  }
+  return caps
+}
+
+export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): DrawingRenderer => {
+  let gl: WebGL2RenderingContext | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let state: GLState | null = null
+  let layers: LayerTextureStore | null = null
+  let active: ActiveStrokeSurface | null = null
+  let scratch: ScratchPool | null = null
+  let brushTextures: BrushTextureStore | null = null
+  let stamp: StampProgram | null = null
+  let composite: CompositeProgram | null = null
+  let present: PresentProgram | null = null
+  let loss: ContextLossHandlers | null = null
+  let snapshot: DocumentSnapshot | null = null
+  let activeConfig: LockedStrokeConfig | null = null
+  let activeTextureRef: string | null = null
+  let capabilities: RendererCapabilities = {}
+
+  const requireGL = (): WebGL2RenderingContext => {
+    if (!gl) throw new Error('WebGL renderer not initialized')
+    return gl
+  }
+  const requireLayers = (): LayerTextureStore => {
+    if (!layers) throw new Error('WebGL renderer not initialized')
+    return layers
+  }
+
+  // Tracks the last-seen layer list so context-loss restore can rebuild
+  // persistent textures without requiring the engine to re-send attachDocument.
+  const trackedLayers: Layer[] = []
+  let contextLost = false
+
+  const rememberLayer = (layer: Layer): void => {
+    const idx = trackedLayers.findIndex(l => l.id === layer.id)
+    if (idx >= 0) trackedLayers[idx] = layer
+    else trackedLayers.push(layer)
+  }
+  const forgetLayer = (id: LayerId): void => {
+    const idx = trackedLayers.findIndex(l => l.id === id)
+    if (idx >= 0) trackedLayers.splice(idx, 1)
+  }
+
+  const rebuildGpuResources = (): void => {
+    if (!canvas) return
+    // Context was lost and may now be restored by the browser. Re-acquire the
+    // WebGL2 context from the same canvas and rebuild every GPU-owned surface.
+    gl = acquireContext(canvas)
+    state = new GLState(gl)
+    layers = new LayerTextureStore(gl)
+    active = new ActiveStrokeSurface(gl)
+    scratch = new ScratchPool(gl)
+    brushTextures = new BrushTextureStore(gl)
+    stamp = createStampProgram(gl)
+    composite = createCompositeProgram(gl)
+    present = createPresentProgram(gl)
+    capabilities = introspectCapabilities(gl)
+    if (snapshot) {
+      active.ensure(snapshot.size)
+      for (const layer of trackedLayers) layers.ensure(layer, snapshot.size)
+    }
+  }
+
+  const renderer: DrawingRenderer = {
+    initialize(c: HTMLCanvasElement) {
+      if (gl) throw new Error('renderer already initialized')
+      canvas = c
+      gl = acquireContext(c)
+      loss = attachLossHandlers(c)
+      state = new GLState(gl)
+      layers = new LayerTextureStore(gl)
+      active = new ActiveStrokeSurface(gl)
+      scratch = new ScratchPool(gl)
+      brushTextures = new BrushTextureStore(gl)
+      stamp = createStampProgram(gl)
+      composite = createCompositeProgram(gl)
+      present = createPresentProgram(gl)
+      capabilities = introspectCapabilities(gl)
+      // Internal self-healing: mark all GPU-backed fields invalid on context
+      // loss and rebuild them on restore. Runs BEFORE subscriber handlers so
+      // subscribers observe a recovered renderer.
+      loss.onLost(() => {
+        contextLost = true
+        // GL resources are now invalid. Drop references — we'll allocate new
+        // ones after restore. We intentionally do NOT call GL deletes because
+        // the lost context silently ignores them and could surface errors on
+        // some drivers.
+        stamp = null; composite = null; present = null
+        layers = null; active = null; scratch = null; brushTextures = null
+        state = null; gl = null
+      })
+      loss.onRestored(() => {
+        if (!contextLost) return
+        rebuildGpuResources()
+        contextLost = false
+      })
+    },
+    dispose() {
+      stamp?.dispose(); stamp = null
+      composite?.dispose(); composite = null
+      present?.dispose(); present = null
+      layers?.disposeAll(); layers = null
+      active?.dispose(); active = null
+      scratch?.dispose(); scratch = null
+      brushTextures?.disposeAll(); brushTextures = null
+      loss?.dispose(); loss = null
+      state?.reset(); state = null
+      gl = null
+      canvas = null
+      snapshot = null
+      capabilities = {}
+      trackedLayers.length = 0
+      contextLost = false
+    },
+
+    getCapabilities(): RendererCapabilities {
+      return capabilities
+    },
+
+    getMemoryStats(): RendererMemoryStats {
+      const layerStats = layers?.stats() ?? { count: 0, totalBytes: 0 }
+      const activeStats = active?.stats() ?? { hasTexture: false, bytes: 0 }
+      const scratchStats = scratch?.stats() ?? { slotCount: 0, totalBytes: 0 }
+      const brushStats = brushTextures?.stats() ?? { count: 0, totalBytes: 0 }
+      return {
+        layerTextureBytes: layerStats.totalBytes,
+        layerCount: layerStats.count,
+        activeStrokeBytes: activeStats.bytes,
+        scratchPoolBytes: scratchStats.totalBytes,
+        scratchSlotCount: scratchStats.slotCount,
+        brushTextureBytes: brushStats.totalBytes,
+        brushTextureCount: brushStats.count,
+      }
+    },
+
+    attachDocument(s) {
+      snapshot = s
+      requireGL()
+      active?.ensure(s.size)
+    },
+    detachDocument() {
+      layers?.disposeAll()
+      active?.dispose()
+      trackedLayers.length = 0
+      snapshot = null
+    },
+
+    resizeDocument(size: Size) {
+      if (!gl || !layers || !active) return
+      if (snapshot) snapshot = { ...snapshot, size }
+      // Layer textures resize via ensure(layer, size) on the next ensure call
+      // issued by the engine; here we take the direct path so any existing
+      // entries are reallocated eagerly and in one pass.
+      layers.resizeAll(size)
+      active.ensure(size)
+    },
+
+    ensureLayerTexture(layer: Layer, size: Size) {
+      requireLayers().ensure(layer, size)
+      rememberLayer(layer)
+    },
+    releaseLayerTexture(id: LayerId) {
+      layers?.release(id)
+      forgetLayer(id)
+    },
+
+    registerBrushTexture(assetRef: string, source: BrushTextureSource) {
+      if (!brushTextures) throw new Error('WebGL renderer not initialized')
+      brushTextures.register(assetRef, source)
+    },
+    releaseBrushTexture(assetRef: string) {
+      brushTextures?.release(assetRef)
+    },
+
+    beginActiveStroke(_strokeId: StrokeId, config: LockedStrokeConfig) {
+      activeConfig = config
+      // Tier gating in lock-config already strips `texture` on low tiers —
+      // but we still defensively verify the feature flag before binding.
+      activeTextureRef = texturesEnabledForTier(config.performanceTier)
+        ? (config.brush.texture?.assetRef ?? null)
+        : null
+      if (!snapshot || !active) return
+      active.ensure(snapshot.size)
+      active.clear()
+    },
+    drawStamps(_strokeId: StrokeId, stamps: readonly StampCommand[]) {
+      if (!gl || !active || !stamp) return
+      if (!snapshot) return
+      active.bind()
+      const texture = activeTextureRef && brushTextures ? brushTextures.get(activeTextureRef) : null
+      const textureScale = activeConfig?.brush.texture?.scale ?? 1
+      stamp.draw(stamps, {
+        documentSize: snapshot.size,
+        hardness: activeConfig?.brush.shape.hardness ?? 0.4,
+        texture,
+        textureScale,
+      })
+    },
+    compositeActiveStrokeIntoLayer(_strokeId: StrokeId, layerId: LayerId) {
+      if (!gl || !active || !composite) return
+      const layers2 = requireLayers()
+      if (!layers2.bindFramebufferFor(layerId)) return
+      // Resolved blend mode wins when the stroke explicitly carries one
+      // (erase always; brushes that declare composite.blendMode). For plain
+      // paint strokes the layer's own blend mode still drives composition so
+      // a multiply layer keeps stacking via multiply.
+      const resolved = activeConfig?.resolvedBlendMode ?? 'normal'
+      const blendMode: BlendMode = resolved !== 'normal'
+        ? resolved
+        : (layers2.get(layerId)?.layer.blendMode ?? 'normal')
+      const strokeOpacity = activeConfig?.brush.composite?.strokeOpacity ?? 1
+      composite.blit(active.getTexture(), strokeOpacity, blendMode)
+      activeConfig = null
+      activeTextureRef = null
+    },
+    discardActiveStroke(_strokeId: StrokeId) {
+      active?.clear()
+      activeConfig = null
+      activeTextureRef = null
+    },
+
+    readLayerTile(layerId: LayerId, tileX: number, tileY: number, tileSize: number) {
+      const gl2 = requireGL()
+      const layers2 = requireLayers()
+      const ok = layers2.bindFramebufferFor(layerId)
+      const out = new Uint8Array(tileSize * tileSize * 4)
+      if (!ok) return out
+      gl2.readPixels(tileX * tileSize, tileY * tileSize, tileSize, tileSize, gl2.RGBA, gl2.UNSIGNED_BYTE, out)
+      return out
+    },
+    writeLayerTile(layerId: LayerId, tileX: number, tileY: number, tileSize: number, pixels: Uint8Array) {
+      const layers2 = requireLayers()
+      const entry = layers2.get(layerId)
+      if (!entry) return
+      const gl2 = requireGL()
+      gl2.bindTexture(gl2.TEXTURE_2D, entry.texture.handle)
+      gl2.texSubImage2D(gl2.TEXTURE_2D, 0, tileX * tileSize, tileY * tileSize, tileSize, tileSize, gl2.RGBA, gl2.UNSIGNED_BYTE, pixels)
+    },
+
+    presentScene(viewport: ViewportTransform, vpState: ViewportState) {
+      if (!gl || !canvas || !snapshot || !present || !active || !composite || !scratch) return
+      const dpr = vpState.devicePixelRatio
+      const w = Math.round(vpState.viewportSize.width * dpr)
+      const h = Math.round(vpState.viewportSize.height * dpr)
+      if (canvas.width !== w) canvas.width = w
+      if (canvas.height !== h) canvas.height = h
+      const bg = snapshot.background
+      const dprScaled: AffineMatrix = {
+        a: viewport.matrix.a * dpr, b: viewport.matrix.b * dpr,
+        c: viewport.matrix.c * dpr, d: viewport.matrix.d * dpr,
+        tx: viewport.matrix.tx * dpr, ty: viewport.matrix.ty * dpr,
+      }
+      const presentationViewportSize = { width: w, height: h }
+      const layers2 = requireLayers()
+      const presentRef = present
+      const activeRef = active
+      const compositeRef = composite
+      const scratchRef = scratch
+      const snapshotRef = snapshot
+      const glRef = gl
+      // Two-phase preview/commit: the active stroke overlays the target layer
+      // at its finalized stroke opacity so the preview looks identical to the
+      // committed result. Without this, any strokeOpacity < 1 pops on release.
+      const activeStrokeOpacity = activeConfig?.brush.composite?.strokeOpacity ?? 1
+      const activeLayerId = activeConfig?.targetLayerId ?? null
+      // Plan section 4 — subtree composition. For each child in a group's
+      // children list, composite into the bound framebuffer. If we encounter a
+      // nested group, recurse into its own scratch target first, then
+      // composite the result at the group boundary using the group's opacity
+      // and blend mode.
+      const renderSubtreeIntoBound = (childIds: readonly LayerId[]): void => {
+        for (const childId of childIds) {
+          const child = snapshotRef.layers.find(l => l.id === childId)
+          if (!child) continue
+          const isActiveTarget = child.id === activeLayerId
+          if (!child.visible) {
+            // Hidden target still emits a preview at its slot — consistent
+            // with existing top-level behavior.
+            if (isActiveTarget) drawActivePreviewComposite(child.opacity)
+            continue
+          }
+          if (child.kind === 'group') {
+            const slot = scratchRef.acquire(snapshotRef.size)
+            slot.framebuffer.bind()
+            glRef.viewport(0, 0, snapshotRef.size.width, snapshotRef.size.height)
+            glRef.disable(glRef.BLEND)
+            glRef.clearColor(0, 0, 0, 0)
+            glRef.clear(glRef.COLOR_BUFFER_BIT)
+            renderSubtreeIntoBound(child.children)
+            // Return to the outer framebuffer that called us. Since we were
+            // bound to a parent scratch (or the top-level scratch), rebind it
+            // after the recursive pass.
+            glRef.bindFramebuffer(glRef.FRAMEBUFFER, currentBoundFramebuffer)
+            glRef.viewport(0, 0, snapshotRef.size.width, snapshotRef.size.height)
+            compositeRef.blit(slot.texture, child.opacity, child.blendMode)
+            slot.release()
+            continue
+          }
+          if (child.kind !== 'paint_raster' && child.kind !== 'material_raster') continue
+          const entry = layers2.get(child.id)
+          if (!entry) continue
+          compositeRef.blit(entry.texture, child.opacity, child.blendMode)
+          if (isActiveTarget) drawActivePreviewComposite(child.opacity)
+        }
+      }
+      let currentBoundFramebuffer: WebGLFramebuffer | null = null as WebGLFramebuffer | null
+      const drawActivePreviewComposite = (layerOpacity: number): void => {
+        try {
+          compositeRef.blit(activeRef.getTexture(), activeStrokeOpacity * layerOpacity, 'normal')
+        } catch {
+          // active surface may not be initialized yet
+        }
+      }
+      // Track whether the active stroke target is nested inside any group.
+      // If so, the group subtree render emits its preview; the top-level
+      // fallback should not.
+      const activeTargetIsInAnyGroup = activeLayerId !== null
+        && snapshotRef.layers.some(l => l.kind === 'group' && groupContains(l, activeLayerId, snapshotRef))
+      // Document-sized scratch that collects the final composited document.
+      const docSlot = scratchRef.acquire(snapshotRef.size)
+      currentBoundFramebuffer = docSlot.framebuffer.handle
+      docSlot.framebuffer.bind()
+      glRef.viewport(0, 0, snapshotRef.size.width, snapshotRef.size.height)
+      glRef.disable(glRef.BLEND)
+      if (bg === 'transparent') glRef.clearColor(0, 0, 0, 0)
+      else glRef.clearColor(bg.r, bg.g, bg.b, bg.a)
+      glRef.clear(glRef.COLOR_BUFFER_BIT)
+      // Walk top-level layerOrder with the same recursive semantics as a
+      // group's subtree. A hidden target at top level still emits its preview
+      // so the user keeps live feedback.
+      let emittedTopLevelPreview = activeLayerId === null || activeTargetIsInAnyGroup
+      for (const childId of snapshotRef.layerOrder) {
+        const child = snapshotRef.layers.find(l => l.id === childId)
+        if (!child) continue
+        const isActiveTarget = child.id === activeLayerId
+        if (!child.visible) {
+          if (isActiveTarget) {
+            drawActivePreviewComposite(child.opacity)
+            emittedTopLevelPreview = true
+          }
+          continue
+        }
+        if (child.kind === 'group') {
+          const slot = scratchRef.acquire(snapshotRef.size)
+          const prev: WebGLFramebuffer | null = currentBoundFramebuffer
+          slot.framebuffer.bind()
+          currentBoundFramebuffer = slot.framebuffer.handle
+          glRef.viewport(0, 0, snapshotRef.size.width, snapshotRef.size.height)
+          glRef.disable(glRef.BLEND)
+          glRef.clearColor(0, 0, 0, 0)
+          glRef.clear(glRef.COLOR_BUFFER_BIT)
+          renderSubtreeIntoBound(child.children)
+          glRef.bindFramebuffer(glRef.FRAMEBUFFER, prev)
+          currentBoundFramebuffer = prev
+          glRef.viewport(0, 0, snapshotRef.size.width, snapshotRef.size.height)
+          compositeRef.blit(slot.texture, child.opacity, child.blendMode)
+          slot.release()
+          continue
+        }
+        if (child.kind !== 'paint_raster' && child.kind !== 'material_raster') continue
+        const entry = layers2.get(child.id)
+        if (!entry) continue
+        compositeRef.blit(entry.texture, child.opacity, child.blendMode)
+        if (isActiveTarget) {
+          drawActivePreviewComposite(child.opacity)
+          emittedTopLevelPreview = true
+        }
+      }
+      if (!emittedTopLevelPreview && activeLayerId !== null) {
+        // Target isn't visible anywhere in the tree. Still render the preview
+        // so the user sees live feedback rather than a stalled scene.
+        drawActivePreviewComposite(1)
+      }
+      // Present the composed document to the viewport with DPR-scaled transform.
+      glRef.bindFramebuffer(glRef.FRAMEBUFFER, null)
+      glRef.viewport(0, 0, w, h)
+      glRef.disable(glRef.BLEND)
+      if (bg === 'transparent') glRef.clearColor(0, 0, 0, 0)
+      else glRef.clearColor(bg.r, bg.g, bg.b, bg.a)
+      glRef.clear(glRef.COLOR_BUFFER_BIT)
+      presentRef.draw(docSlot.texture, 1, snapshotRef.size, presentationViewportSize, dprScaled)
+      docSlot.release()
+    },
+
+    async exportFlat(options: FlatExportOptions): Promise<FlatExportResult> {
+      if (!gl || !layers || !present || !scratch) throw new Error('renderer not initialized')
+      return await exportFlat({ gl, layers, present, scratch, snapshot }, options)
+    },
+
+    onContextLost(handler) {
+      if (!loss) return () => {}
+      return loss.onLost(handler)
+    },
+    onContextRestored(handler) {
+      if (!loss) return () => {}
+      return loss.onRestored(handler)
+    },
+  }
+
+  // Suppress unused warning for PIXEL_TILE — exposed for documentation/tests later.
+  void PIXEL_TILE
+
+  return renderer
+}

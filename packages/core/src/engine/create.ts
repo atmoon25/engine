@@ -1,0 +1,341 @@
+import type { CreateEngineOptions, DrawingEngine, EngineEventName } from '../types/engine.js'
+import { BrushRegistry } from '../brush/registry.js'
+import { validateBrushDefinition } from '../brush/validate.js'
+import { HistoryStore } from '../history/store.js'
+import { StrokeSessionManager } from '../stroke/session.js'
+import { ViewportController } from '../viewport/controller.js'
+import { EventBus } from '../util/event-bus.js'
+import { ok, err } from '../util/result.js'
+import { RenderScheduler } from './render-scheduler.js'
+import {
+  type PerformanceManager, type PerformanceManagerOptions,
+  createPerformanceManager,
+} from '../performance/index.js'
+import { type FxManager, type FxManagerOptions, createFxManager } from '../fx/index.js'
+import { DiagnosticsManager } from '../diagnostics/index.js'
+import {
+  addLayerOp, closeDocumentOp, createDocumentOp, getSnapshot, importRichOp,
+  moveLayerOp, removeLayerOp,
+  reorderLayerOp, setActiveLayerOp, setLayerBlendModeOp, setLayerLockedOp, setLayerNameOp,
+  setLayerOpacityOp, setLayerVisibleOp,
+} from './operations/document-ops.js'
+import {
+  appendInputOp, beginStrokeOp, cancelStrokeOp, finalizeStrokeOp, flushStrokeOp,
+} from './operations/stroke-ops.js'
+import {
+  beginTransactionOp, commitTransactionOp, redoOp, rollbackTransactionOp, undoOp,
+} from './operations/history-ops.js'
+import {
+  applyCameraIntentOp, configureViewportOp, setViewportSizeOp,
+} from './operations/viewport-ops.js'
+import { exportFlatOp, exportRichOp, planImportRichOp } from './operations/export-ops.js'
+import type { SnapshotStore } from '../document/snapshot-store.js'
+import { EngineStateMachine } from './state-machine.js'
+import { ModuleRegistry } from '../registry/module-registry.js'
+import { AssetRegistry } from '../registry/asset-registry.js'
+import type { OfficialEngineModule, ModuleContext } from '../types/module.js'
+import { getOperationDescriptor } from '../types/operation-catalog.js'
+
+const resolvePerformance = (
+  opt: PerformanceManagerOptions | PerformanceManager | undefined,
+): PerformanceManager => {
+  if (opt && typeof (opt as PerformanceManager).getTier === 'function') {
+    return opt as PerformanceManager
+  }
+  return createPerformanceManager((opt as PerformanceManagerOptions) ?? {})
+}
+
+const resolveFx = (
+  opt: FxManager | FxManagerOptions | undefined,
+): FxManager => {
+  if (opt && typeof (opt as FxManager).emitStrokeEvent === 'function') {
+    return opt as FxManager
+  }
+  return createFxManager((opt as FxManagerOptions) ?? {})
+}
+
+export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine => {
+  // Plan section 2.A — engine boot order:
+  //   1. Create instance  2. Attach renderer  3. Register modules (registry)
+  //   4. Create ViewportController  5. Create HistoryManager  6. Create AssetRegistry
+  //   7. Expose API
+  const stateMachine = new EngineStateMachine()
+  const renderer = options.renderer
+  const modules = new ModuleRegistry()
+  const assets = new AssetRegistry()
+  const brushes = new BrushRegistry()
+  const history = new HistoryStore(options.history)
+  const sessions = new StrokeSessionManager()
+  const performance = resolvePerformance(options.performance)
+  const fx = resolveFx(options.fx)
+  const diagnostics = new DiagnosticsManager()
+  // Engine assembled — transition uninitialized → booted.
+  stateMachine.transition('boot')
+  const rendererCaps = renderer.getCapabilities?.() ?? {}
+  if (rendererCaps.gpuVendor || rendererCaps.gpuRenderer || rendererCaps.maxTextureSize) {
+    performance.setGPUInfo({
+      ...(rendererCaps.gpuVendor !== undefined ? { vendor: rendererCaps.gpuVendor } : {}),
+      ...(rendererCaps.gpuRenderer !== undefined ? { renderer: rendererCaps.gpuRenderer } : {}),
+      ...(rendererCaps.maxTextureSize !== undefined ? { maxTextureSize: rendererCaps.maxTextureSize } : {}),
+    })
+  }
+  let store: SnapshotStore | null = null
+  const controller = new ViewportController({ width: 1, height: 1 })
+  const bus = new EventBus<{
+    document_changed: unknown
+    history_changed: unknown
+    viewport_changed: unknown
+    stroke_finalized: unknown
+    stroke_debug: unknown
+    state_changed: unknown
+    module_registered: unknown
+    error: unknown
+  }>()
+
+  let lastFrameTime = 0
+  const now = () => {
+    const g = globalThis as unknown as { performance?: { now(): number } }
+    return g.performance?.now?.() ?? Date.now()
+  }
+  const updateMemorySnapshot = (): void => {
+    if (!diagnostics.isEnabled()) return
+    const stats = renderer.getMemoryStats?.()
+    if (stats) {
+      diagnostics.memory.setLayers(stats.layerTextureBytes, stats.layerCount)
+      diagnostics.memory.setActiveStroke(stats.activeStrokeBytes)
+      diagnostics.memory.setScratchPool(stats.scratchPoolBytes, stats.scratchSlotCount)
+      diagnostics.memory.setBrushTextures(stats.brushTextureBytes, stats.brushTextureCount)
+    }
+    diagnostics.memory.setHistory(history.byteUsage())
+    diagnostics.recordMemorySnapshot()
+  }
+  const scheduler = new RenderScheduler(() => {
+    if (!store) return
+    const t = now()
+    if (lastFrameTime > 0) {
+      const delta = t - lastFrameTime
+      performance.recordFrameTime(delta)
+      if (diagnostics.isEnabled()) diagnostics.recordFrame(delta)
+    }
+    lastFrameTime = t
+    renderer.presentScene(controller.getTransform(), controller.getState())
+    if (diagnostics.isEnabled()) updateMemorySnapshot()
+  })
+
+  performance.subscribeDegradation(state => {
+    if (!diagnostics.isEnabled()) return
+    diagnostics.emitDegradation({
+      active: state.active,
+      reason: state.active ? 'slow_frames' : 'recovered',
+      averageFrameMs: state.averageFrameMs,
+    })
+  })
+
+  const emitChanged = () => bus.emit('document_changed', store?.getSnapshot() ?? null)
+  const emitHistoryChanged = () => bus.emit('history_changed', null)
+  const emitViewportChanged = () => bus.emit('viewport_changed', controller.getState())
+  const emitFinalized = (id: import('../types/ids.js').StrokeId) => bus.emit('stroke_finalized', { strokeId: id })
+  const emitDebug = (payload: import('../types/engine.js').StrokeDebugEvent) => bus.emit('stroke_debug', payload)
+
+  stateMachine.onChange((next, prev, transition) => {
+    bus.emit('state_changed', { prev, next, transition })
+  })
+
+  const buildModuleContext = (): ModuleContext => ({
+    engineState: stateMachine.getState(),
+    documentSnapshot: store?.getSnapshot() ?? null,
+    performanceTier: performance.getTier(),
+  })
+
+  const docCtx = {
+    get store() { return store },
+    setStore(s: SnapshotStore | null) {
+      store = s
+      if (s) {
+        const size = s.getSnapshot().size
+        controller.setDocumentSize(size)
+        controller.setSize(size, 1)
+      }
+    },
+    renderer, history, sessions, emitChanged,
+    stateMachine, modules, assets, buildModuleContext,
+  }
+
+  const strokeCtx = {
+    get store() { return store },
+    brushes, sessions, history, renderer,
+    performance,
+    fx,
+    diagnostics,
+    emitChanged, emitFinalized, emitDebug,
+    scheduleRender: () => scheduler.request(),
+    stateMachine, modules, buildModuleContext,
+  }
+
+  const historyCtx = {
+    get store() { return store },
+    history, sessions, renderer,
+    emitChanged, emitHistoryChanged,
+    scheduleRender: () => scheduler.request(),
+  }
+
+  const vpCtx = {
+    controller,
+    emitViewportChanged,
+    scheduleRender: () => scheduler.request(),
+  }
+
+  const exportCtx = {
+    renderer,
+    get store() { return store },
+    viewport: controller,
+    modules,
+    assets,
+    buildModuleContext,
+  }
+
+  const engine: DrawingEngine = {
+    createDocument: def => createDocumentOp(docCtx, def),
+    closeDocument: () => closeDocumentOp(docCtx),
+    getSnapshot: () => getSnapshot(docCtx),
+
+    addLayer: opts => addLayerOp(docCtx, opts),
+    removeLayer: id => removeLayerOp(docCtx, id),
+    reorderLayer: (id, to) => reorderLayerOp(docCtx, id, to),
+    moveLayer: (id, parent, index) => moveLayerOp(docCtx, id, parent, index),
+    setLayerVisible: (id, v) => setLayerVisibleOp(docCtx, id, v),
+    setLayerLocked: (id, v) => setLayerLockedOp(docCtx, id, v),
+    setLayerOpacity: (id, v) => setLayerOpacityOp(docCtx, id, v),
+    setLayerBlendMode: (id, v) => setLayerBlendModeOp(docCtx, id, v),
+    setLayerName: (id, v) => setLayerNameOp(docCtx, id, v),
+    setActiveLayer: id => setActiveLayerOp(docCtx, id),
+
+    registerBrush: def => {
+      const v = validateBrushDefinition(def)
+      if (!v.ok) return v
+      brushes.register(def)
+      return ok(undefined)
+    },
+    getBrush: id => brushes.get(id),
+
+    registerBrushTexture: (assetRef, source) => {
+      if (typeof assetRef !== 'string' || assetRef.length === 0) {
+        return err('invalid_argument', 'assetRef must be a non-empty string')
+      }
+      renderer.registerBrushTexture(assetRef, source)
+      return ok(undefined)
+    },
+    releaseBrushTexture: assetRef => {
+      if (typeof assetRef !== 'string' || assetRef.length === 0) {
+        return err('invalid_argument', 'assetRef must be a non-empty string')
+      }
+      renderer.releaseBrushTexture(assetRef)
+      return ok(undefined)
+    },
+
+    beginStroke: (invocation, e) => beginStrokeOp(strokeCtx, invocation, e),
+    appendInput: (id, e) => appendInputOp(strokeCtx, id, e),
+    flushStroke: id => flushStrokeOp(strokeCtx, id),
+    finalizeStroke: (id, e) => finalizeStrokeOp(strokeCtx, id, e),
+    cancelStroke: id => cancelStrokeOp(strokeCtx, id),
+
+    undo: () => undoOp(historyCtx),
+    redo: () => redoOp(historyCtx),
+    beginTransaction: label => beginTransactionOp(historyCtx, label),
+    commitTransaction: id => commitTransactionOp(historyCtx, id),
+    rollbackTransaction: id => rollbackTransactionOp(historyCtx, id),
+
+    configureViewport: c => configureViewportOp(vpCtx, c),
+    applyCameraIntent: i => applyCameraIntentOp(vpCtx, i),
+    setViewportSize: (size, dpr) => setViewportSizeOp(vpCtx, size, dpr),
+    getViewport: () => controller.getState(),
+
+    requestRender: () => scheduler.request(),
+
+    getPerformanceTier: () => performance.getTier(),
+    getPerformanceManager: () => performance,
+
+    getFxManager: () => fx,
+
+    getDiagnostics: () => diagnostics,
+
+    exportFlat: opts => exportFlatOp(exportCtx, opts),
+
+    exportRich: opts => exportRichOp(exportCtx, opts),
+    planImportRich: (manifest, importCtx) => planImportRichOp(manifest, importCtx ?? {
+      supportedCapabilities: [
+        'layer:paint_raster',
+        'layer:material_raster',
+        'layer:live_fx',
+        'layer:group',
+        'feature:group_layers',
+        ...modules.capabilities(),
+      ],
+    }),
+    importRich: (manifest, opts) => importRichOp(docCtx, manifest, opts ?? {}),
+
+    on: (event: EngineEventName, handler) => bus.on(event, handler),
+
+    getEngineState: () => stateMachine.getState(),
+    getModuleRegistry: () => modules,
+    getAssetRegistry: () => assets,
+    registerModule: (module: OfficialEngineModule) => {
+      const guard = stateMachine.assertOpAllowed('registerModule')
+      if (!guard.ok) return guard
+      const r = modules.register(module)
+      if (!r.ok) return r
+      bus.emit('module_registered', { moduleId: module.id, kind: module.kind })
+      // Give the module a chance to observe an already-open document.
+      if (store && module.onDocumentOpen) {
+        try {
+          module.onDocumentOpen(store.getSnapshot(), buildModuleContext())
+        } catch (e) {
+          // Isolated — module errors never abort registration.
+          bus.emit('error', { moduleId: module.id, error: e })
+        }
+      }
+      return r
+    },
+    getOperationDescriptor: (name: string) => getOperationDescriptor(name) ?? null,
+
+    dispose: () => {
+      // Plan section 2.L + 12 — teardown safety: cancel every live stroke
+      // before tearing down GPU/host resources so renderers never receive
+      // composite calls into freed surfaces.
+      const liveSessions = sessions.list?.() ?? []
+      for (const s of liveSessions) {
+        try { renderer.discardActiveStroke(s.session.id) } catch { /* contained */ }
+      }
+      sessions.clear()
+      history.clear()
+      scheduler.dispose()
+      bus.clear()
+      performance.dispose()
+      fx.dispose()
+      diagnostics.dispose()
+      modules.clear()
+      assets.dispose()
+      if (store) {
+        renderer.detachDocument()
+        store = null
+      }
+      renderer.dispose()
+      stateMachine.transition('dispose')
+    },
+  }
+
+  // Plumb renderer context loss/restore into the error event surface.
+  renderer.onContextLost(() => bus.emit('error', err('renderer_failure', 'webgl context lost')))
+  renderer.onContextRestored(() => bus.emit('document_changed', store?.getSnapshot() ?? null))
+
+  // Plan section 2.A.3 — register pre-supplied official modules at boot so
+  // their hooks fire from the very first document open onward.
+  if (options.modules) {
+    for (const m of options.modules) {
+      const r = modules.register(m)
+      if (r.ok) bus.emit('module_registered', { moduleId: m.id, kind: m.kind })
+    }
+  }
+
+  return engine
+}
