@@ -22,6 +22,17 @@ export type PerformanceManagerOptions = {
    * How many consecutive fast frames restore degraded features. Default 3.
    */
   readonly recoveryFrameCount?: number
+  /**
+   * Upper bound on what counts as a real frame. Wall-clock deltas above this
+   * are ignored — they come from the tab being backgrounded or the user idling
+   * between interactions (e.g. several seconds pass between two stroke starts,
+   * or between two full-grid re-renders in the visual-tests panel). Left
+   * un-gated, those "frames" trip degradation and strip `brush.texture` from
+   * every subsequent stroke even though actual rendering is fast. Defaults to
+   * 500ms (a 2fps render is still plausibly a slow frame; anything slower
+   * than that is idle, not load).
+   */
+  readonly maxFrameMs?: number
 }
 
 export type DegradationState = {
@@ -58,6 +69,7 @@ const CHANGE_COOLDOWN_FRAMES = 30
 const DEFAULT_DEGRADATION_MS = 33
 const DEFAULT_RECOVERY_MS = 20
 const DEFAULT_RECOVERY_FRAMES = 3
+const DEFAULT_MAX_FRAME_MS = 500
 
 type MutableSignals = {
   hardwareConcurrency?: number
@@ -129,6 +141,7 @@ export const createPerformanceManager = (
   const degradationThreshold = options.degradationFrameMs ?? DEFAULT_DEGRADATION_MS
   const recoveryThreshold = options.recoveryFrameMs ?? DEFAULT_RECOVERY_MS
   const recoveryFrameCount = options.recoveryFrameCount ?? DEFAULT_RECOVERY_FRAMES
+  const maxFrameMs = options.maxFrameMs ?? DEFAULT_MAX_FRAME_MS
 
   const frames: number[] = []
   let frameCursor = 0
@@ -183,6 +196,12 @@ export const createPerformanceManager = (
     },
     recordFrameTime(deltaMs: number) {
       if (!Number.isFinite(deltaMs) || deltaMs <= 0) return
+      // Reject frames that are too long to plausibly be rendering — those
+      // come from user idle between interactions (e.g. seconds elapse before
+      // the next stroke begin, or between two visual-tests replays). Treating
+      // them as slow frames permanently degrades features (strips textures,
+      // jitter, tighter spacing) even though rendering itself is fast.
+      if (deltaMs > maxFrameMs) return
       // Degradation tracks the most recent frame independently so emergencies
       // can trigger before the tier downgrade cooldown would allow a change.
       if (deltaMs >= degradationThreshold) {
