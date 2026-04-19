@@ -303,27 +303,6 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
   let layerId: LayerId | null = null
   let initialized = false
 
-  // Diagnostic: count stamps emitted per stroke via stroke_debug events.
-  type Bounds = { minY: number; maxY: number; minX: number; maxX: number }
-  type DebugState = { stamps: number; bounds: Bounds | null }
-  const debugState: DebugState = { stamps: 0, bounds: null }
-  engine.on('stroke_debug', (payload) => {
-    const e = payload as { stamps: readonly { x: number; y: number }[] }
-    if (!e.stamps) return
-    debugState.stamps += e.stamps.length
-    for (const s of e.stamps) {
-      const b = debugState.bounds
-      if (!b) {
-        debugState.bounds = { minY: s.y, maxY: s.y, minX: s.x, maxX: s.x }
-      } else {
-        if (s.y < b.minY) b.minY = s.y
-        if (s.y > b.maxY) b.maxY = s.y
-        if (s.x < b.minX) b.minX = s.x
-        if (s.x > b.maxX) b.maxX = s.x
-      }
-    }
-  })
-
   let basePresetId = workbench.getInitialBrushId()
   let strokeShape: StrokeShape = 'scurve'
 
@@ -422,8 +401,6 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     initIfNeeded()
     resetLayer()
     diag = makeDiag()
-    debugState.stamps = 0
-    debugState.bounds = null
 
     const base = workbench.getOriginal(basePresetId)
     const inkColor = { r: 0.13, g: 0.13, b: 0.13, a: 1 }
@@ -431,7 +408,6 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     // something to composite against.
     const underlayColor = { r: 0.85, g: 0.45, b: 0.25, a: 1 }
 
-    console.log(`[visual-tests] doc=${gridDims.width}x${gridDims.height} dpr=${window.devicePixelRatio}`)
     let y = PADDING
     let lastSection = ''
     let rowIdx = 0
@@ -445,7 +421,6 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
         const tile = row.tiles[c]!
         const tx = PADDING + c * TILE_W
         const cell = { x: tx, y, w: TILE_W - 6, h: TILE_H }
-        if (c === 0) console.log(`[visual-tests] row ${rowIdx} (${row.section}/${row.name}) y=${y}`)
 
         if (tile.underlay) {
           // Underlay is drawn with the unmutated base preset in a warm color so
@@ -482,9 +457,6 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     }
 
     engine.requestRender()
-    const b = debugState.bounds as Bounds | null
-    const boundsStr = b ? `bounds x=${b.minX.toFixed(0)}..${b.maxX.toFixed(0)} y=${b.minY.toFixed(0)}..${b.maxY.toFixed(0)}` : 'no stamps'
-    console.log(`[visual-tests] total stamps=${debugState.stamps} ${boundsStr}`)
     reportDiag()
   }
 
@@ -568,7 +540,6 @@ const drawStrokeInCell = (args: {
 }): void => {
   const { engine, layerId, brush, brushIdOverride, cell, color, strokeShape, thicknessScale, diag, tileTag } = args
   const record = (label: string, msg: string): void => {
-    console.warn(`[visual-tests] ${tileTag} ${label}: ${msg}`)
     if (diag.errors.length < 10) diag.errors.push(`${tileTag}:${label}:${msg}`)
   }
   const def: BrushDefinition = {

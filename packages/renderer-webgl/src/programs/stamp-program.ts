@@ -102,11 +102,15 @@ export const createStampProgram = (gl: WebGL2RenderingContext): StampProgram => 
     const useTex = options.texture ? 1 : 0
     gl.uniform1f(program.uniform('u_useTexture'), useTex)
     gl.uniform1f(program.uniform('u_textureScale'), options.textureScale ?? 1)
-    if (options.texture) {
-      gl.activeTexture(gl.TEXTURE0)
-      gl.bindTexture(gl.TEXTURE_2D, options.texture.handle)
-      gl.uniform1i(program.uniform('u_texture'), 0)
-    }
+    // Always rebind TEXTURE0 — if we leave a prior binding in place (e.g. the
+    // active-stroke framebuffer's own texture, which `composite.blit` leaves
+    // bound after compositing a stroke into a layer) and then draw into that
+    // same framebuffer, the driver raises GL_INVALID_OPERATION for a feedback
+    // loop even when the shader does not sample the texture. Binding null
+    // here breaks that loop; when a brush texture is in use we bind it.
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, options.texture ? options.texture.handle : null)
+    gl.uniform1i(program.uniform('u_texture'), 0)
     gl.enable(gl.BLEND)
     gl.blendEquation(gl.FUNC_ADD)
     // Premultiplied: src is non-premultiplied in our pipeline, so use SRC_ALPHA, ONE_MINUS_SRC_ALPHA.
