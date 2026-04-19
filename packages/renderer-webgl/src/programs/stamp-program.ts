@@ -13,7 +13,7 @@ const QUAD_CORNERS = new Float32Array([
    1,  1,
 ])
 
-const FLOATS_PER_INSTANCE = 8 // pos.xy(2) + size(1) + rotation(1) + color.rgba(4)
+const FLOATS_PER_INSTANCE = 9 // pos.xy(2) + size(1) + rotation(1) + aspect(1) + color.rgba(4)
 
 export type StampDrawOptions = {
   readonly documentSize: { width: number; height: number }
@@ -46,6 +46,7 @@ export const createStampProgram = (gl: WebGL2RenderingContext): StampProgram => 
   const posLoc = program.attribute('a_position')
   const sizeLoc = program.attribute('a_size')
   const rotLoc = program.attribute('a_rotation')
+  const aspectLoc = program.attribute('a_aspect')
   const colorLoc = program.attribute('a_color')
   const stride = FLOATS_PER_INSTANCE * 4
 
@@ -60,8 +61,11 @@ export const createStampProgram = (gl: WebGL2RenderingContext): StampProgram => 
     gl.enableVertexAttribArray(rotLoc)
     gl.vertexAttribPointer(rotLoc, 1, gl.FLOAT, false, stride, 12)
     gl.vertexAttribDivisor(rotLoc, 1)
+    gl.enableVertexAttribArray(aspectLoc)
+    gl.vertexAttribPointer(aspectLoc, 1, gl.FLOAT, false, stride, 16)
+    gl.vertexAttribDivisor(aspectLoc, 1)
     gl.enableVertexAttribArray(colorLoc)
-    gl.vertexAttribPointer(colorLoc, 4, gl.FLOAT, false, stride, 16)
+    gl.vertexAttribPointer(colorLoc, 4, gl.FLOAT, false, stride, 20)
     gl.vertexAttribDivisor(colorLoc, 1)
   }
   setupInstancedAttribs()
@@ -89,6 +93,7 @@ export const createStampProgram = (gl: WebGL2RenderingContext): StampProgram => 
       data[o++] = s.position.y
       data[o++] = s.size
       data[o++] = s.rotation
+      data[o++] = s.aspect
       data[o++] = s.color.r
       data[o++] = s.color.g
       data[o++] = s.color.b

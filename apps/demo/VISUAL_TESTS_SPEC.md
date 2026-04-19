@@ -71,13 +71,18 @@ A single ~70px stamp per tile.
 - Tile 5 (1.0): sharp-edged disk — uniform dark with a crisp circular boundary.
 - Falloff softness decreases monotonically.
 
-### `07 shape/aspectRatio` — **RENDERER LIMITATION**
-Spec: each tile would show a horizontally-squished ellipse. Tile 1 (0.2) would be a thin horizontal bar; Tile 5 (1.0) a circle.
-**Actual:** all tiles are circles. The stamp vertex shader (`STAMP_VERT` in `packages/renderer-webgl/src/shaders/sources.ts`) only consumes `a_size` and `a_rotation`; aspectRatio never reaches the GPU. Row label flagged `(renderer stub)`.
+### `07 shape/aspectRatio` — values `0.2, 0.4, 0.6, 0.8, 1.0`
+A single ~70px hard-edged stamp per tile.
+- Tile 1 (0.2): thin horizontal ellipse (y-squished to 20%).
+- Tile 5 (1.0): circle.
+- Major-axis-to-minor-axis ratio changes monotonically. Stamp vertex shader applies `a_aspect` as a per-instance y-squish before rotation.
 
-### `08 shape/rotation` — **RENDERER LIMITATION (transitive)**
-Spec: rotating a non-circular stamp (aspectRatio < 1) would tilt it visibly; tiles span −90°..+90°.
-**Actual:** stamps are forced circular by the aspectRatio limitation, so rotation has no visible effect. Row label flagged `(needs aspect)`.
+### `08 shape/rotation` — values `−90°, −45°, 0°, 45°, 90°`
+Row override forces `aspectRatio = 0.35` so there's an orientation to rotate. Single stamp per tile.
+- Tile 1 (−90°): vertical tall ellipse.
+- Tile 3 (0°): horizontal flat ellipse.
+- Tile 5 (+90°): vertical again (symmetric with Tile 1 since ellipses are 180°-periodic).
+- Each intermediate tile shows the ellipse tilted to the labelled angle.
 
 ---
 
@@ -111,8 +116,10 @@ S-curve, size=20, wide spacing, strokeOpacity=1.
 - Tile 5 (1.0): end stamps (low pressure) nearly transparent; middle stamps fully opaque.
 - Per-stamp alpha variation increases monotonically.
 
-### `13 dynamics/tilt-x→rotation` — **RENDERER LIMITATION**
-Same root cause as `08 shape/rotation`. Spec: with tilt-x→rotation curve enabled, stamps rotate proportional to tilt. **Actual:** invisible because stamps are circular. Label flagged `(needs aspect)`.
+### `13 dynamics/tilt-x→rotation` — values `off, on`
+S-curve with tiltX sweeping −1→+1 along the path. Row override forces `aspectRatio=0.35`.
+- Tile 1 (off): the stroke's elliptical stamps stay aligned along the path direction — no tilt influence.
+- Tile 2 (on): stamps rotate proportional to tilt, producing a visible orientation sweep along the stroke.
 
 ### `14 dynamics/jitter.position` — values `0, 0.25, 0.5, 1.0, 2.0`
 Straight stroke + size=14.
@@ -132,8 +139,11 @@ Straight stroke, size=18, wide spacing (so individual stamps are visible).
 - Tile 5 (1.0): some stamps nearly transparent, some dark; clear per-stamp opacity differences.
 - Per-stamp alpha variance increases monotonically.
 
-### `17 dynamics/jitter.rotation` — **RENDERER LIMITATION**
-Same root cause. Spec: random rotations would scatter stamp orientations. **Actual:** invisible; circles. Label flagged `(needs aspect)`.
+### `17 dynamics/jitter.rotation` — values `0°, 23°, 45°, 90°, 180°`
+Straight stroke, aspectRatio=0.35, widely-spaced stamps so individual rotations are visible.
+- Tile 1 (0°): ellipses all aligned with the stroke.
+- Tile 5 (180°): each stamp's rotation is fully random within ±180°; stamps point every direction.
+- Rotational variance increases monotonically.
 
 ---
 
@@ -181,23 +191,21 @@ and re-check this table.
 | 04 | path/smoothing.mode | ⚠️ PARTIAL | EMA visibly smooths; catmull/bezier/hybrid are indistinguishable from `none` on a dense triangle-wave input — see row spec for known limitation. |
 | 05 | path/smoothing.amount | ✅ PASS | Sharp zigzag → nearly straight; pushed values up the curve so each step matters. |
 | 06 | shape/hardness | ✅ PASS | Soft halo → crisp disk. |
-| 07 | shape/aspectRatio | 🚫 RENDERER STUB | All circles. Stamp shader doesn't consume aspectRatio — labelled. |
-| 08 | shape/rotation | 🚫 RENDERER STUB | Transitive on aspectRatio — labelled. |
+| 07 | shape/aspectRatio | ✅ PASS | Thin ellipse → circle. Stamp shader now squishes the quad by `a_aspect` before rotation. |
+| 08 | shape/rotation | ✅ PASS | Elliptical stamp tilts through −90°..+90°. |
 | 09 | texture/kind | 🚫 PARTIAL STUB | none + custom render correctly; grain/weave/dots are stubs labelled `(stub)`. |
 | 10 | texture/scale | ✅ PASS | Coarse → fine; capped at 3.0 since the demo-noise texture is 128px. |
 | 11 | dynamics/pressure→size | ✅ PASS | Uniform → narrow-thick-narrow taper. |
 | 12 | dynamics/pressure→opacity | ✅ PASS | End stamps progressively fade as influence rises. |
-| 13 | dynamics/tilt-x→rotation | 🚫 RENDERER STUB | Needs aspectRatio support — labelled. |
+| 13 | dynamics/tilt-x→rotation | ✅ PASS | Off: uniform; on: stamps twist as tilt sweeps −1→+1. |
 | 14 | dynamics/jitter.position | ✅ PASS | Clean line → fuzzy edges. |
 | 15 | dynamics/jitter.size | ✅ PASS | Uniform → bumpy-ribbon. |
 | 16 | dynamics/jitter.opacity | ✅ PASS | Uniform stamps → mixed opaque + transparent stamps. |
-| 17 | dynamics/jitter.rotation | 🚫 RENDERER STUB | Needs aspectRatio support — labelled. |
+| 17 | dynamics/jitter.rotation | ✅ PASS | Aligned → fully scattered ellipse orientations. |
 | 18 | composite/strokeOpacity | ✅ PASS | Faint → solid stroke. |
 | 19 | composite/blendMode | ✅ PASS | source-over covers, multiply darkens, screen lightens, overlay falls through to source-over (labelled stub), destination-out cuts a hole through the underlay's halo. |
 
-**Summary:** 14 / 20 PASS, 1 PARTIAL (smoothing.mode — known limitation),
-5 RENDERER STUBS (aspectRatio + everything that depends on it, plus the
-procedural texture kinds and `overlay` blend mode). Stubs are honest
-labels, not failures — they tell us what the engine doesn't implement
-yet, which is itself a useful signal for where to invest renderer work
-next.
+**Summary:** 18 / 20 PASS, 1 PARTIAL (smoothing.mode — known limitation),
+1 PARTIAL STUB (texture/kind — procedural grain/weave/dots kinds),
+plus `overlay` as a single stubbed tile in row 19. Remaining engine
+gaps: procedural texture kinds (grain/weave/dots), overlay blend mode.

@@ -163,6 +163,7 @@ export class StampGenerator {
       size: baseSize,
       opacity: baseOpacity,
       rotation: (this.config.brush.shape.rotation ?? 0) + dyn.rotationOffset,
+      aspect: this.config.brush.shape.aspectRatio ?? 1,
       color: this.config.resolvedColor,
     }
     out.push(stamp)

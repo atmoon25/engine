@@ -5,6 +5,7 @@ in vec2 a_corner;
 in vec2 a_position;
 in float a_size;
 in float a_rotation;
+in float a_aspect;
 in vec4 a_color;
 
 uniform vec2 u_documentSize;
@@ -14,10 +15,15 @@ out vec4 v_color;
 
 void main() {
   float radius = a_size * 0.5;
+  // Squish the quad on the y axis by aspect BEFORE rotating so the elliptical
+  // major axis follows a_rotation. v_uv keeps the original (-1..1) corner so
+  // the fragment shader can evaluate the radial falloff as a circle in
+  // normalized-local space — the geometry does the ellipse work.
+  vec2 shaped = vec2(a_corner.x, a_corner.y * a_aspect);
   float c = cos(a_rotation);
   float s = sin(a_rotation);
-  vec2 rotated = vec2(a_corner.x * c - a_corner.y * s,
-                      a_corner.x * s + a_corner.y * c) * radius;
+  vec2 rotated = vec2(shaped.x * c - shaped.y * s,
+                      shaped.x * s + shaped.y * c) * radius;
   vec2 doc = a_position + rotated;
   vec2 ndc = (doc / u_documentSize) * 2.0 - 1.0;
   ndc.y = -ndc.y;

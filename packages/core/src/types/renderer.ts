@@ -11,6 +11,8 @@ export type StampCommand = {
   readonly size: number
   readonly opacity: number
   readonly rotation: number
+  /** Width:height ratio. 1 = circle; <1 squishes the y axis before rotation. */
+  readonly aspect: number
   readonly color: ColorRGBA
 }
 

@@ -201,12 +201,12 @@ const ROWS: readonly Row[] = [
       mutate: d => ({ ...d, shape: { ...d.shape, hardness: v } }),
     })),
   },
-  // Aspect: the current WebGL stamp shader renders every stamp as a circle —
-  // aspectRatio is on the BrushDefinition but never reaches the vertex
-  // program. Tiles will all look identical; labels note the limitation.
+  // Aspect: single stamp with varying horizontal squish — stamp shader
+  // applies aspectRatio via a per-instance attribute, squishing the quad's
+  // y before rotation.
   {
     section: 'Shape',
-    name: 'aspectRatio (renderer stub)',
+    name: 'aspectRatio',
     stroke: 'single-stamp',
     override: compose(sized(70), hardness(0.9)),
     tiles: [0.2, 0.4, 0.6, 0.8, 1.0].map(v => ({
@@ -214,12 +214,11 @@ const ROWS: readonly Row[] = [
       mutate: d => ({ ...d, shape: { ...d.shape, aspectRatio: v } }),
     })),
   },
-  // Rotation: depends on aspectRatio < 1 being visible, which the renderer
-  // doesn't support (see above). Kept so the row surfaces the limitation;
-  // all tiles read identical.
+  // Rotation: row override forces aspectRatio=0.35 so the shape is elliptical
+  // and rotation has something to tilt.
   {
     section: 'Shape',
-    name: 'rotation (needs aspect)',
+    name: 'rotation',
     stroke: 'single-stamp',
     override: compose(sized(70), hardness(0.9), flatten(0.35)),
     tiles: [-Math.PI / 2, -Math.PI / 4, 0, Math.PI / 4, Math.PI / 2].map(v => ({
@@ -310,11 +309,12 @@ const ROWS: readonly Row[] = [
       }),
     })),
   },
-  // Tilt → rotation: depends on stamps being elliptical (aspectRatio<1),
-  // which the renderer doesn't support. Tiles will read identical.
+  // Tilt → rotation: tiltX sweeps −1→+1 along the S-curve; with
+  // aspectRatio<1 forced via the override, each stamp's tilt-driven rotation
+  // reads as a varying orientation along the stroke.
   {
     section: 'Dynamics',
-    name: 'tilt-x→rotation (needs aspect)',
+    name: 'tilt-x→rotation',
     stroke: 'scurve',
     override: compose(sized(14), flatten(0.35)),
     tiles: [false, true].map(enabled => ({
@@ -361,12 +361,12 @@ const ROWS: readonly Row[] = [
       mutate: d => withJitter(d, 'opacity', v),
     })),
   },
-  // Jitter rotation: depends on stamps being elliptical (aspectRatio<1),
-  // which the renderer doesn't support. Wide spacing kept so individual
-  // stamps are visible, but all tiles read identical.
+  // Jitter rotation: flat ellipse + wide spacing so each stamp's random
+  // rotation reads individually. Progression: no jitter (aligned stamps) →
+  // full random (scattered orientations).
   {
     section: 'Dynamics',
-    name: 'jitter.rotation (needs aspect)',
+    name: 'jitter.rotation',
     stroke: 'straight',
     override: compose(sized(22), hardness(0.9), flatten(0.35), d => ({
       ...d,
