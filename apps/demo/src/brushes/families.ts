@@ -61,8 +61,8 @@ const acrylicFlat: BrushDefinition = {
         target: 'scatter',
         points: [
           { input: 0, output: 0 },
-          { input: 0.5, output: 4 },
-          { input: 1.5, output: 10 },
+          { input: 0.5, output: 0.15 },
+          { input: 1.5, output: 0.4 },
         ],
         combine: 'add',
       },
