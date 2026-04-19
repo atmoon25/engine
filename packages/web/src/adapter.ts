@@ -46,6 +46,21 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
   let palmPolicy = options.palmRejection ?? noneRejection()
   const mapper = new CoordinateMapper(canvas)
 
+  // Defensive: drawing requires the browser to NOT pan/zoom on the canvas.
+  // Most hosts set `touch-action: none` in CSS; we set it inline only when the
+  // computed value is the browser default ('auto') so we never override host
+  // intent. The original inline value is restored on dispose.
+  const view = canvas.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null)
+  let originalTouchAction: string | null = null
+  if (view) {
+    try {
+      if (view.getComputedStyle(canvas).touchAction === 'auto') {
+        originalTouchAction = canvas.style.touchAction
+        canvas.style.touchAction = 'none'
+      }
+    } catch { /* getComputedStyle can throw in detached/locked-down contexts */ }
+  }
+
   // Active strokes are keyed by browser pointer id.
   const activeStrokes = new Map<number, StrokeId>()
   const activePointers = new Map<number, PointerType>()
@@ -59,6 +74,29 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
   // host applies a camera change) convert to document space correctly.
   const syncTransform = () => { mapper.update(asTransform(engine)) }
   syncTransform()
+
+  // Refresh the cached canvas rect on layout-affecting events. Mobile is the
+  // motivating case: URL bar collapse/expand, virtual keyboard, address-bar
+  // height changes, pinch-zoom, orientation, and ancestor scroll all shift
+  // the canvas under the user. Without this the cached rect from construction
+  // becomes stale and pointer events map to the wrong document Y.
+  const refreshLayout = () => mapper.recomputeRect()
+  const layoutTargets: Array<{ target: EventTarget; type: string; opts?: AddEventListenerOptions }> = []
+  if (view) {
+    const passive: AddEventListenerOptions = { passive: true }
+    const passiveCapture: AddEventListenerOptions = { passive: true, capture: true }
+    // Capture-phase scroll picks up scrolls in any ancestor, not just window.
+    layoutTargets.push({ target: view, type: 'scroll', opts: passiveCapture })
+    layoutTargets.push({ target: view, type: 'resize', opts: passive })
+    layoutTargets.push({ target: view, type: 'orientationchange', opts: passive })
+    const vv = view.visualViewport
+    if (vv) {
+      layoutTargets.push({ target: vv, type: 'scroll', opts: passive })
+      layoutTargets.push({ target: vv, type: 'resize', opts: passive })
+    }
+    for (const t of layoutTargets) t.target.addEventListener(t.type, refreshLayout, t.opts)
+  }
+
 
   const sink = (event: NormalizedInputEvent) => {
     if (event.kind === 'begin') {
@@ -114,6 +152,9 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
   }
 
   const onPointerDown = (event: PointerEvent) => {
+    // Catch any layout shift between strokes that the layout listeners didn't
+    // cover (e.g. CSS-driven moves with no scroll/resize event).
+    mapper.recomputeRect()
     syncTransform()
     lastClient.set(event.pointerId, { x: event.clientX, y: event.clientY })
     // If a stale stroke exists for this pointer id (missed up/cancel), tear
@@ -278,6 +319,8 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
       canvas.removeEventListener('pointerup', onPointerUp)
       canvas.removeEventListener('pointercancel', onPointerCancel)
       canvas.removeEventListener('wheel', onWheel as EventListener)
+      for (const t of layoutTargets) t.target.removeEventListener(t.type, refreshLayout, t.opts)
+      if (originalTouchAction !== null) canvas.style.touchAction = originalTouchAction
       batcher.dispose()
       gesture.reset()
       resize?.dispose()

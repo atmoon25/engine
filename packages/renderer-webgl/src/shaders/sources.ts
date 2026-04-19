@@ -97,7 +97,10 @@ void main() {
   vec3 vp = u_docToViewport * vec3(docPx, 1.0);
   vec2 ndc = (vp.xy / u_viewportSize) * 2.0 - 1.0;
   ndc.y = -ndc.y;
-  v_uv = a_corner * 0.5 + 0.5;
+  // Layer/active textures store doc-top at high v (the stamp shader emits
+  // stamps with ndc.y flipped). Un-flip v here so the presented image
+  // matches doc orientation.
+  v_uv = vec2(a_corner.x * 0.5 + 0.5, -a_corner.y * 0.5 + 0.5);
   gl_Position = vec4(ndc, 0.0, 1.0);
 }
 `

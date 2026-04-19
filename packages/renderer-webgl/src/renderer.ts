@@ -24,6 +24,27 @@ export type CreateWebGLRendererOptions = {
 const PIXEL_TILE = 128
 
 /**
+ * Convert a doc-space tile (y-down) into the FBO-space rectangle (y-up) that
+ * intersects the layer texture. Returns the in-bounds rectangle plus the
+ * offset within the original tile-sized buffer where the in-bounds region
+ * lives, so callers can splat partial data into a tile-shaped Uint8Array
+ * without overrunning the FBO. Returns null when the tile is fully outside.
+ */
+const clampTileRegion = (
+  tileX: number, tileY: number, tileSize: number,
+  texWidth: number, texHeight: number,
+): { x: number; y: number; w: number; h: number; xOff: number; yOff: number } | null => {
+  const xFbo = tileX * tileSize
+  const yFbo = texHeight - (tileY + 1) * tileSize
+  const x = Math.max(0, xFbo)
+  const y = Math.max(0, yFbo)
+  const w = Math.min(tileSize - (x - xFbo), texWidth - x)
+  const h = Math.min(tileSize - (y - yFbo), texHeight - y)
+  if (w <= 0 || h <= 0) return null
+  return { x, y, w, h, xOff: x - xFbo, yOff: y - yFbo }
+}
+
+/**
  * Walk a group's subtree to see if it (or any nested group) contains the
  * target layer id. Used to decide whether the top-level pass should emit the
  * active-stroke preview itself or defer to a group's internal composition.
@@ -189,8 +210,15 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     },
 
     attachDocument(s) {
+      // Guard against use before initialize(), but tolerate the context-lost
+      // window where gl is temporarily null. Non-rendering document ops
+      // (setLayerVisible, reorderLayer, undo/redo paths that end in
+      // emitChanged → attachDocument) must not throw between a
+      // webglcontextlost event and its restore. The snapshot we store here
+      // is picked up by rebuildGpuResources on restore to re-ensure the
+      // active surface.
+      if (!canvas) throw new Error('WebGL renderer not initialized')
       snapshot = s
-      requireGL()
       active?.ensure(s.size)
     },
     detachDocument() {
@@ -242,6 +270,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       if (!gl || !active || !stamp) return
       if (!snapshot) return
       active.bind()
+      gl.viewport(0, 0, snapshot.size.width, snapshot.size.height)
       const texture = activeTextureRef && brushTextures ? brushTextures.get(activeTextureRef) : null
       const textureScale = activeConfig?.brush.texture?.scale ?? 1
       stamp.draw(stamps, {
@@ -253,8 +282,10 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     },
     compositeActiveStrokeIntoLayer(_strokeId: StrokeId, layerId: LayerId) {
       if (!gl || !active || !composite) return
+      if (!snapshot) return
       const layers2 = requireLayers()
       if (!layers2.bindFramebufferFor(layerId)) return
+      gl.viewport(0, 0, snapshot.size.width, snapshot.size.height)
       // Resolved blend mode wins when the stroke explicitly carries one
       // (erase always; brushes that declare composite.blendMode). For plain
       // paint strokes the layer's own blend mode still drives composition so
@@ -275,21 +306,52 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     },
 
     readLayerTile(layerId: LayerId, tileX: number, tileY: number, tileSize: number) {
-      const gl2 = requireGL()
-      const layers2 = requireLayers()
-      const ok = layers2.bindFramebufferFor(layerId)
       const out = new Uint8Array(tileSize * tileSize * 4)
-      if (!ok) return out
-      gl2.readPixels(tileX * tileSize, tileY * tileSize, tileSize, tileSize, gl2.RGBA, gl2.UNSIGNED_BYTE, out)
+      const layers2 = requireLayers()
+      const entry = layers2.get(layerId)
+      if (!entry) return out
+      if (!layers2.bindFramebufferFor(layerId)) return out
+      // Tile coords are doc-y (y-down) but the FBO is y-up. Convert and clamp
+      // to FBO bounds — partial tiles at the doc edges produce negative or
+      // out-of-bounds rectangles otherwise. Out-of-bounds pixels in the buffer
+      // stay zero, which matches the cleared-layer baseline.
+      const region = clampTileRegion(tileX, tileY, tileSize, entry.texture.width, entry.texture.height)
+      if (!region) return out
+      const gl2 = requireGL()
+      if (region.w === tileSize && region.h === tileSize && region.xOff === 0 && region.yOff === 0) {
+        gl2.readPixels(region.x, region.y, region.w, region.h, gl2.RGBA, gl2.UNSIGNED_BYTE, out)
+        return out
+      }
+      const tmp = new Uint8Array(region.w * region.h * 4)
+      gl2.readPixels(region.x, region.y, region.w, region.h, gl2.RGBA, gl2.UNSIGNED_BYTE, tmp)
+      const stride = region.w * 4
+      for (let row = 0; row < region.h; row++) {
+        const srcStart = row * stride
+        const dstStart = ((region.yOff + row) * tileSize + region.xOff) * 4
+        out.set(tmp.subarray(srcStart, srcStart + stride), dstStart)
+      }
       return out
     },
     writeLayerTile(layerId: LayerId, tileX: number, tileY: number, tileSize: number, pixels: Uint8Array) {
       const layers2 = requireLayers()
       const entry = layers2.get(layerId)
       if (!entry) return
+      const region = clampTileRegion(tileX, tileY, tileSize, entry.texture.width, entry.texture.height)
+      if (!region) return
       const gl2 = requireGL()
       gl2.bindTexture(gl2.TEXTURE_2D, entry.texture.handle)
-      gl2.texSubImage2D(gl2.TEXTURE_2D, 0, tileX * tileSize, tileY * tileSize, tileSize, tileSize, gl2.RGBA, gl2.UNSIGNED_BYTE, pixels)
+      if (region.w === tileSize && region.h === tileSize && region.xOff === 0 && region.yOff === 0) {
+        gl2.texSubImage2D(gl2.TEXTURE_2D, 0, region.x, region.y, region.w, region.h, gl2.RGBA, gl2.UNSIGNED_BYTE, pixels)
+        return
+      }
+      const stride = region.w * 4
+      const sub = new Uint8Array(region.w * region.h * 4)
+      for (let row = 0; row < region.h; row++) {
+        const srcStart = ((region.yOff + row) * tileSize + region.xOff) * 4
+        const dstStart = row * stride
+        sub.set(pixels.subarray(srcStart, srcStart + stride), dstStart)
+      }
+      gl2.texSubImage2D(gl2.TEXTURE_2D, 0, region.x, region.y, region.w, region.h, gl2.RGBA, gl2.UNSIGNED_BYTE, sub)
     },
 
     presentScene(viewport: ViewportTransform, vpState: ViewportState) {
