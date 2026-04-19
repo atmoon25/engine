@@ -93,6 +93,11 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
   }>()
 
   let lastFrameTime = 0
+  // End-of-callback timestamp. Used below to detect a cold start — when the
+  // scheduler has been idle (no pending request) between two render
+  // callbacks, the next delta measures wall-clock idle rather than render
+  // work and must not feed the perf manager.
+  let lastFrameEndTime = 0
   const now = () => {
     const g = globalThis as unknown as { performance?: { now(): number } }
     return g.performance?.now?.() ?? Date.now()
@@ -109,10 +114,23 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     diagnostics.memory.setHistory(history.byteUsage())
     diagnostics.recordMemorySnapshot()
   }
+  // Gap (in ms) between the end of one render callback and the start of the
+  // next above which we treat the new frame as a cold start. Continuous
+  // rendering schedules the next rAF during the current callback, so
+  // back-to-back callbacks are paced by rAF (~16ms at 60fps, up to ~33ms at
+  // 30fps on slow devices). A gap well above that can only come from the
+  // scheduler having been idle — no `requestRender` during the last frame,
+  // the user paused drawing or the panel is waiting on another interaction.
+  // Feeding that wall-clock pause to the perf manager as a "slow frame"
+  // trips degradation and silently strips `brush.texture` from every
+  // subsequent stroke.
+  const COLD_START_GAP_MS = 100
   const scheduler = new RenderScheduler(() => {
     if (!store) return
     const t = now()
-    if (lastFrameTime > 0) {
+    const gapSinceLastEnd = lastFrameEndTime > 0 ? t - lastFrameEndTime : 0
+    const isColdStart = gapSinceLastEnd > COLD_START_GAP_MS
+    if (lastFrameTime > 0 && !isColdStart) {
       const delta = t - lastFrameTime
       performance.recordFrameTime(delta)
       if (diagnostics.isEnabled()) diagnostics.recordFrame(delta)
@@ -120,6 +138,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     lastFrameTime = t
     renderer.presentScene(controller.getTransform(), controller.getState())
     if (diagnostics.isEnabled()) updateMemorySnapshot()
+    lastFrameEndTime = now()
   })
 
   performance.subscribeDegradation(state => {

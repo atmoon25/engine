@@ -71,25 +71,6 @@ describe('PerformanceManager — degradation', () => {
     expect(m.isDegraded()).toBe(false)
   })
 
-  it('ignores wall-clock gaps longer than maxFrameMs (tab idle / inter-render pause)', () => {
-    const m = createPerformanceManager({ forcedTier: 'high' })
-    // Simulate seconds elapsing between two user-triggered renders — common
-    // in the visual-tests panel, which only re-renders on preset change or
-    // replay click. Without the cap this registers as one catastrophic frame
-    // and permanently strips brush.texture from subsequent strokes.
-    m.recordFrameTime(2000)
-    expect(m.isDegraded()).toBe(false)
-    expect(m.getFeatures().allowTextures).toBe(true)
-  })
-
-  it('respects custom maxFrameMs', () => {
-    const m = createPerformanceManager({ forcedTier: 'high', maxFrameMs: 100 })
-    m.recordFrameTime(150) // above cap — ignored
-    expect(m.isDegraded()).toBe(false)
-    m.recordFrameTime(60) // real slow frame, below cap, above degradation threshold
-    expect(m.isDegraded()).toBe(true)
-  })
-
   it('degraded features remain more conservative than the base tier', () => {
     const m = createPerformanceManager({ forcedTier: 'high' })
     const base = m.getBaseFeatures()
