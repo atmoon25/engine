@@ -10,6 +10,7 @@ import {
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { buildNoiseTexture } from '../brushes/noise-texture.js'
+import { buildStarShape } from '../brushes/star-shape.js'
 import type { BrushWorkbench } from '../brushes/workbench.js'
 
 /**
@@ -200,24 +201,37 @@ const ROWS: readonly Row[] = [
   // ----- Shape --------------------------------------------------------------
   // Kind: one big stamp per tile covering each built-in silhouette. Hardness
   // fixed at 0.85 so the differences are about shape, not edge softness.
-  // 'custom' is a Phase-4 stub; renders as soft-circle until asset shapes ship.
+  // 'custom' uses the baked-in star asset registered by initIfNeeded.
   {
     section: 'Shape',
     name: 'kind',
     stroke: 'single-stamp',
     override: compose(sized(70), hardness(0.85)),
-    tiles: (
-      [
-        { kind: 'soft-circle', label: 'soft-circle' },
-        { kind: 'circle', label: 'circle' },
-        { kind: 'rectangle', label: 'rectangle' },
-        { kind: 'ring', label: 'ring' },
-        { kind: 'custom', label: 'custom (stub)' },
-      ] as const
-    ).map(({ kind, label }) => ({
-      label,
-      mutate: (d: BrushDefinition) => ({ ...d, shape: { ...d.shape, kind } }),
-    })),
+    tiles: [
+      {
+        label: 'soft-circle',
+        mutate: (d: BrushDefinition) => ({ ...d, shape: { ...d.shape, kind: 'soft-circle' } }),
+      },
+      {
+        label: 'circle',
+        mutate: (d: BrushDefinition) => ({ ...d, shape: { ...d.shape, kind: 'circle' } }),
+      },
+      {
+        label: 'rectangle',
+        mutate: (d: BrushDefinition) => ({ ...d, shape: { ...d.shape, kind: 'rectangle' } }),
+      },
+      {
+        label: 'ring',
+        mutate: (d: BrushDefinition) => ({ ...d, shape: { ...d.shape, kind: 'ring' } }),
+      },
+      {
+        label: 'custom (star)',
+        mutate: (d: BrushDefinition) => ({
+          ...d,
+          shape: { ...d.shape, kind: 'custom', assetRef: 'demo-star' },
+        }),
+      },
+    ],
   },
   // Hardness: big single stamp so the falloff gradient is readable from the
   // soft edge of a 0-hardness stamp to the crisp disk of 1.0.
@@ -560,7 +574,8 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     if (!layer.ok) throw new Error(layer.error.message)
     layerId = layer.value.layerId
     engine.setActiveLayer(layerId)
-    engine.registerBrushTexture('demo-noise', buildNoiseTexture())
+    engine.registerBrushAsset({ ref: 'demo-noise', kind: 'texture', source: buildNoiseTexture() })
+    engine.registerBrushAsset({ ref: 'demo-star', kind: 'shape', source: buildStarShape() })
 
     engine.setViewportSize({ width: gridDims.width, height: gridDims.height }, 1)
     engine.applyCameraIntent({ kind: 'zoom_to_fit' })

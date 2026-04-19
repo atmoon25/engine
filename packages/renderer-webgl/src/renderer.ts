@@ -276,10 +276,19 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       const textureKind = activeConfig?.brush.texture?.kind
       const textureMapping = activeConfig?.brush.texture?.mapping
       const shapeKind = activeConfig?.brush.shape.kind
+      // Asset-backed shape ('custom' kind). Same store as pattern textures —
+      // the brush definition decides whether an assetRef is a shape mask or
+      // a pattern source.
+      const shapeAssetRef = activeConfig?.brush.shape.assetRef
+      const shapeAsset =
+        shapeKind === 'custom' && shapeAssetRef && brushTextures
+          ? brushTextures.get(shapeAssetRef)
+          : null
       stamp.draw(stamps, {
         documentSize: snapshot.size,
         hardness: activeConfig?.brush.shape.hardness ?? 0.4,
         texture,
+        shapeAsset,
         textureScale,
         ...(shapeKind !== undefined ? { shapeKind } : {}),
         ...(textureKind !== undefined ? { textureKind } : {}),

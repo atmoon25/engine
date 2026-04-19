@@ -71,7 +71,7 @@ A single ~70px stamp per tile with hardness fixed at 0.85 (so tile differences r
 - Tile 2 (circle): crisp hard-edged disk (ignores hardness for the silhouette).
 - Tile 3 (rectangle): crisp square — the frag shader switches to Chebyshev distance `max(|u|,|v|)` so the quad's corner fragments stay inside.
 - Tile 4 (ring): annulus between `r=hardness` and `r=1` with soft inner/outer edges.
-- Tile 5 (custom): asset path — Phase-4 stub; renders as soft-circle until asset shapes ship. Label flagged `(stub)`.
+- Tile 5 (custom, star): asset-backed silhouette — the panel registers a baked-in 5-point star asset (`demo-star`) via `engine.registerBrushAsset`, the renderer binds it to `TEXTURE1`, and the frag shader samples the asset's alpha as the stamp mask. Confirms the shape-asset path end-to-end without requiring a live user upload.
 
 ### `07 shape/hardness` — values `0, 0.25, 0.5, 0.75, 1.0`
 A single ~70px stamp per tile.
@@ -207,7 +207,7 @@ and re-check this table.
 | 03 | path/spacing.minDistance | ✅ PASS | Solid → ribbon-of-discs → 1-2 stamps. |
 | 04 | path/smoothing.mode | ⚠️ PARTIAL | EMA visibly smooths; catmull/bezier/hybrid are indistinguishable from `none` on a dense triangle-wave input — see row spec for known limitation. |
 | 05 | path/smoothing.amount | ✅ PASS | Sharp zigzag → nearly straight. |
-| 06 | shape/kind | 🚫 PARTIAL STUB | soft-circle / circle / rectangle / ring render distinctly; `custom` is a Phase-4 stub that falls back to soft-circle (labelled). |
+| 06 | shape/kind | ✅ PASS | All 5 kinds render distinctly. `custom` samples a baked-in star shape asset via TEXTURE1. |
 | 07 | shape/hardness | ✅ PASS | Soft halo → crisp disk. |
 | 08 | shape/aspectRatio | ✅ PASS | Thin ellipse → circle. |
 | 09 | shape/rotation | ✅ PASS | Elliptical stamp tilts through −90°..+90°. |
@@ -224,8 +224,7 @@ and re-check this table.
 | 20 | composite/strokeOpacity | ✅ PASS | Faint → solid stroke. |
 | 21 | composite/blendMode | ✅ PASS | source-over covers, multiply darkens, screen lightens, overlay falls through to source-over (labelled stub), destination-out cuts a hole through the underlay's halo. |
 
-**Summary:** 20 / 22 PASS, 1 PARTIAL (smoothing.mode — known input-density
-limitation), 1 PARTIAL STUB (shape/kind custom tile — Phase-4 asset
-path), plus `overlay` as a single stubbed tile in row 21. Remaining
-engine gaps: asset-backed shapes/textures (Phase 4 — PNG upload), and
-`overlay` blend mode (deferred).
+**Summary:** 21 / 22 PASS, 1 PARTIAL (smoothing.mode — known input-density
+limitation), plus `overlay` as a single stubbed tile in row 21.
+Remaining engine gap: `overlay` blend mode (deferred — needs a custom
+composite shader, not a blend-func change).

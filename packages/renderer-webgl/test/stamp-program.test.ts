@@ -34,11 +34,14 @@ describe('shader sources', () => {
   it('stamp fragment shader implements non-default shape kinds', () => {
     // Shape enum must stay in sync with shapeKindToInt in stamp-program.ts.
     // 0=soft-circle (default, no branch), 1=circle, 2=rectangle, 3=ring,
-    // 4=custom (stub — falls through to soft-circle branch).
+    // 4=custom (samples u_shapeAsset with u_shapeAssetReady == 1).
     expect(STAMP_FRAG).toContain('u_shapeKind')
     expect(STAMP_FRAG).toContain('u_shapeKind == 1')
     expect(STAMP_FRAG).toContain('u_shapeKind == 2')
     expect(STAMP_FRAG).toContain('u_shapeKind == 3')
+    expect(STAMP_FRAG).toContain('u_shapeKind == 4')
+    expect(STAMP_FRAG).toContain('u_shapeAsset')
+    expect(STAMP_FRAG).toContain('u_shapeAssetReady')
   })
 
   it('stamp shaders wire the texture mapping path', () => {

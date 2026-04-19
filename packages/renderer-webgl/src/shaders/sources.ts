@@ -57,6 +57,13 @@ uniform int u_textureMapping;
 uniform float u_hardness;
 uniform float u_textureScale;
 uniform sampler2D u_texture;
+// Shape asset sampler (TEXTURE1) — sampled when u_shapeKind == 4 so users
+// can provide a PNG whose alpha defines the stamp silhouette.
+uniform sampler2D u_shapeAsset;
+// 0 when no shape asset is bound / available; 1 when u_shapeAsset is ready
+// to sample. The kind-4 branch falls back to soft-circle when this is 0
+// so a missing asset never leaves stamps invisible.
+uniform int u_shapeAssetReady;
 
 // Doc-space pattern pitch for rolling mode. Lower = bigger pattern per tile,
 // so u_textureScale behaves consistently with the other mapping modes
@@ -121,35 +128,47 @@ float samplerAlpha() {
 }
 
 void main() {
-  // edgeDistance normalises (center=0, shape boundary=1) so hardness and
-  // falloff math are shape-agnostic. Discard everything past the boundary
-  // so the quad's corner fragments don't leak outside circular shapes.
-  float edgeDistance;
-  if (u_shapeKind == 2) {
-    // Rectangle: Chebyshev distance — quad corners stay inside the shape.
-    vec2 ab = abs(v_uv);
-    edgeDistance = max(ab.x, ab.y);
-  } else {
-    // soft-circle, circle, ring, custom-stub: Euclidean distance.
-    edgeDistance = length(v_uv);
-  }
-  if (edgeDistance > 1.0) discard;
-
+  // For custom (asset) shapes the asset's alpha channel IS the silhouette,
+  // so we don't compute a distance-based edge — just sample the texture at
+  // the local UV. Kept before the edgeDistance computation so we short-
+  // circuit discarding (asset pixels outside the alpha mask are discarded
+  // via a near-zero threshold instead).
   float inner = clamp(u_hardness, 0.0, 1.0);
   float alpha;
-  if (u_shapeKind == 1) {
-    // Circle (hard edge) — ignore hardness for the silhouette; caller can
-    // still get a soft circle by picking soft-circle kind.
-    alpha = 1.0;
-  } else if (u_shapeKind == 3) {
-    // Ring: visible annulus from r=hardness to r=1 with softened edges.
-    // Fade in at the inner edge, fade out at the outer edge.
-    alpha = smoothstep(inner - 0.05, inner + 0.05, edgeDistance)
-          - smoothstep(0.95, 1.0, edgeDistance);
+  if (u_shapeKind == 4 && u_shapeAssetReady == 1) {
+    // v_uv is (-1..1); map to (0..1) for texture sampling. The asset's
+    // alpha is the mask — hardness-driven falloff and any inside/outside
+    // discard responsibility both live in the asset's own pixels.
+    vec2 uv = v_uv * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+    alpha = texture(u_shapeAsset, uv).a;
+    if (alpha <= 0.001) discard;
   } else {
-    // soft-circle (default), rectangle, custom-stub: hardness controls the
-    // fall-off from solid interior to the boundary.
-    alpha = 1.0 - smoothstep(inner, 1.0, edgeDistance);
+    // Procedural shape silhouettes. edgeDistance normalises (center=0,
+    // shape boundary=1) so hardness and falloff math are shape-agnostic.
+    float edgeDistance;
+    if (u_shapeKind == 2) {
+      // Rectangle: Chebyshev distance — quad corners stay inside the shape.
+      vec2 ab = abs(v_uv);
+      edgeDistance = max(ab.x, ab.y);
+    } else {
+      // soft-circle, circle, ring, or custom-with-missing-asset: Euclidean.
+      edgeDistance = length(v_uv);
+    }
+    if (edgeDistance > 1.0) discard;
+
+    if (u_shapeKind == 1) {
+      // Circle (hard edge) — ignore hardness for the silhouette.
+      alpha = 1.0;
+    } else if (u_shapeKind == 3) {
+      // Ring: visible annulus from r=hardness to r=1 with softened edges.
+      alpha = smoothstep(inner - 0.05, inner + 0.05, edgeDistance)
+            - smoothstep(0.95, 1.0, edgeDistance);
+    } else {
+      // soft-circle (default), rectangle, custom-missing-asset:
+      // hardness drives the fall-off from solid interior to boundary.
+      alpha = 1.0 - smoothstep(inner, 1.0, edgeDistance);
+    }
   }
 
   if (u_textureKind == 1) {

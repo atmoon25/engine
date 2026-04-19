@@ -155,6 +155,35 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     performanceTier: performance.getTier(),
   })
 
+  // Unified brush-asset registration: routes to the GPU store for immediate
+  // use AND the AssetRegistry so export/import round-trips the asset.
+  const registerBrushAssetImpl = (input: {
+    readonly ref: string
+    readonly kind: 'shape' | 'texture'
+    readonly source: import('../types/renderer.js').BrushTextureSource
+  }) => {
+    if (typeof input.ref !== 'string' || input.ref.length === 0) {
+      return err('invalid_argument', 'brush-asset ref must be a non-empty string')
+    }
+    if (input.kind !== 'shape' && input.kind !== 'texture') {
+      return err('invalid_argument', `brush-asset kind must be 'shape' or 'texture'`)
+    }
+    renderer.registerBrushTexture(input.ref, input.source)
+    // Best-effort AssetRegistry entry. If the id is already present (re-upload
+    // of the same ref), skip the re-register — the GPU upload above replaced
+    // the payload; the registry record stays as-is.
+    if (!assets.has(input.ref)) {
+      const reg = assets.register({
+        id: input.ref,
+        kind: input.kind,
+        source: 'embedded',
+        data: input.source,
+      })
+      if (!reg.ok) return reg
+    }
+    return ok(undefined)
+  }
+
   const docCtx = {
     get store() { return store },
     setStore(s: SnapshotStore | null) {
@@ -227,19 +256,17 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     getBrush: id => brushes.get(id),
 
     registerBrushTexture: (assetRef, source) => {
-      if (typeof assetRef !== 'string' || assetRef.length === 0) {
-        return err('invalid_argument', 'assetRef must be a non-empty string')
-      }
-      renderer.registerBrushTexture(assetRef, source)
-      return ok(undefined)
+      return registerBrushAssetImpl({ ref: assetRef, kind: 'texture', source })
     },
     releaseBrushTexture: assetRef => {
       if (typeof assetRef !== 'string' || assetRef.length === 0) {
         return err('invalid_argument', 'assetRef must be a non-empty string')
       }
       renderer.releaseBrushTexture(assetRef)
+      assets.release(assetRef)
       return ok(undefined)
     },
+    registerBrushAsset: input => registerBrushAssetImpl(input),
 
     beginStroke: (invocation, e) => beginStrokeOp(strokeCtx, invocation, e),
     appendInput: (id, e) => appendInputOp(strokeCtx, id, e),
