@@ -578,6 +578,7 @@
         position: sticky;
         top: 0;
         z-index: 2;
+        flex-shrink: 0;
       }
       .vt-controls label {
         font-size: 11px;
@@ -607,6 +608,7 @@
         border: 1px solid var(--border);
         border-radius: 8px;
         width: max-content;
+        flex-shrink: 0;
       }
       .vt-stage canvas {
         display: block;
@@ -744,6 +746,7 @@
         </select>
         <button class="btn" id="vt-replay">Replay</button>
         <span class="hint">Every tile is a real stroke. Change base preset to see how properties behave per brush family.</span>
+        <span id="vt-status" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--text-muted);margin-left:12px;"></span>
       </div>
       <div class="vt-stage">
         <canvas id="visual-tests-canvas"></canvas>

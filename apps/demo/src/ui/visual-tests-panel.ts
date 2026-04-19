@@ -283,10 +283,20 @@ type WireDeps = {
   readonly basePresetSelect: HTMLSelectElement
   readonly strokeShapeSelect: HTMLSelectElement
   readonly replayButton: HTMLButtonElement
+  readonly statusEl: HTMLElement
 }
 
 export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
-  const { workbench, canvas, labels, basePresetSelect, strokeShapeSelect, replayButton } = deps
+  const { workbench, canvas, labels, basePresetSelect, strokeShapeSelect, replayButton, statusEl } = deps
+
+  type Diag = { ok: number; failRegister: number; failBegin: number; failAppend: number; failFinalize: number; errors: string[] }
+  const makeDiag = (): Diag => ({ ok: 0, failRegister: 0, failBegin: 0, failAppend: 0, failFinalize: 0, errors: [] })
+  let diag: Diag = makeDiag()
+  const reportDiag = (): void => {
+    const totals = `ok=${diag.ok} reg=${diag.failRegister} begin=${diag.failBegin} append=${diag.failAppend} finalize=${diag.failFinalize}`
+    const first = diag.errors.slice(0, 3).join(' · ')
+    statusEl.textContent = first ? `${totals} — ${first}` : totals
+  }
 
   const renderer = createWebGLRenderer()
   const engine = createDrawingEngine({ renderer })
@@ -390,6 +400,7 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
   const renderGrid = (): void => {
     initIfNeeded()
     resetLayer()
+    diag = makeDiag()
 
     const base = workbench.getOriginal(basePresetId)
     const inkColor = { r: 0.13, g: 0.13, b: 0.13, a: 1 }
@@ -423,6 +434,8 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
             color: underlayColor,
             strokeShape: 'straight',
             thicknessScale: 1.3,
+            diag,
+            tileTag: `u${rowIdx}.${c}`,
           })
         }
 
@@ -435,6 +448,8 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
           cell,
           color: inkColor,
           strokeShape,
+          diag,
+          tileTag: `${row.name}[${c}]`,
         })
       }
       y += TILE_H + TILE_LABEL_H
@@ -442,6 +457,7 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     }
 
     engine.requestRender()
+    reportDiag()
   }
 
   const refresh = (): void => {
@@ -501,6 +517,15 @@ const computeGridDims = (): { readonly width: number; readonly height: number } 
 
 type Cell = { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
 
+type DiagCounters = {
+  ok: number
+  failRegister: number
+  failBegin: number
+  failAppend: number
+  failFinalize: number
+  errors: string[]
+}
+
 const drawStrokeInCell = (args: {
   engine: ReturnType<typeof createDrawingEngine>
   layerId: LayerId
@@ -510,8 +535,14 @@ const drawStrokeInCell = (args: {
   color: { r: number; g: number; b: number; a: number }
   strokeShape: StrokeShape
   thicknessScale?: number
+  diag: DiagCounters
+  tileTag: string
 }): void => {
-  const { engine, layerId, brush, brushIdOverride, cell, color, strokeShape, thicknessScale } = args
+  const { engine, layerId, brush, brushIdOverride, cell, color, strokeShape, thicknessScale, diag, tileTag } = args
+  const record = (label: string, msg: string): void => {
+    console.warn(`[visual-tests] ${tileTag} ${label}: ${msg}`)
+    if (diag.errors.length < 10) diag.errors.push(`${tileTag}:${label}:${msg}`)
+  }
   const def: BrushDefinition = {
     ...brush,
     id: brushIdOverride,
@@ -520,7 +551,11 @@ const drawStrokeInCell = (args: {
       : brush.stamp,
   }
   const reg = engine.registerBrush(def)
-  if (!reg.ok) return
+  if (!reg.ok) {
+    diag.failRegister++
+    record('reg', reg.error.message)
+    return
+  }
 
   const samples = sampleStroke(cell, strokeShape)
   if (samples.length < 2) return
@@ -533,15 +568,36 @@ const drawStrokeInCell = (args: {
     },
     { kind: 'begin', sample: samples[0]! },
   )
-  if (!begin.ok) return
+  if (!begin.ok) {
+    diag.failBegin++
+    record('begin', begin.error.message)
+    return
+  }
   const sid = begin.value.strokeId
   const chunkSize = 6
+  let appendFailed = false
   for (let i = 1; i < samples.length - 1; i += chunkSize) {
     const end = Math.min(i + chunkSize, samples.length - 1)
-    engine.appendInput(sid, { kind: 'move', samples: samples.slice(i, end) })
+    const r = engine.appendInput(sid, { kind: 'move', samples: samples.slice(i, end) })
+    if (!r.ok) {
+      diag.failAppend++
+      record('append', r.error.message)
+      appendFailed = true
+      break
+    }
+  }
+  if (appendFailed) {
+    engine.cancelStroke(sid)
+    return
   }
   const last = samples[samples.length - 1]!
-  engine.finalizeStroke(sid, { kind: 'end', sample: last })
+  const fin = engine.finalizeStroke(sid, { kind: 'end', sample: last })
+  if (!fin.ok) {
+    diag.failFinalize++
+    record('finalize', fin.error.message)
+    return
+  }
+  diag.ok++
 }
 
 const sampleStroke = (cell: Cell, shape: StrokeShape): NormalizedInputSample[] => {

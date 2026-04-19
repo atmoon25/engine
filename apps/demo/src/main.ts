@@ -164,7 +164,8 @@ const vtLabels = document.getElementById('visual-tests-labels') as HTMLElement |
 const vtBaseSelect = document.getElementById('vt-base-preset') as HTMLSelectElement | null
 const vtShapeSelect = document.getElementById('vt-stroke-shape') as HTMLSelectElement | null
 const vtReplay = document.getElementById('vt-replay') as HTMLButtonElement | null
-if (!vtCanvas || !vtLabels || !vtBaseSelect || !vtShapeSelect || !vtReplay) {
+const vtStatus = document.getElementById('vt-status') as HTMLElement | null
+if (!vtCanvas || !vtLabels || !vtBaseSelect || !vtShapeSelect || !vtReplay || !vtStatus) {
   throw new Error('visual-tests: missing DOM elements')
 }
 const visualTests = wireVisualTestsPanel({
@@ -174,6 +175,7 @@ const visualTests = wireVisualTestsPanel({
   basePresetSelect: vtBaseSelect,
   strokeShapeSelect: vtShapeSelect,
   replayButton: vtReplay,
+  statusEl: vtStatus,
 })
 
 // Tab switching — toggles the body class; the tests panel lazily renders the
