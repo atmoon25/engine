@@ -5,6 +5,7 @@ import type { LockedStrokeConfig } from './stroke.js'
 import type { ViewportTransform, ViewportState } from './viewport.js'
 import type { Size, ColorRGBA, DocumentPoint } from './primitives.js'
 import type { FlatExportOptions, FlatExportResult } from './export.js'
+import type { ResolvedWatercolorParams, WetSplatCommand } from './wet-sim.js'
 
 export type StampCommand = {
   readonly position: DocumentPoint
@@ -85,6 +86,25 @@ export interface DrawingRenderer {
   drawStamps(strokeId: StrokeId, stamps: readonly StampCommand[]): void
   compositeActiveStrokeIntoLayer(strokeId: StrokeId, layerId: LayerId): void
   discardActiveStroke(strokeId: StrokeId): void
+
+  /**
+   * Wet-paint pipeline — parallel to `drawStamps`/`composite...` for watercolor
+   * material layers. Deposits go straight into per-layer pigment textures; the
+   * K-M compositor produces the visible display RGBA that `presentScene` blits.
+   * Implementations unable to support wet simulation (low tier, missing GL
+   * extensions) should noop these methods so stroke dispatch degrades gracefully.
+   */
+  beginWetLayer?(layerId: LayerId, params: ResolvedWatercolorParams): void
+  endWetLayer?(layerId: LayerId): void
+  depositWetSplat?(layerId: LayerId, splats: readonly WetSplatCommand[], params: ResolvedWatercolorParams): void
+  /** Advance the simulation state by `dtMs` for `layerId`. Phase 1 noop. */
+  tickWetSimulation?(layerId: LayerId, dtMs: number, params: ResolvedWatercolorParams): void
+  /** Bake the K-M display output back into the layer's RGBA8 texture on full dry. */
+  bakeDryWetLayer?(layerId: LayerId): void
+  /** Discard the wet-sim state for a layer without baking (stroke cancel). */
+  discardWetLayer?(layerId: LayerId): void
+  /** Introspection: is the layer currently participating in wet simulation? */
+  isWetLayer?(layerId: LayerId): boolean
 
   /** Read RGBA from a layer texture at a tile location (used by history). */
   readLayerTile(layerId: LayerId, tileX: number, tileY: number, tileSize: number): Uint8Array

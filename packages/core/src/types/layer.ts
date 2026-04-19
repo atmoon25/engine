@@ -24,7 +24,13 @@ export type MaterialFamily = 'watercolor' | 'acrylic' | 'oil' | 'smudge'
 export type MaterialRasterLayer = LayerCommonProps & {
   readonly kind: 'material_raster'
   readonly materialFamily: MaterialFamily
-  readonly materialParams?: Readonly<Record<string, unknown>>
+  /**
+   * Per-family layer params (sheet-scoped: paper identity, absorbency, initial
+   * wetness). A watercolor layer should pass `WatercolorLayerParams`.
+   */
+  readonly materialParams?:
+    | import('./wet-sim.js').WatercolorLayerParams
+    | Readonly<Record<string, unknown>>
 }
 
 export type GroupLayer = LayerCommonProps & {

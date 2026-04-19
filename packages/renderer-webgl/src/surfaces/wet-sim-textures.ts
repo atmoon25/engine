@@ -1,0 +1,123 @@
+import type { LayerId, Size } from '@drawtopia/engine-core'
+import {
+  createFloatTexture2D, createTexture2D, disposeTexture, type Texture2D,
+} from '../gl/texture.js'
+import { GLFramebuffer } from '../gl/framebuffer.js'
+
+/**
+ * Per-watercolor-layer wet simulation surfaces.
+ *
+ * Phase 1 minimum: `pigmentA` (float16) to accumulate suspended pigment in
+ * linear-light K/S-compatible space, and `displayRGBA` (RGBA8) for the K-M
+ * compositor output that the main `presentScene` pass blits. `wetMap`,
+ * `pigmentB`, and `velocityMap` land in Phase 3 when diffusion/advection come
+ * online; the store allocates lazily so they don't cost memory yet.
+ */
+export type WetSimEntry = {
+  readonly layerId: LayerId
+  readonly size: Size
+  readonly pigmentA: Texture2D
+  readonly pigmentAFbo: GLFramebuffer
+  readonly displayRGBA: Texture2D
+  readonly displayFbo: GLFramebuffer
+}
+
+export type WetSimStats = {
+  readonly count: number
+  readonly totalBytes: number
+}
+
+const bytesPerEntry = (size: Size): number =>
+  size.width * size.height * (8 /* pigmentA f16 RGBA */ + 4 /* displayRGBA */)
+
+export class WetSimStore {
+  private readonly entries = new Map<LayerId, WetSimEntry>()
+  /** Cached capability — set on first `ensure` call. */
+  private floatRenderable: boolean | null = null
+
+  constructor(private readonly gl: WebGL2RenderingContext) {}
+
+  /**
+   * Probe for renderable float color attachments. WebGL2 always supports
+   * HALF_FLOAT sampling, but rendering into one requires the extension. We
+   * gate wet-sim on this: unavailable → no wet-sim surfaces allocated and
+   * `get()` returns null, so the stroke path falls back to classic stamps.
+   */
+  private canAllocate(): boolean {
+    if (this.floatRenderable !== null) return this.floatRenderable
+    const gl = this.gl
+    const ext = gl.getExtension('EXT_color_buffer_float')
+      ?? gl.getExtension('EXT_color_buffer_half_float')
+    this.floatRenderable = !!ext
+    return this.floatRenderable
+  }
+
+  isSupported(): boolean {
+    return this.canAllocate()
+  }
+
+  stats(): WetSimStats {
+    let totalBytes = 0
+    for (const e of this.entries.values()) totalBytes += bytesPerEntry(e.size)
+    return { count: this.entries.size, totalBytes }
+  }
+
+  ensure(layerId: LayerId, size: Size): WetSimEntry | null {
+    if (!this.canAllocate()) return null
+    const existing = this.entries.get(layerId)
+    if (existing && existing.size.width === size.width && existing.size.height === size.height) {
+      return existing
+    }
+    if (existing) this.release(layerId)
+    const gl = this.gl
+    const pigmentA = createFloatTexture2D(gl, size.width, size.height)
+    const pigmentAFbo = new GLFramebuffer(gl, pigmentA)
+    pigmentAFbo.bind()
+    gl.disable(gl.BLEND)
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+
+    const displayRGBA = createTexture2D(gl, size.width, size.height)
+    const displayFbo = new GLFramebuffer(gl, displayRGBA)
+    displayFbo.bind()
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+
+    const entry: WetSimEntry = { layerId, size, pigmentA, pigmentAFbo, displayRGBA, displayFbo }
+    this.entries.set(layerId, entry)
+    return entry
+  }
+
+  get(layerId: LayerId): WetSimEntry | null {
+    return this.entries.get(layerId) ?? null
+  }
+
+  has(layerId: LayerId): boolean {
+    return this.entries.has(layerId)
+  }
+
+  release(layerId: LayerId): void {
+    const entry = this.entries.get(layerId)
+    if (!entry) return
+    entry.pigmentAFbo.dispose()
+    disposeTexture(this.gl, entry.pigmentA)
+    entry.displayFbo.dispose()
+    disposeTexture(this.gl, entry.displayRGBA)
+    this.entries.delete(layerId)
+  }
+
+  clearEntry(layerId: LayerId): void {
+    const entry = this.entries.get(layerId)
+    if (!entry) return
+    entry.pigmentAFbo.bind()
+    this.gl.clearColor(0, 0, 0, 0)
+    this.gl.clear(this.gl.COLOR_BUFFER_BIT)
+    entry.displayFbo.bind()
+    this.gl.clearColor(0, 0, 0, 0)
+    this.gl.clear(this.gl.COLOR_BUFFER_BIT)
+  }
+
+  disposeAll(): void {
+    for (const id of Array.from(this.entries.keys())) this.release(id)
+  }
+}

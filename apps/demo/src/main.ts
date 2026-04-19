@@ -1,5 +1,7 @@
 import {
   createDrawingEngine,
+  createMaterialsModule,
+  createWetSimulationModule,
   documentId,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
@@ -33,6 +35,7 @@ renderer.initialize(stage)
 const engine = createDrawingEngine({
   renderer,
   history: { maxBytes: 64 * 1024 * 1024 },
+  modules: [createMaterialsModule(), createWetSimulationModule()],
 })
 
 // All family presets + the eraser are registered up-front so the toolbar can
@@ -53,6 +56,18 @@ if (!created.ok) throw new Error(created.error.message)
 const layerRes = engine.addLayer({ kind: 'paint_raster', name: 'Layer 1' })
 if (!layerRes.ok) throw new Error(layerRes.error.message)
 engine.setActiveLayer(layerRes.value.layerId)
+
+// Second layer set up for wet-paint simulation. Watercolor presets that draw
+// here use the K-M deposit pipeline; other brushes still work via the classic
+// stamp path (layer kind accepts both, stroke-ops branches on brush+layer
+// family together).
+const wetLayerRes = engine.addLayer({
+  kind: 'material_raster',
+  name: 'Watercolor',
+  materialFamily: 'watercolor',
+  materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
+})
+if (!wetLayerRes.ok) throw new Error(wetLayerRes.error.message)
 
 const palette = wireColorPalette()
 const toolbar = wireBrushToolbar({ engine, workbench })

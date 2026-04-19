@@ -1,8 +1,8 @@
 import type {
   AffineMatrix, BlendMode, BrushTextureSource, DocumentSnapshot, DrawingRenderer,
   FlatExportOptions, FlatExportResult, GroupLayer, Layer, LayerId, LockedStrokeConfig,
-  RendererCapabilities, RendererMemoryStats, Size, StampCommand, StrokeId, ViewportState,
-  ViewportTransform,
+  RendererCapabilities, RendererMemoryStats, ResolvedWatercolorParams, Size,
+  StampCommand, StrokeId, ViewportState, ViewportTransform, WetSplatCommand,
 } from '@drawtopia/engine-core'
 import { acquireContext, attachLossHandlers, type ContextLossHandlers } from './gl/context.js'
 import { GLState } from './gl/state.js'
@@ -10,9 +10,12 @@ import { LayerTextureStore } from './surfaces/layer-textures.js'
 import { ActiveStrokeSurface } from './surfaces/active-stroke-surface.js'
 import { ScratchPool } from './surfaces/scratch-pool.js'
 import { BrushTextureStore } from './surfaces/brush-textures.js'
+import { WetSimStore } from './surfaces/wet-sim-textures.js'
 import { createStampProgram, type StampProgram } from './programs/stamp-program.js'
 import { createCompositeProgram, type CompositeProgram } from './programs/composite-program.js'
 import { createPresentProgram, type PresentProgram } from './programs/present-program.js'
+import { createWetDepositProgram, type WetDepositProgram } from './programs/wet-deposit-program.js'
+import { createKmCompositeProgram, type KmCompositeProgram } from './programs/km-composite-program.js'
 import { exportFlat } from './export/flat-export.js'
 
 const texturesEnabledForTier = (tier: 'low' | 'medium' | 'high'): boolean => tier !== 'low'
@@ -87,6 +90,9 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   let stamp: StampProgram | null = null
   let composite: CompositeProgram | null = null
   let present: PresentProgram | null = null
+  let wetSim: WetSimStore | null = null
+  let wetDeposit: WetDepositProgram | null = null
+  let kmComposite: KmCompositeProgram | null = null
   let loss: ContextLossHandlers | null = null
   let snapshot: DocumentSnapshot | null = null
   let activeConfig: LockedStrokeConfig | null = null
@@ -127,9 +133,12 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     active = new ActiveStrokeSurface(gl)
     scratch = new ScratchPool(gl)
     brushTextures = new BrushTextureStore(gl)
+    wetSim = new WetSimStore(gl)
     stamp = createStampProgram(gl)
     composite = createCompositeProgram(gl)
     present = createPresentProgram(gl)
+    wetDeposit = createWetDepositProgram(gl)
+    kmComposite = createKmCompositeProgram(gl)
     capabilities = introspectCapabilities(gl)
     if (snapshot) {
       active.ensure(snapshot.size)
@@ -148,9 +157,12 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       active = new ActiveStrokeSurface(gl)
       scratch = new ScratchPool(gl)
       brushTextures = new BrushTextureStore(gl)
+      wetSim = new WetSimStore(gl)
       stamp = createStampProgram(gl)
       composite = createCompositeProgram(gl)
       present = createPresentProgram(gl)
+      wetDeposit = createWetDepositProgram(gl)
+      kmComposite = createKmCompositeProgram(gl)
       capabilities = introspectCapabilities(gl)
       // Internal self-healing: mark all GPU-backed fields invalid on context
       // loss and rebuild them on restore. Runs BEFORE subscriber handlers so
@@ -162,7 +174,9 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         // the lost context silently ignores them and could surface errors on
         // some drivers.
         stamp = null; composite = null; present = null
+        wetDeposit = null; kmComposite = null
         layers = null; active = null; scratch = null; brushTextures = null
+        wetSim = null
         state = null; gl = null
       })
       loss.onRestored(() => {
@@ -175,10 +189,13 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       stamp?.dispose(); stamp = null
       composite?.dispose(); composite = null
       present?.dispose(); present = null
+      wetDeposit?.dispose(); wetDeposit = null
+      kmComposite?.dispose(); kmComposite = null
       layers?.disposeAll(); layers = null
       active?.dispose(); active = null
       scratch?.dispose(); scratch = null
       brushTextures?.disposeAll(); brushTextures = null
+      wetSim?.disposeAll(); wetSim = null
       loss?.dispose(); loss = null
       state?.reset(); state = null
       gl = null
@@ -224,6 +241,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     detachDocument() {
       layers?.disposeAll()
       active?.dispose()
+      wetSim?.disposeAll()
       trackedLayers.length = 0
       snapshot = null
     },
@@ -244,6 +262,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     },
     releaseLayerTexture(id: LayerId) {
       layers?.release(id)
+      wetSim?.release(id)
       forgetLayer(id)
     },
 
@@ -318,6 +337,71 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       active?.clear()
       activeConfig = null
       activeTextureRef = null
+    },
+
+    beginWetLayer(layerId: LayerId, _params: ResolvedWatercolorParams) {
+      if (!gl || !wetSim || !snapshot) return
+      if (!wetSim.isSupported()) return
+      wetSim.ensure(layerId, snapshot.size)
+    },
+
+    endWetLayer(_layerId: LayerId) {
+      // Phase 1: nothing to do. Phase 3 will flush any pending sim tick state.
+    },
+
+    depositWetSplat(layerId: LayerId, splats: readonly WetSplatCommand[], _params: ResolvedWatercolorParams) {
+      if (splats.length === 0) return
+      if (!gl || !wetSim || !wetDeposit || !snapshot) return
+      const entry = wetSim.ensure(layerId, snapshot.size)
+      if (!entry) return
+      entry.pigmentAFbo.bind()
+      gl.viewport(0, 0, entry.size.width, entry.size.height)
+      wetDeposit.draw(splats, {
+        documentSize: snapshot.size,
+        hardness: 0.55,
+      })
+    },
+
+    tickWetSimulation(_layerId: LayerId, _dtMs: number, _params: ResolvedWatercolorParams) {
+      // Phase 1: no time evolution. Phase 3 runs advect/diffuse/capillary/evaporate.
+    },
+
+    bakeDryWetLayer(layerId: LayerId) {
+      if (!gl || !wetSim || !kmComposite || !layers || !composite) return
+      const wetEntry = wetSim.get(layerId)
+      if (!wetEntry) return
+      const layerEntry = layers.get(layerId)
+      if (!layerEntry) return
+      // Phase 1: render K-M output against the current layer substrate, then
+      // blit the result into the layer's RGBA8 so standard history (tile
+      // deltas), export, and compositor paths treat it like a normal stroke.
+      // This collapses wet-on-wet within a stroke but discards wet behavior
+      // between strokes. Phase 3 will preserve wet state across strokes via
+      // keyframe-based undo.
+      const paperRgba = { r: 1, g: 1, b: 1, a: 1 }
+      wetEntry.displayFbo.bind()
+      gl.viewport(0, 0, wetEntry.size.width, wetEntry.size.height)
+      kmComposite.draw({
+        pigmentA: wetEntry.pigmentA,
+        substrate: layerEntry.texture,
+        paperRgba,
+      })
+      // Blit displayRGBA → layer texture. Use the composite program with a
+      // source-overwrite blend equation so the layer texture is replaced by
+      // the K-M output (no alpha mixing against paper).
+      if (!layers.bindFramebufferFor(layerId)) return
+      gl.viewport(0, 0, layerEntry.texture.width, layerEntry.texture.height)
+      gl.disable(gl.BLEND)
+      composite.blit(wetEntry.displayRGBA, 1, 'normal')
+      wetSim.clearEntry(layerId)
+    },
+
+    isWetLayer(layerId: LayerId): boolean {
+      return wetSim?.has(layerId) ?? false
+    },
+
+    discardWetLayer(layerId: LayerId) {
+      wetSim?.clearEntry(layerId)
     },
 
     readLayerTile(layerId: LayerId, tileX: number, tileY: number, tileSize: number) {
@@ -431,11 +515,36 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           if (child.kind !== 'paint_raster' && child.kind !== 'material_raster') continue
           const entry = layers2.get(child.id)
           if (!entry) continue
-          compositeRef.blit(entry.texture, child.opacity, child.blendMode)
+          const wetTex = renderWetLayerIfAny(child.id, entry.texture)
+          compositeRef.blit(wetTex ?? entry.texture, child.opacity, child.blendMode)
           if (isActiveTarget) drawActivePreviewComposite(child.opacity)
         }
       }
       let currentBoundFramebuffer: WebGLFramebuffer | null = null as WebGLFramebuffer | null
+      const wetSimRef = wetSim
+      const kmRef = kmComposite
+      const paperRgba = { r: 1, g: 1, b: 1, a: 1 }
+      const renderWetLayerIfAny = (
+        layerId: LayerId,
+        substrate: import('./gl/texture.js').Texture2D,
+      ): import('./gl/texture.js').Texture2D | null => {
+        if (!wetSimRef || !kmRef) return null
+        const wetEntry = wetSimRef.get(layerId)
+        if (!wetEntry) return null
+        // Render K-M compositor output into the layer's display texture.
+        const prev: WebGLFramebuffer | null = currentBoundFramebuffer
+        wetEntry.displayFbo.bind()
+        glRef.viewport(0, 0, wetEntry.size.width, wetEntry.size.height)
+        kmRef.draw({
+          pigmentA: wetEntry.pigmentA,
+          substrate,
+          paperRgba,
+        })
+        // Restore caller's framebuffer before blit.
+        glRef.bindFramebuffer(glRef.FRAMEBUFFER, prev)
+        glRef.viewport(0, 0, snapshotRef.size.width, snapshotRef.size.height)
+        return wetEntry.displayRGBA
+      }
       const drawActivePreviewComposite = (layerOpacity: number): void => {
         try {
           compositeRef.blit(activeRef.getTexture(), activeStrokeOpacity * layerOpacity, 'normal')
@@ -492,7 +601,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         if (child.kind !== 'paint_raster' && child.kind !== 'material_raster') continue
         const entry = layers2.get(child.id)
         if (!entry) continue
-        compositeRef.blit(entry.texture, child.opacity, child.blendMode)
+        const wetTex = renderWetLayerIfAny(child.id, entry.texture)
+        compositeRef.blit(wetTex ?? entry.texture, child.opacity, child.blendMode)
         if (isActiveTarget) {
           drawActivePreviewComposite(child.opacity)
           emittedTopLevelPreview = true

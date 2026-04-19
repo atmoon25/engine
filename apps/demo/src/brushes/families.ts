@@ -72,48 +72,154 @@ const acrylicFlat: BrushDefinition = {
   material: { family: 'acrylic' },
 }
 
-const watercolorSoft: BrushDefinition = {
-  id: 'preset-watercolor-soft',
-  name: 'Soft',
+// Fresco-parity watercolor presets. material.params drive the wet-paint
+// simulation (K-M pigment deposition, and in later phases diffusion/drying).
+// Each preset tunes both the stamp shape (visible edge feel) and the wet
+// params (physical behaviour when those stamps are deposited into pigmentA).
+
+const watercolorRound: BrushDefinition = {
+  id: 'preset-watercolor-round',
+  name: 'Round',
   family: 'watercolor',
-  description: 'High-flow soft brush — pigment pools where strokes overlap.',
-  stamp: { size: 28, opacity: 0.55 },
+  description: 'Balanced round watercolor brush — the default wet-paint feel.',
+  stamp: { size: 28, opacity: 1 },
   path: {
-    spacing: { base: 0.18, minDistance: 0.75 },
-    smoothing: { mode: 'ema', amount: 0.55 },
+    spacing: { base: 0.12, minDistance: 0.5 },
+    smoothing: { mode: 'ema', amount: 0.5 },
   },
-  shape: { kind: 'soft-circle', hardness: 0.22 },
+  shape: { kind: 'soft-circle', hardness: 0.45 },
   dynamics: {
-    pressure: { sizeInfluence: 0.4, opacityInfluence: 0.55 },
-    speed: {
-      slowThreshold: 0.05,
-      fastThreshold: 1.2,
-      minSizeFactor: 1.0,
-      maxSizeFactor: 0.85,
-      minOpacityFactor: 1.0,
-      maxOpacityFactor: 0.7,
+    pressure: { sizeInfluence: 0.4, opacityInfluence: 0.5 },
+  },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      flow: 0.7, wetness: 0.8, pigmentLoad: 0.6, pigmentDensity: 1.0,
+      dilution: 0.3, bleed: 0.5, edgeDarkening: 0.6, granulation: 0.3,
+      dryingRate: 0.3, backrunStrength: 0.4, rewetting: 0.5,
+      pickup: 0.2, depositRate: 0.6,
+      paperGrainStrength: 0.5, paperTooth: 0.4, pigmentStaining: 0.4,
+      pigmentKS: 'ultramarine',
+      capillaryRadius: 1.5, surfaceTension: 0.7,
     },
   },
-  composite: { strokeOpacity: 0.55 },
-  material: { family: 'watercolor' },
+}
+
+const watercolorFlat: BrushDefinition = {
+  id: 'preset-watercolor-flat',
+  name: 'Flat',
+  family: 'watercolor',
+  description: 'Broad flat brush — angled edge, picks up and deposits readily.',
+  stamp: { size: 34, opacity: 1 },
+  path: {
+    spacing: { base: 0.18, minDistance: 0.8 },
+    smoothing: { mode: 'ema', amount: 0.4 },
+  },
+  shape: { kind: 'soft-circle', hardness: 0.55, aspectRatio: 0.3 },
+  dynamics: {
+    pressure: { sizeInfluence: 0.35, opacityInfluence: 0.35 },
+  },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      flow: 0.8, wetness: 0.7, pigmentLoad: 0.7, pigmentDensity: 1.1,
+      dilution: 0.25, bleed: 0.45, edgeDarkening: 0.7, granulation: 0.35,
+      dryingRate: 0.3, backrunStrength: 0.3, rewetting: 0.4,
+      pickup: 0.4, depositRate: 0.7,
+      paperGrainStrength: 0.6, paperTooth: 0.5, pigmentStaining: 0.45,
+      pigmentKS: 'burnt-sienna',
+      capillaryRadius: 1.2, surfaceTension: 0.65,
+    },
+  },
 }
 
 const watercolorWash: BrushDefinition = {
   id: 'preset-watercolor-wash',
   name: 'Wash',
   family: 'watercolor',
-  description: 'Wide, low-opacity wash for backgrounds and pigment gradients.',
-  stamp: { size: 60, opacity: 0.3 },
+  description: 'Wide flooding wash — low pigment, high water for gradients.',
+  stamp: { size: 72, opacity: 1 },
   path: {
-    spacing: { base: 0.4, minDistance: 1.5 },
+    spacing: { base: 0.35, minDistance: 1.5 },
     smoothing: { mode: 'ema', amount: 0.65 },
   },
   shape: { kind: 'soft-circle', hardness: 0.1 },
   dynamics: {
     pressure: { sizeInfluence: 0.25, opacityInfluence: 0.6 },
   },
-  composite: { strokeOpacity: 0.35 },
-  material: { family: 'watercolor' },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      flow: 1.0, wetness: 1.0, pigmentLoad: 0.35, pigmentDensity: 0.9,
+      dilution: 0.6, bleed: 0.75, edgeDarkening: 0.45, granulation: 0.5,
+      dryingRate: 0.15, backrunStrength: 0.55, rewetting: 0.65,
+      pickup: 0.15, depositRate: 0.4,
+      paperGrainStrength: 0.7, paperTooth: 0.6, pigmentStaining: 0.3,
+      pigmentKS: 'ultramarine',
+      capillaryRadius: 2.5, surfaceTension: 0.8,
+    },
+  },
+}
+
+const watercolorDetail: BrushDefinition = {
+  id: 'preset-watercolor-detail',
+  name: 'Detail',
+  family: 'watercolor',
+  description: 'Fine round — low dilution, high pigment density for accents.',
+  stamp: { size: 10, opacity: 1 },
+  path: {
+    spacing: { base: 0.08, minDistance: 0.3 },
+    smoothing: { mode: 'ema', amount: 0.35 },
+  },
+  shape: { kind: 'soft-circle', hardness: 0.75 },
+  dynamics: {
+    pressure: { sizeInfluence: 0.55, opacityInfluence: 0.45 },
+  },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      flow: 0.4, wetness: 0.55, pigmentLoad: 0.85, pigmentDensity: 1.4,
+      dilution: 0.15, bleed: 0.25, edgeDarkening: 0.8, granulation: 0.2,
+      dryingRate: 0.45, backrunStrength: 0.2, rewetting: 0.35,
+      pickup: 0.15, depositRate: 0.85,
+      paperGrainStrength: 0.35, paperTooth: 0.3, pigmentStaining: 0.7,
+      pigmentKS: 'phthalo-blue',
+      capillaryRadius: 0.8, surfaceTension: 0.6,
+    },
+  },
+}
+
+const watercolorBloom: BrushDefinition = {
+  id: 'preset-watercolor-bloom',
+  name: 'Bloom',
+  family: 'watercolor',
+  description: 'High-backrun brush tuned for cauliflowers and dramatic bleeds.',
+  stamp: { size: 42, opacity: 1 },
+  path: {
+    spacing: { base: 0.22, minDistance: 1 },
+    smoothing: { mode: 'ema', amount: 0.5 },
+  },
+  shape: { kind: 'soft-circle', hardness: 0.3 },
+  dynamics: {
+    pressure: { sizeInfluence: 0.35, opacityInfluence: 0.4 },
+  },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      flow: 0.95, wetness: 0.95, pigmentLoad: 0.55, pigmentDensity: 1.0,
+      dilution: 0.45, bleed: 0.85, edgeDarkening: 0.55, granulation: 0.4,
+      dryingRate: 0.12, backrunStrength: 0.9, rewetting: 0.7,
+      pickup: 0.25, depositRate: 0.5,
+      paperGrainStrength: 0.55, paperTooth: 0.45, pigmentStaining: 0.35,
+      pigmentKS: 'hansa-yellow',
+      capillaryRadius: 2.0, surfaceTension: 0.55,
+    },
+  },
 }
 
 export const brushFamilies: readonly BrushFamily[] = [
@@ -132,8 +238,8 @@ export const brushFamilies: readonly BrushFamily[] = [
   {
     id: 'watercolor',
     label: 'Watercolor',
-    description: 'Transparent pigments that build up through layered passes.',
-    presets: [watercolorSoft, watercolorWash],
+    description: 'Kubelka–Munk pigment simulation — color mixes the way real paint mixes.',
+    presets: [watercolorRound, watercolorFlat, watercolorWash, watercolorDetail, watercolorBloom],
   },
 ]
 
