@@ -860,7 +860,7 @@ const defaultCurve = (
       target,
       points: [
         { input: 0, output: 0 },
-        { input: 1, output: 10 },
+        { input: 1, output: 0.4 },
       ],
       combine: 'add',
     }

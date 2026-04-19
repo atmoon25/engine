@@ -176,12 +176,14 @@ export class StampGenerator {
     let x = point.x + dyn.positionJitter.dx
     let y = point.y + dyn.positionJitter.dy
     if (dyn.scatterOffset !== 0 && direction) {
-      // Scatter moves perpendicular to travel direction, in stamp-size units.
+      // Random perpendicular offset up to ±scatterOffset stamp-sizes, so
+      // stamps scatter to both sides of the stroke path.
       const stampSize = this.config.brush.stamp.size
       const nx = -direction.dirY
       const ny = direction.dirX
-      x += nx * dyn.scatterOffset * stampSize
-      y += ny * dyn.scatterOffset * stampSize
+      const signed = (this.rng() * 2 - 1) * dyn.scatterOffset * stampSize
+      x += nx * signed
+      y += ny * signed
     }
     return { x, y }
   }
