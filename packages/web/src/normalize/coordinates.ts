@@ -9,7 +9,6 @@ const apply = (m: AffineMatrix, x: number, y: number): { x: number; y: number } 
 
 export class CoordinateMapper {
   private rect = { left: 0, top: 0, width: 1, height: 1 }
-  private dpr = 1
   private inverse: AffineMatrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -19,17 +18,22 @@ export class CoordinateMapper {
   recomputeRect(): void {
     const r = this.canvas.getBoundingClientRect()
     this.rect = { left: r.left, top: r.top, width: r.width, height: r.height }
-    this.dpr = (globalThis as { devicePixelRatio?: number }).devicePixelRatio ?? 1
   }
 
   update(transform: ViewportTransform): void {
     this.inverse = transform.inverse
   }
 
-  /** Convert a PointerEvent (or anything with clientX/clientY) to document space. */
+  /**
+   * Convert a PointerEvent (or anything with clientX/clientY) to document
+   * space. Inputs are CSS pixels — the viewport transform itself is built
+   * from a CSS-pixel viewport size (CanvasResizeObserver passes
+   * contentRect.width/height), so the inverse expects CSS pixels too. The
+   * renderer applies devicePixelRatio internally when sizing the backbuffer.
+   */
   toDocument(event: ClientPointer): { x: number; y: number } {
     const cssX = event.clientX - this.rect.left
     const cssY = event.clientY - this.rect.top
-    return apply(this.inverse, cssX * this.dpr, cssY * this.dpr)
+    return apply(this.inverse, cssX, cssY)
   }
 }
