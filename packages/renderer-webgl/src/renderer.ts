@@ -242,6 +242,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       if (!gl || !active || !stamp) return
       if (!snapshot) return
       active.bind()
+      gl.viewport(0, 0, snapshot.size.width, snapshot.size.height)
       const texture = activeTextureRef && brushTextures ? brushTextures.get(activeTextureRef) : null
       const textureScale = activeConfig?.brush.texture?.scale ?? 1
       stamp.draw(stamps, {
@@ -253,8 +254,10 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     },
     compositeActiveStrokeIntoLayer(_strokeId: StrokeId, layerId: LayerId) {
       if (!gl || !active || !composite) return
+      if (!snapshot) return
       const layers2 = requireLayers()
       if (!layers2.bindFramebufferFor(layerId)) return
+      gl.viewport(0, 0, snapshot.size.width, snapshot.size.height)
       // Resolved blend mode wins when the stroke explicitly carries one
       // (erase always; brushes that declare composite.blendMode). For plain
       // paint strokes the layer's own blend mode still drives composition so

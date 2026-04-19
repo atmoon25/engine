@@ -37,6 +37,7 @@ export const exportFlat = async (
   const slot = deps.scratch.acquire(out)
   try {
     slot.framebuffer.bind()
+    deps.gl.viewport(0, 0, out.width, out.height)
     deps.gl.disable(deps.gl.BLEND)
     if (options.background.kind === 'solid') {
       deps.gl.clearColor(options.background.r, options.background.g, options.background.b, options.background.a)
