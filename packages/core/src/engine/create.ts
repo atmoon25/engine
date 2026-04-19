@@ -131,7 +131,15 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     })
   })
 
-  const emitChanged = () => bus.emit('document_changed', store?.getSnapshot() ?? null)
+  const emitChanged = () => {
+    // Keep the renderer's cached snapshot in sync with the store so layer
+    // adds/removes/reorders after the initial attachDocument show up at
+    // render time. Idempotent — attachDocument only updates state and
+    // re-ensures the active surface at the current doc size.
+    const snap = store?.getSnapshot() ?? null
+    if (snap) renderer.attachDocument(snap)
+    bus.emit('document_changed', snap)
+  }
   const emitHistoryChanged = () => bus.emit('history_changed', null)
   const emitViewportChanged = () => bus.emit('viewport_changed', controller.getState())
   const emitFinalized = (id: import('../types/ids.js').StrokeId) => bus.emit('stroke_finalized', { strokeId: id })
