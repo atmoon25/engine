@@ -738,14 +738,8 @@
       <div class="vt-controls">
         <label for="vt-base-preset">Base preset</label>
         <select id="vt-base-preset" aria-label="Base preset"></select>
-        <label for="vt-stroke-shape">Stroke</label>
-        <select id="vt-stroke-shape" aria-label="Stroke shape">
-          <option value="scurve">S-curve (varying pressure)</option>
-          <option value="straight">Straight (constant pressure)</option>
-          <option value="pressure-ramp">Pressure ramp (0→1)</option>
-        </select>
         <button class="btn" id="vt-replay">Replay</button>
-        <span class="hint">Every tile is a real stroke. Change base preset to see how properties behave per brush family.</span>
+        <span class="hint">Each row uses the stroke pattern best suited to its property — zoomed single stamps for shape/texture, zigzag for smoothing, straight lines for jitter, S-curves for pressure dynamics.</span>
         <span id="vt-status" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--text-muted);margin-left:12px;"></span>
       </div>
       <div class="vt-stage">

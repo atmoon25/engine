@@ -162,10 +162,9 @@ diagnosticsToggle?.addEventListener('change', () => {
 const vtCanvas = document.getElementById('visual-tests-canvas') as HTMLCanvasElement | null
 const vtLabels = document.getElementById('visual-tests-labels') as HTMLElement | null
 const vtBaseSelect = document.getElementById('vt-base-preset') as HTMLSelectElement | null
-const vtShapeSelect = document.getElementById('vt-stroke-shape') as HTMLSelectElement | null
 const vtReplay = document.getElementById('vt-replay') as HTMLButtonElement | null
 const vtStatus = document.getElementById('vt-status') as HTMLElement | null
-if (!vtCanvas || !vtLabels || !vtBaseSelect || !vtShapeSelect || !vtReplay || !vtStatus) {
+if (!vtCanvas || !vtLabels || !vtBaseSelect || !vtReplay || !vtStatus) {
   throw new Error('visual-tests: missing DOM elements')
 }
 const visualTests = wireVisualTestsPanel({
@@ -173,7 +172,6 @@ const visualTests = wireVisualTestsPanel({
   canvas: vtCanvas,
   labels: vtLabels,
   basePresetSelect: vtBaseSelect,
-  strokeShapeSelect: vtShapeSelect,
   replayButton: vtReplay,
   statusEl: vtStatus,
 })
