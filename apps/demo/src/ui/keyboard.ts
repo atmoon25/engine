@@ -1,6 +1,11 @@
 import type { DrawingEngine } from '@drawtopia/engine-core'
 
-export const wireKeyboard = (deps: { engine: DrawingEngine; canvas: HTMLCanvasElement }): void => {
+export const wireKeyboard = (deps: {
+  engine: DrawingEngine
+  canvas: HTMLCanvasElement
+  onUndo?: () => void
+  onRedo?: () => void
+}): void => {
   const { engine, canvas } = deps
   let spaceDown = false
   let panStart: { clientX: number; clientY: number } | null = null
@@ -9,8 +14,8 @@ export const wireKeyboard = (deps: { engine: DrawingEngine; canvas: HTMLCanvasEl
     const meta = e.metaKey || e.ctrlKey
     if (meta && e.key.toLowerCase() === 'z') {
       e.preventDefault()
-      if (e.shiftKey) engine.redo()
-      else engine.undo()
+      if (e.shiftKey) (deps.onRedo ?? (() => engine.redo()))()
+      else (deps.onUndo ?? (() => engine.undo()))()
       return
     }
     if (e.key === '+' || e.key === '=') {

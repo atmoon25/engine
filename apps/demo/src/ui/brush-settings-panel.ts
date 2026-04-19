@@ -5,6 +5,9 @@ import {
   type BrushDynamicsCurve,
   type BrushDynamicsSource,
   type BrushDynamicsTarget,
+  type BrushSmoothingMode,
+  type BrushTextureKind,
+  type BrushTextureMapping,
   type LayerId,
   type NormalizedInputSample,
 } from '@drawtopia/engine-core'
@@ -13,13 +16,11 @@ import type { BrushWorkbench } from '../brushes/workbench.js'
 import { buildNoiseTexture } from '../brushes/noise-texture.js'
 
 /**
- * Near-fullscreen brush settings panel with live preview.
- *
- * The panel always edits the *draw* brush (the one selected in the toolbar
- * dropdown). It maintains a working copy that mutations flow into; "Apply"
- * commits the edits to the workbench, "Reset to preset" restores the saved
- * preset. The preview canvas runs an isolated engine so the host document
- * isn't dirtied by sample strokes.
+ * Near-fullscreen brush settings panel exercising every BrushDefinition
+ * field accessible via the public API. The panel keeps a working copy of the
+ * brush; "Apply" commits it to the workbench so subsequent strokes use the
+ * edited definition. The right side runs an isolated preview engine on a
+ * separate WebGL context so sample strokes don't dirty the host document.
  */
 
 type DynamicsRow = {
@@ -28,11 +29,42 @@ type DynamicsRow = {
   enabled: boolean
 }
 
-const DEFAULT_DYNAMICS_ROWS: readonly DynamicsRow[] = [
+const DYNAMICS_ROWS: readonly DynamicsRow[] = [
   { source: 'pressure', target: 'size', enabled: true },
   { source: 'pressure', target: 'opacity', enabled: true },
   { source: 'speed', target: 'size', enabled: false },
-  { source: 'tilt-x', target: 'rotation', enabled: false },
+  { source: 'speed', target: 'opacity', enabled: false },
+  { source: 'direction', target: 'rotation', enabled: false },
+  { source: 'tilt-x', target: 'scatter', enabled: false },
+]
+
+const SMOOTHING_MODES: readonly { value: BrushSmoothingMode; label: string }[] = [
+  { value: 'none', label: 'None' },
+  { value: 'ema', label: 'EMA' },
+  { value: 'catmull', label: 'Catmull–Rom' },
+  { value: 'bezier', label: 'Bezier' },
+  { value: 'hybrid', label: 'Hybrid' },
+]
+
+const TEXTURE_KINDS: readonly { value: Exclude<BrushTextureKind, 'none'>; label: string }[] = [
+  { value: 'grain', label: 'Grain' },
+  { value: 'weave', label: 'Weave' },
+  { value: 'dots', label: 'Dots' },
+  { value: 'custom', label: 'Custom (demo-noise)' },
+]
+
+const TEXTURE_MAPPINGS: readonly { value: BrushTextureMapping; label: string }[] = [
+  { value: 'rolling', label: 'Rolling' },
+  { value: 'per-stroke', label: 'Per-stroke' },
+  { value: 'per-stamp', label: 'Per-stamp' },
+]
+
+const BLEND_MODES: readonly string[] = [
+  'source-over',
+  'multiply',
+  'screen',
+  'overlay',
+  'destination-out',
 ]
 
 export type BrushSettingsPanel = {
@@ -47,25 +79,22 @@ export const wireBrushSettingsPanel = (deps: {
   onApplied: () => void
 }): BrushSettingsPanel => {
   const { workbench, onApplied } = deps
-  const backdrop = document.getElementById('brush-panel-backdrop')
-  const panel = document.getElementById('brush-panel')
-  const closeBtn = document.getElementById('brush-panel-close')
-  const applyBtn = document.getElementById('brush-panel-apply')
-  const resetBtn = document.getElementById('brush-panel-reset')
-  const controls = document.getElementById('brush-panel-controls')
-  const previewCanvas = document.getElementById('brush-preview-canvas') as HTMLCanvasElement | null
-  const replayBtn = document.getElementById('brush-preview-redraw')
-
-  if (!backdrop || !panel || !closeBtn || !applyBtn || !resetBtn || !controls || !previewCanvas || !replayBtn) {
-    throw new Error('brush settings panel: missing DOM elements')
-  }
+  const backdrop = byId('brush-panel-backdrop')
+  const panel = byId('brush-panel')
+  const closeBtn = byId<HTMLButtonElement>('brush-panel-close')
+  const applyBtn = byId<HTMLButtonElement>('brush-panel-apply')
+  const resetBtn = byId<HTMLButtonElement>('brush-panel-reset')
+  const controls = byId('brush-panel-controls')
+  const subtitle = byId('brush-panel-subtitle')
+  const previewCanvas = byId<HTMLCanvasElement>('brush-preview-canvas')
+  const replayBtn = byId<HTMLButtonElement>('brush-preview-redraw')
 
   let activeBrushId: string | null = null
   let workingDef: BrushDefinition | null = null
   let isOpen = false
 
-  // Dedicated preview engine — disposed with the panel. Re-using the host
-  // engine would dirty the actual document with sample strokes.
+  // Dedicated preview engine on its own WebGL context — the host document
+  // stays clean and the preview can be reset cheaply between renders.
   const previewRenderer = createWebGLRenderer()
   const previewEngine = createDrawingEngine({ renderer: previewRenderer })
   let previewLayerId: LayerId | null = null
@@ -73,7 +102,7 @@ export const wireBrushSettingsPanel = (deps: {
   const PREVIEW_DOC_W = 600
   const PREVIEW_DOC_H = 220
 
-  const initPreviewEngineIfNeeded = (): void => {
+  const initPreviewIfNeeded = (): void => {
     if (previewInitialized) return
     previewRenderer.initialize(previewCanvas)
     const created = previewEngine.createDocument({
@@ -131,22 +160,20 @@ export const wireBrushSettingsPanel = (deps: {
 
   const runPreviewStroke = (): void => {
     if (!workingDef || !previewLayerId) return
-    initPreviewEngineIfNeeded()
+    initPreviewIfNeeded()
     sizePreviewCanvas()
-    // Re-register the working brush on the preview engine each replay.
     const reg = previewEngine.registerBrush(workingDef)
     if (!reg.ok) return
     clearPreview()
-    const samples = sampleStrokeSamples()
+    const samples = sampleStroke()
     const r = previewEngine.beginStroke({
       brushId: workingDef.id,
       color: { r: 0.13, g: 0.13, b: 0.13, a: 1 },
-      toolMode: 'draw',
+      toolMode: workingDef.id === 'preset-eraser' ? 'erase' : 'draw',
       layerId: previewLayerId,
     }, { kind: 'begin', sample: samples[0]! })
     if (!r.ok) return
     const sid = r.value.strokeId
-    // Drive a chunk of moves, then finalize.
     const chunkSize = 6
     for (let i = 1; i < samples.length - 1; i += chunkSize) {
       const chunk = samples.slice(i, Math.min(i + chunkSize, samples.length - 1))
@@ -157,9 +184,7 @@ export const wireBrushSettingsPanel = (deps: {
     previewEngine.requestRender()
   }
 
-  const sampleStrokeSamples = (): NormalizedInputSample[] => {
-    // A single horizontal sine-wave path from left to right with rising then
-    // falling pressure so dynamics curves are visible.
+  const sampleStroke = (): NormalizedInputSample[] => {
     const out: NormalizedInputSample[] = []
     const N = 90
     const padding = 30
@@ -172,6 +197,9 @@ export const wireBrushSettingsPanel = (deps: {
       const x = startX + (endX - startX) * t
       const y = midY + Math.sin(t * Math.PI * 2.5) * amplitude
       const pressure = 0.2 + Math.sin(t * Math.PI) * 0.8
+      // Tilt arcs from -1 to +1 for tilt-driven curves; direction is derived
+      // by the engine from successive samples so we don't need to set it.
+      const tiltX = (t - 0.5) * 2
       out.push({
         pointerId: 1,
         pointerType: 'pen',
@@ -179,7 +207,8 @@ export const wireBrushSettingsPanel = (deps: {
         x, y,
         timestamp: i * 12,
         pressure,
-        tiltX: 0, tiltY: 0,
+        tiltX,
+        tiltY: 0,
         isPrimary: true,
       })
     }
@@ -192,8 +221,9 @@ export const wireBrushSettingsPanel = (deps: {
     backdrop.classList.add('open')
     panel.classList.add('open')
     isOpen = true
+    subtitle.textContent = `Editing: ${workingDef.name}${workingDef.family ? ` · ${workingDef.family}` : ''}`
     renderControls()
-    initPreviewEngineIfNeeded()
+    initPreviewIfNeeded()
     requestAnimationFrame(() => { sizePreviewCanvas(); schedulePreview() })
   }
   const close = (): void => {
@@ -228,10 +258,28 @@ export const wireBrushSettingsPanel = (deps: {
     if (e.key === 'Escape') close()
   })
 
+  // ---- mutation helper ----
+  const mutate = (edit: (def: BrushDefinition) => BrushDefinition): void => {
+    if (!workingDef) return
+    workingDef = edit(workingDef)
+    schedulePreview()
+  }
+
+  /** Reset a single section back to the saved preset for that section only. */
+  const resetSection = (
+    section: 'stamp' | 'path' | 'shape' | 'dynamics' | 'texture' | 'composite',
+  ): void => {
+    if (!workingDef || !activeBrushId) return
+    const original = workbench.getOriginal(activeBrushId)
+    workingDef = applySectionFromOriginal(workingDef, original, section)
+    renderControls()
+    schedulePreview()
+  }
+
+  // ---- control builders ----
   const renderControls = (): void => {
     if (!workingDef) return
     controls.innerHTML = ''
-    controls.appendChild(brushHeader(workingDef))
     controls.appendChild(stampGroup())
     controls.appendChild(pathGroup())
     controls.appendChild(shapeGroup())
@@ -240,23 +288,24 @@ export const wireBrushSettingsPanel = (deps: {
     controls.appendChild(compositeGroup())
   }
 
-  const brushHeader = (def: BrushDefinition): HTMLElement => {
+  const sectionGroup = (
+    title: string,
+    section: 'stamp' | 'path' | 'shape' | 'dynamics' | 'texture' | 'composite',
+  ): HTMLElement => {
     const wrap = document.createElement('div')
     wrap.className = 'control-group'
-    const title = document.createElement('h3')
-    title.textContent = `${def.name} — ${def.family ?? 'brush'}`
-    title.style.color = '#f3f4f6'
-    title.style.textTransform = 'none'
-    title.style.fontSize = '15px'
-    wrap.appendChild(title)
-    if (def.description) {
-      const p = document.createElement('p')
-      p.textContent = def.description
-      p.style.color = '#9ca3af'
-      p.style.fontSize = '12px'
-      p.style.margin = '4px 0 0 0'
-      wrap.appendChild(p)
-    }
+    const header = document.createElement('div')
+    header.className = 'group-header'
+    const h = document.createElement('h3')
+    h.textContent = title
+    const reset = document.createElement('button')
+    reset.type = 'button'
+    reset.className = 'group-reset'
+    reset.textContent = 'Reset'
+    reset.addEventListener('click', () => resetSection(section))
+    header.appendChild(h)
+    header.appendChild(reset)
+    wrap.appendChild(header)
     return wrap
   }
 
@@ -308,84 +357,166 @@ export const wireBrushSettingsPanel = (deps: {
     return row
   }
 
-  const sectionGroup = (title: string): HTMLElement => {
-    const wrap = document.createElement('div')
-    wrap.className = 'control-group'
-    const h = document.createElement('h3')
-    h.textContent = title
-    wrap.appendChild(h)
-    return wrap
+  const selectRow = (
+    label: string,
+    value: string,
+    options: readonly { value: string; label: string }[],
+    onChange: (v: string) => void,
+  ): HTMLElement => {
+    const row = document.createElement('div')
+    row.className = 'control-row'
+    const lbl = document.createElement('label')
+    lbl.textContent = label
+    const sel = document.createElement('select')
+    for (const o of options) {
+      const opt = document.createElement('option')
+      opt.value = o.value
+      opt.textContent = o.label
+      if (o.value === value) opt.selected = true
+      sel.appendChild(opt)
+    }
+    sel.addEventListener('change', () => onChange(sel.value))
+    row.appendChild(lbl)
+    row.appendChild(sel)
+    row.appendChild(document.createElement('span'))
+    return row
   }
 
   const stampGroup = (): HTMLElement => {
-    const g = sectionGroup('Stamp')
+    const g = sectionGroup('Stamp', 'stamp')
     g.appendChild(sliderRow(
       'Size', workingDef!.stamp.size, 1, 100, 1,
-      v => { mutate(d => ({ ...d, stamp: { ...d.stamp, size: v } })) },
+      v => mutate(d => ({ ...d, stamp: { ...d.stamp, size: v } })),
       v => `${Math.round(v)}px`,
     ))
     g.appendChild(sliderRow(
       'Opacity', workingDef!.stamp.opacity, 0.05, 1, 0.01,
-      v => { mutate(d => ({ ...d, stamp: { ...d.stamp, opacity: v } })) },
+      v => mutate(d => ({ ...d, stamp: { ...d.stamp, opacity: v } })),
       v => `${Math.round(v * 100)}%`,
     ))
     return g
   }
 
   const pathGroup = (): HTMLElement => {
-    const g = sectionGroup('Path')
-    g.appendChild(sliderRow(
-      'Spacing', workingDef!.path.spacing.base, 0.04, 0.5, 0.01,
-      v => { mutate(d => ({ ...d, path: { ...d.path, spacing: { ...d.path.spacing, base: v } } })) },
+    const g = sectionGroup('Path', 'path')
+    g.appendChild(selectRow(
+      'Smoothing mode',
+      workingDef!.path.smoothing.mode,
+      SMOOTHING_MODES,
+      v => mutate(d => ({
+        ...d,
+        path: { ...d.path, smoothing: { ...d.path.smoothing, mode: v as BrushSmoothingMode } },
+      })),
     ))
     g.appendChild(sliderRow(
-      'Smoothing', workingDef!.path.smoothing.amount ?? 0, 0, 0.95, 0.01,
-      v => { mutate(d => ({ ...d, path: { ...d.path, smoothing: { ...d.path.smoothing, amount: v } } })) },
+      'Smoothing amount', workingDef!.path.smoothing.amount ?? 0, 0, 0.95, 0.01,
+      v => mutate(d => ({
+        ...d,
+        path: { ...d.path, smoothing: { ...d.path.smoothing, amount: v } },
+      })),
+    ))
+    g.appendChild(sliderRow(
+      'Spacing', workingDef!.path.spacing.base, 0.04, 0.5, 0.01,
+      v => mutate(d => ({
+        ...d,
+        path: { ...d.path, spacing: { ...d.path.spacing, base: v } },
+      })),
+    ))
+    g.appendChild(sliderRow(
+      'Min distance', workingDef!.path.spacing.minDistance, 0, 5, 0.1,
+      v => mutate(d => ({
+        ...d,
+        path: { ...d.path, spacing: { ...d.path.spacing, minDistance: v } },
+      })),
+      v => `${v.toFixed(1)}px`,
+    ))
+    g.appendChild(checkboxRow(
+      'Dynamic spacing',
+      workingDef!.path.spacing.dynamic?.enabled ?? false,
+      v => mutate(d => ({
+        ...d,
+        path: {
+          ...d.path,
+          spacing: {
+            ...d.path.spacing,
+            dynamic: v ? { enabled: true, minFactor: 0.4 } : { enabled: false },
+          },
+        },
+      })),
     ))
     return g
   }
 
   const shapeGroup = (): HTMLElement => {
-    const g = sectionGroup('Shape')
+    const g = sectionGroup('Shape', 'shape')
     g.appendChild(sliderRow(
       'Hardness', workingDef!.shape.hardness ?? 0.5, 0, 1, 0.01,
-      v => { mutate(d => ({ ...d, shape: { ...d.shape, hardness: v } })) },
+      v => mutate(d => ({ ...d, shape: { ...d.shape, hardness: v } })),
+    ))
+    g.appendChild(sliderRow(
+      'Roundness', workingDef!.shape.aspectRatio ?? 1, 0.1, 1, 0.01,
+      v => mutate(d => ({ ...d, shape: { ...d.shape, aspectRatio: v } })),
+      v => `${(v * 100).toFixed(0)}%`,
+    ))
+    g.appendChild(sliderRow(
+      'Angle',
+      Math.round(((workingDef!.shape.rotation ?? 0) * 180) / Math.PI),
+      -180, 180, 1,
+      v => mutate(d => ({ ...d, shape: { ...d.shape, rotation: (v * Math.PI) / 180 } })),
+      v => `${Math.round(v)}°`,
+    ))
+    g.appendChild(sliderRow(
+      'Scatter (jitter X/Y)', workingDef!.dynamics?.jitter?.position ?? 0, 0, 2, 0.05,
+      v => mutate(d => ({
+        ...d,
+        dynamics: { ...(d.dynamics ?? {}), jitter: { ...(d.dynamics?.jitter ?? {}), position: v } },
+      })),
     ))
     return g
   }
 
   const dynamicsGroup = (): HTMLElement => {
-    const g = sectionGroup('Dynamics curves')
+    const g = sectionGroup('Dynamics curves', 'dynamics')
     const note = document.createElement('p')
-    note.style.color = '#9ca3af'
-    note.style.fontSize = '12px'
+    note.style.color = 'var(--text-muted)'
+    note.style.fontSize = '11px'
     note.style.margin = '0 0 8px 0'
-    note.textContent = 'Toggle linear input→output curves. Source on left drives target on right.'
+    note.textContent = 'Toggle source→target curves. Default ramps below; replay to compare.'
     g.appendChild(note)
-    for (const row of DEFAULT_DYNAMICS_ROWS) {
+    for (const row of DYNAMICS_ROWS) {
       const enabled = curveEnabled(row.source, row.target)
       g.appendChild(checkboxRow(
         `${row.source} → ${row.target}`,
         enabled,
-        v => {
-          mutate(d => toggleCurve(d, row.source, row.target, v))
-        },
+        v => mutate(d => toggleCurve(d, row.source, row.target, v)),
       ))
     }
     g.appendChild(sliderRow(
-      'Position jitter', workingDef!.dynamics?.jitter?.position ?? 0, 0, 2, 0.05,
-      v => {
-        mutate(d => ({
-          ...d,
-          dynamics: { ...(d.dynamics ?? {}), jitter: { ...(d.dynamics?.jitter ?? {}), position: v } },
-        }))
-      },
+      'Size jitter', workingDef!.dynamics?.jitter?.size ?? 0, 0, 1, 0.01,
+      v => mutate(d => ({
+        ...d,
+        dynamics: { ...(d.dynamics ?? {}), jitter: { ...(d.dynamics?.jitter ?? {}), size: v } },
+      })),
+    ))
+    g.appendChild(sliderRow(
+      'Opacity jitter', workingDef!.dynamics?.jitter?.opacity ?? 0, 0, 1, 0.01,
+      v => mutate(d => ({
+        ...d,
+        dynamics: { ...(d.dynamics ?? {}), jitter: { ...(d.dynamics?.jitter ?? {}), opacity: v } },
+      })),
+    ))
+    g.appendChild(sliderRow(
+      'Rotation jitter', workingDef!.dynamics?.jitter?.rotation ?? 0, 0, Math.PI, 0.01,
+      v => mutate(d => ({
+        ...d,
+        dynamics: { ...(d.dynamics ?? {}), jitter: { ...(d.dynamics?.jitter ?? {}), rotation: v } },
+      })),
     ))
     return g
   }
 
   const textureGroup = (): HTMLElement => {
-    const g = sectionGroup('Texture')
+    const g = sectionGroup('Texture', 'texture')
     const enabled = !!workingDef!.texture && workingDef!.texture.kind !== 'none'
     g.appendChild(checkboxRow('Enabled', enabled, v => {
       if (v) {
@@ -405,63 +536,66 @@ export const wireBrushSettingsPanel = (deps: {
       renderControls()
     }))
     if (enabled) {
-      const choices: readonly { value: 'grain' | 'weave' | 'dots'; label: string }[] = [
-        { value: 'grain', label: 'Grain' },
-        { value: 'weave', label: 'Weave' },
-        { value: 'dots', label: 'Dots' },
-      ]
-      const row = document.createElement('div')
-      row.className = 'control-row'
-      const lbl = document.createElement('label')
-      lbl.textContent = 'Pattern'
-      const sel = document.createElement('select')
-      sel.style.background = '#1f2937'
-      sel.style.color = '#f3f4f6'
-      sel.style.border = '1px solid #374151'
-      sel.style.borderRadius = '4px'
-      sel.style.padding = '4px'
-      for (const c of choices) {
-        const opt = document.createElement('option')
-        opt.value = c.value
-        opt.textContent = c.label
-        if (workingDef!.texture?.kind === c.value) opt.selected = true
-        sel.appendChild(opt)
-      }
-      sel.addEventListener('change', () => {
-        mutate(d => ({
+      const t = workingDef!.texture!
+      g.appendChild(selectRow(
+        'Pattern',
+        t.kind,
+        TEXTURE_KINDS,
+        v => mutate(d => ({
           ...d,
-          texture: { ...(d.texture ?? { mapping: 'rolling' }), kind: sel.value as 'grain' | 'weave' | 'dots', mapping: d.texture?.mapping ?? 'rolling' },
-        }))
-      })
-      row.appendChild(lbl)
-      row.appendChild(sel)
-      row.appendChild(document.createElement('span'))
-      g.appendChild(row)
-
+          texture: {
+            ...(d.texture ?? { mapping: 'rolling' }),
+            kind: v as Exclude<BrushTextureKind, 'none'>,
+            mapping: d.texture?.mapping ?? 'rolling',
+            ...(v === 'custom' ? { assetRef: 'demo-noise' } : {}),
+          },
+        })),
+      ))
+      g.appendChild(selectRow(
+        'Mapping',
+        t.mapping,
+        TEXTURE_MAPPINGS,
+        v => mutate(d => ({
+          ...d,
+          texture: {
+            ...(d.texture ?? { kind: 'grain' }),
+            mapping: v as BrushTextureMapping,
+            kind: d.texture?.kind ?? 'grain',
+          },
+        })),
+      ))
       g.appendChild(sliderRow(
-        'Scale', workingDef!.texture?.scale ?? 1, 0.25, 4, 0.05,
-        v => {
-          mutate(d => ({
-            ...d,
-            texture: { ...(d.texture ?? { kind: 'grain', mapping: 'rolling' }), scale: v },
-          }))
-        },
+        'Scale', t.scale ?? 1, 0.25, 4, 0.05,
+        v => mutate(d => ({
+          ...d,
+          texture: {
+            ...(d.texture ?? { kind: 'grain', mapping: 'rolling' }),
+            scale: v,
+          },
+        })),
       ))
     }
     return g
   }
 
   const compositeGroup = (): HTMLElement => {
-    const g = sectionGroup('Stroke composite')
+    const g = sectionGroup('Composite', 'composite')
     g.appendChild(sliderRow(
       'Stroke opacity', workingDef!.composite?.strokeOpacity ?? 1, 0.05, 1, 0.01,
-      v => {
-        mutate(d => ({
-          ...d,
-          composite: { ...(d.composite ?? {}), strokeOpacity: v },
-        }))
-      },
+      v => mutate(d => ({
+        ...d,
+        composite: { ...(d.composite ?? {}), strokeOpacity: v },
+      })),
       v => `${Math.round(v * 100)}%`,
+    ))
+    g.appendChild(selectRow(
+      'Blend mode',
+      workingDef!.composite?.blendMode ?? 'source-over',
+      BLEND_MODES.map(m => ({ value: m, label: m })),
+      v => mutate(d => ({
+        ...d,
+        composite: { ...(d.composite ?? {}), blendMode: v },
+      })),
     ))
     return g
   }
@@ -477,19 +611,11 @@ export const wireBrushSettingsPanel = (deps: {
     enabled: boolean,
   ): BrushDefinition => {
     const curves = (def.dynamics?.curves ?? []).filter(c => !(c.source === source && c.target === target))
-    if (enabled) {
-      curves.push(defaultCurveFor(source, target))
-    }
+    if (enabled) curves.push(defaultCurveFor(source, target))
     return {
       ...def,
       dynamics: { ...(def.dynamics ?? {}), curves },
     }
-  }
-
-  const mutate = (edit: (def: BrushDefinition) => BrushDefinition): void => {
-    if (!workingDef) return
-    workingDef = edit(workingDef)
-    schedulePreview()
   }
 
   return {
@@ -525,7 +651,6 @@ const defaultCurveFor = (source: BrushDynamicsSource, target: BrushDynamicsTarge
       combine: 'add',
     }
   }
-  // size / opacity — multiplicative ramp
   return {
     source, target,
     points: [
@@ -535,6 +660,45 @@ const defaultCurveFor = (source: BrushDynamicsSource, target: BrushDynamicsTarge
     ],
     combine: 'multiply',
   }
+}
+
+const applySectionFromOriginal = (
+  current: BrushDefinition,
+  original: BrushDefinition,
+  section: 'stamp' | 'path' | 'shape' | 'dynamics' | 'texture' | 'composite',
+): BrushDefinition => {
+  switch (section) {
+    case 'stamp':
+      return { ...current, stamp: original.stamp }
+    case 'path':
+      return { ...current, path: original.path }
+    case 'shape':
+      return { ...current, shape: original.shape }
+    case 'dynamics': {
+      const next = { ...current }
+      if (original.dynamics) next.dynamics = original.dynamics
+      else delete (next as { dynamics?: unknown }).dynamics
+      return next
+    }
+    case 'texture': {
+      const next = { ...current }
+      if (original.texture) next.texture = original.texture
+      else delete (next as { texture?: unknown }).texture
+      return next
+    }
+    case 'composite': {
+      const next = { ...current }
+      if (original.composite) next.composite = original.composite
+      else delete (next as { composite?: unknown }).composite
+      return next
+    }
+  }
+}
+
+const byId = <T extends HTMLElement>(id: string): T => {
+  const el = document.getElementById(id)
+  if (!el) throw new Error(`brush-settings-panel: missing #${id}`)
+  return el as T
 }
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))

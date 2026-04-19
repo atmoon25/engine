@@ -1,39 +1,42 @@
 import {
-  builtInBrushPresets,
   createDrawingEngine,
   documentId,
-  pencilPreset,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { createWebInputAdapter, standardPolicy, noneRejection } from '@drawtopia/engine-web'
 import { buildNoiseTexture } from './brushes/noise-texture.js'
 import { createBrushWorkbench } from './brushes/workbench.js'
-import { wireToolbar } from './ui/toolbar.js'
+import { allDemoPresets, defaultDemoBrushId } from './brushes/families.js'
+import { wireBrushToolbar } from './ui/brush-toolbar.js'
 import { wireKeyboard } from './ui/keyboard.js'
 import { wireValidationOverlay } from './ui/validation-overlay.js'
 import { wireBrushSettingsPanel } from './ui/brush-settings-panel.js'
 import { wireFxOverlay } from './ui/fx-overlay.js'
 import { wireDiagnosticsOverlay } from './ui/diagnostics-overlay.js'
+import { wireColorPalette } from './ui/color-palette.js'
+import { wireCursorPreview } from './ui/cursor-preview.js'
+import { wireStatusBar } from './ui/status-bar.js'
 
-const canvas = document.querySelector<HTMLCanvasElement>('#stage')
-if (!canvas) throw new Error('missing #stage canvas')
+const stage = document.querySelector<HTMLCanvasElement>('#stage')
 const overlay = document.querySelector<HTMLCanvasElement>('#overlay')
-if (!overlay) throw new Error('missing #overlay canvas')
 const fxOverlay = document.querySelector<HTMLCanvasElement>('#fx-overlay')
+const cursor = document.querySelector<HTMLElement>('#brush-cursor')
+if (!stage) throw new Error('missing #stage canvas')
+if (!overlay) throw new Error('missing #overlay canvas')
 if (!fxOverlay) throw new Error('missing #fx-overlay canvas')
+if (!cursor) throw new Error('missing #brush-cursor element')
 
 const renderer = createWebGLRenderer()
-renderer.initialize(canvas)
+renderer.initialize(stage)
 
 const engine = createDrawingEngine({
   renderer,
   history: { maxBytes: 64 * 1024 * 1024 },
 })
 
-// Built-in presets register the eraser too — the toolbar's "Eraser" button
-// switches both toolMode AND active brush to the eraser preset so it has its
-// own smoothing/spacing rather than reusing the paint brush's profile.
-const workbench = createBrushWorkbench(engine, builtInBrushPresets, pencilPreset.id)
+// All family presets + the eraser are registered up-front so the toolbar can
+// switch among them without round-tripping through the engine.
+const workbench = createBrushWorkbench(engine, allDemoPresets, defaultDemoBrushId)
 
 // Texture asset shared by any brush whose `texture.assetRef === 'demo-noise'`.
 engine.registerBrushTexture('demo-noise', buildNoiseTexture())
@@ -50,16 +53,77 @@ const layerRes = engine.addLayer({ kind: 'paint_raster', name: 'Layer 1' })
 if (!layerRes.ok) throw new Error(layerRes.error.message)
 engine.setActiveLayer(layerRes.value.layerId)
 
-const handles = wireToolbar({ engine, workbench })
-wireKeyboard({ engine, canvas })
+const palette = wireColorPalette()
+const toolbar = wireBrushToolbar({ engine, workbench })
 
+const cursorPreview = wireCursorPreview({ engine, stage, cursor })
+cursorPreview.setBrush(workbench.get(toolbar.getBrushId()))
+
+const statusBar = wireStatusBar({ engine })
+statusBar.setBrushName(workbench.get(toolbar.getBrushId()).name)
+
+// History availability — the public API doesn't expose canUndo/canRedo, so we
+// optimistically enable on any history_changed event and clear the relevant
+// flag when an undo/redo call returns invalid_state.
+let canUndo = false
+let canRedo = false
+const refreshHistoryUI = (): void => {
+  toolbar.setHistoryAvailability(canUndo, canRedo)
+}
+const handleUndo = (): void => {
+  if (!canUndo) return
+  const r = engine.undo()
+  if (!r.ok) canUndo = false
+  else canRedo = true
+  refreshHistoryUI()
+}
+const handleRedo = (): void => {
+  if (!canRedo) return
+  const r = engine.redo()
+  if (!r.ok) canRedo = false
+  else canUndo = true
+  refreshHistoryUI()
+}
+const historyOff = engine.on('history_changed', () => {
+  // Any commit (stroke finalize, transaction, undo, redo) bumps the history
+  // counter. Without a peek API, we conservatively re-enable undo on every
+  // change; redo stays whatever it was last set to, since stroke commits
+  // would have cleared it but our handlers above already track that.
+  canUndo = true
+  refreshHistoryUI()
+})
+toolbar.setUndoHandler(handleUndo)
+toolbar.setRedoHandler(handleRedo)
+wireKeyboard({ engine, canvas: stage, onUndo: handleUndo, onRedo: handleRedo })
+
+// Brush change → cursor preview + status bar.
+toolbar.onBrushChanged(def => {
+  cursorPreview.setBrush(def)
+  statusBar.setBrushName(def.name)
+})
+
+// Color change → cursor preview color (CSS rgba).
+const refreshCursorColor = (): void => {
+  const c = palette.getColor()
+  const rgb = (v: number) => Math.round(v * 255)
+  cursorPreview.setColor(`rgba(${rgb(c.r)}, ${rgb(c.g)}, ${rgb(c.b)}, 0.8)`)
+}
+refreshCursorColor()
+palette.onChange(refreshCursorColor)
+
+// Brush settings panel — opens for the active *draw* brush.
 const settingsPanel = wireBrushSettingsPanel({
   workbench,
-  onApplied: () => handles.refreshActiveBrush(),
+  onApplied: () => {
+    toolbar.refreshActiveBrush()
+    cursorPreview.setBrush(workbench.get(toolbar.getBrushId()))
+    statusBar.setBrushName(workbench.get(toolbar.getBrushId()).name)
+  },
 })
-handles.setBrushSettingsOpener(() => settingsPanel.open(handles.getDrawBrushId()))
+toolbar.setBrushSettingsOpener(() => settingsPanel.open(toolbar.getDrawBrushId()))
 
-const validation = wireValidationOverlay({ engine, overlay, stage: canvas })
+// Validation overlays (smoothing dots / spacing rings).
+const validation = wireValidationOverlay({ engine, overlay, stage })
 const smoothingToggle = document.getElementById('toggle-smoothing') as HTMLInputElement | null
 const spacingToggle = document.getElementById('toggle-spacing') as HTMLInputElement | null
 smoothingToggle?.addEventListener('change', () => {
@@ -69,49 +133,38 @@ spacingToggle?.addEventListener('change', () => {
   validation.setShowSpacing(!!spacingToggle.checked)
 })
 
-const fxOverlayHandles = wireFxOverlay({ engine, overlay: fxOverlay, stage: canvas })
+// FX overlay (bubbles).
+const fxHandles = wireFxOverlay({ engine, overlay: fxOverlay, stage })
 const fxToggle = document.getElementById('toggle-fx') as HTMLInputElement | null
-const fxCountLabel = document.getElementById('fx-count-label')
 fxToggle?.addEventListener('change', () => {
-  fxOverlayHandles.setEnabled(!!fxToggle.checked)
-  if (fxCountLabel) fxCountLabel.textContent = fxToggle.checked ? 'fx: bubbles on' : ''
+  const on = !!fxToggle.checked
+  fxHandles.setEnabled(on)
+  statusBar.setBubblesVisible(on)
 })
-// Update bubble-count readout periodically — purely informational.
-setInterval(() => {
-  if (!fxCountLabel || !fxOverlayHandles.isEnabled()) return
-  fxCountLabel.textContent = `fx: bubbles ${fxOverlayHandles.getActiveBubbleCount()}`
+const fxPoll = setInterval(() => {
+  if (!fxHandles.isEnabled()) return
+  statusBar.setBubbleCount(fxHandles.getActiveBubbleCount())
 }, 250)
 
-const tierLabel = document.getElementById('tier-label')
-const refreshTierLabel = (): void => {
-  if (!tierLabel) return
-  const perf = engine.getPerformanceManager()
-  const degraded = perf.isDegraded() ? ' (degraded)' : ''
-  tierLabel.textContent = `tier: ${engine.getPerformanceTier()}${degraded}`
-}
-refreshTierLabel()
-engine.getPerformanceManager().subscribe(refreshTierLabel)
-engine.getPerformanceManager().subscribeDegradation(refreshTierLabel)
-
-const diagnosticsPanel = document.getElementById('diagnostics-panel')
+// Diagnostics overlay + status bar wiring.
+const diagnosticsPanel = document.getElementById('diagnostics-panel') as HTMLElement | null
 const diagnosticsToggle = document.getElementById('toggle-diagnostics') as HTMLInputElement | null
 const diagnosticsHandles = diagnosticsPanel && diagnosticsToggle
-  ? wireDiagnosticsOverlay({
-      engine,
-      container: diagnosticsPanel,
-      toggle: diagnosticsToggle,
-    })
+  ? wireDiagnosticsOverlay({ engine, container: diagnosticsPanel, toggle: diagnosticsToggle })
   : null
+diagnosticsToggle?.addEventListener('change', () => {
+  statusBar.setDiagnosticsEnabled(!!diagnosticsToggle.checked)
+})
 
 const adapter = createWebInputAdapter({
-  canvas,
+  canvas: stage,
   engine,
-  defaultBrushId: pencilPreset.id,
+  defaultBrushId: defaultDemoBrushId,
   touchRouting: standardPolicy(),
   palmRejection: noneRejection(),
-  getStrokeColor: () => handles.getColor(),
-  getToolMode: () => handles.getTool(),
-  getBrushId: () => handles.getBrushId(),
+  getStrokeColor: () => palette.getColor(),
+  getToolMode: () => toolbar.getTool(),
+  getBrushId: () => toolbar.getBrushId(),
   getActiveLayerId: () => engine.getSnapshot()?.activeLayerId ?? null,
 })
 
@@ -120,10 +173,14 @@ engine.applyCameraIntent({ kind: 'zoom_to_fit' })
 engine.requestRender()
 
 window.addEventListener('beforeunload', () => {
+  clearInterval(fxPoll)
+  historyOff()
   validation.dispose()
-  fxOverlayHandles.dispose()
+  fxHandles.dispose()
   settingsPanel.dispose()
   diagnosticsHandles?.dispose()
+  cursorPreview.dispose()
+  statusBar.dispose()
   adapter.dispose()
   engine.dispose()
 })

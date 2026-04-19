@@ -5,134 +5,642 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
     <title>Drawtopia Engine Demo</title>
     <style>
-      :root { color-scheme: light dark; }
-      body { margin: 0; font-family: system-ui, sans-serif; height: 100vh; display: flex; flex-direction: column; background: #1a1a1a; color: #eaeaea; overflow: hidden; }
-      header { padding: 8px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #222; border-bottom: 1px solid #333; }
-      header button, header label { background: #333; color: #eaeaea; border: 1px solid #444; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
-      header button:hover { background: #444; }
-      header button.active { background: #2563eb; border-color: #3b82f6; }
-      header input[type="color"] { width: 32px; height: 28px; padding: 0; background: transparent; border: 1px solid #444; border-radius: 6px; }
-      header input[type="range"] { vertical-align: middle; width: 110px; }
-      header select { background: #2a2a2a; color: #eaeaea; border: 1px solid #444; border-radius: 6px; padding: 4px 6px; font-size: 13px; }
-      header .slider { display: inline-flex; align-items: center; gap: 6px; background: #2a2a2a; border: 1px solid #444; border-radius: 6px; padding: 4px 8px; font-size: 12px; }
-      header .slider span.val { display: inline-block; min-width: 28px; text-align: right; color: #9ca3af; font-variant-numeric: tabular-nums; }
-      header .brush-active { background: #1f2937; border: 1px solid #374151; padding: 4px 10px; border-radius: 6px; font-size: 12px; color: #93c5fd; }
-      main { flex: 1; position: relative; }
-      canvas#stage { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; background: #ffffff; display: block; }
-      canvas#fx-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; display: block; }
-      canvas#overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; display: block; }
-      header label.toggle { background: #2a2a2a; user-select: none; }
-      header label.toggle input { margin-right: 6px; }
-      header .tier { font-size: 12px; color: #888; padding-left: 8px; }
-      footer { padding: 6px 12px; font-size: 12px; color: #888; background: #222; border-top: 1px solid #333; }
+      :root {
+        color-scheme: dark;
+        --bg-app: #0f1115;
+        --bg-panel: #161a21;
+        --bg-elevated: #1c212b;
+        --bg-input: #232936;
+        --border: #2a313d;
+        --border-strong: #3b4456;
+        --text: #e8eaf0;
+        --text-muted: #8a92a3;
+        --text-soft: #b6bdcc;
+        --accent: #4f7cff;
+        --accent-hover: #6890ff;
+        --accent-soft: #1f2a44;
+        --danger: #f25a5a;
+        --canvas-bg: #fafafa;
+        --status-bg: #11141a;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+        font-size: 13px;
+        height: 100vh;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        background: var(--bg-app);
+        color: var(--text);
+        overflow: hidden;
+      }
+
+      /* Top toolbar */
+      header.toolbar {
+        background: var(--bg-panel);
+        border-bottom: 1px solid var(--border);
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .toolbar-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+      }
+      .toolbar-row + .toolbar-row {
+        border-top: 1px solid var(--border);
+      }
+
+      .group {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 4px;
+      }
+      .group .label {
+        font-size: 11px;
+        color: var(--text-muted);
+        padding: 0 6px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .divider {
+        width: 1px;
+        height: 22px;
+        background: var(--border);
+        margin: 0 2px;
+      }
+
+      button.btn {
+        background: transparent;
+        border: 1px solid transparent;
+        color: var(--text);
+        padding: 6px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+        font-size: 13px;
+        font-family: inherit;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        transition: background 0.12s, border-color 0.12s;
+      }
+      button.btn:hover:not(:disabled) {
+        background: var(--bg-input);
+      }
+      button.btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+      button.btn.active {
+        background: var(--accent-soft);
+        border-color: var(--accent);
+        color: var(--accent-hover);
+      }
+      button.btn.icon-only {
+        padding: 6px;
+        width: 32px;
+        height: 32px;
+        justify-content: center;
+      }
+      button.btn.primary {
+        background: var(--accent);
+        color: #fff;
+        border-color: var(--accent);
+      }
+      button.btn.primary:hover:not(:disabled) {
+        background: var(--accent-hover);
+        border-color: var(--accent-hover);
+      }
+
+      /* Brush preset buttons - show a swatch of the brush */
+      .brush-preset {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: transparent;
+        border: 1px solid transparent;
+        padding: 4px 8px 4px 4px;
+        border-radius: 6px;
+        cursor: pointer;
+        color: var(--text);
+        font-family: inherit;
+        font-size: 12px;
+      }
+      .brush-preset:hover {
+        background: var(--bg-input);
+      }
+      .brush-preset.active {
+        background: var(--accent-soft);
+        border-color: var(--accent);
+      }
+      .brush-preset .swatch {
+        width: 26px;
+        height: 26px;
+        border-radius: 4px;
+        background: #fff;
+        border: 1px solid var(--border-strong);
+        display: inline-block;
+      }
+
+      select.family-select {
+        background: var(--bg-input);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 6px 10px;
+        font-size: 13px;
+        font-family: inherit;
+        min-width: 110px;
+      }
+      select.family-select:focus {
+        outline: none;
+        border-color: var(--accent);
+      }
+
+      /* Color group */
+      input[type="color"] {
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        background: transparent;
+        border: 1px solid var(--border-strong);
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .color-palette {
+        display: inline-grid;
+        grid-template-columns: repeat(8, 18px);
+        gap: 3px;
+      }
+      .swatch-btn {
+        width: 18px;
+        height: 18px;
+        border-radius: 3px;
+        border: 1px solid rgba(255,255,255,0.12);
+        cursor: pointer;
+        padding: 0;
+      }
+      .swatch-btn:hover {
+        outline: 1px solid var(--text-soft);
+      }
+      .swatch-btn.active {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+
+      /* Sliders */
+      .slider {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .slider .name {
+        font-size: 12px;
+        color: var(--text-soft);
+        min-width: 48px;
+      }
+      input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 130px;
+        height: 4px;
+        background: var(--bg-input);
+        border-radius: 2px;
+        outline: none;
+      }
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 14px;
+        height: 14px;
+        background: var(--accent);
+        border-radius: 50%;
+        cursor: pointer;
+      }
+      input[type="range"]::-moz-range-thumb {
+        width: 14px;
+        height: 14px;
+        background: var(--accent);
+        border-radius: 50%;
+        cursor: pointer;
+        border: none;
+      }
+      .slider .val {
+        font-size: 12px;
+        color: var(--text-muted);
+        min-width: 38px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Toggle checkboxes */
+      label.toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--text-soft);
+        cursor: pointer;
+        padding: 4px 8px;
+        border-radius: 6px;
+      }
+      label.toggle:hover {
+        background: var(--bg-input);
+      }
+      label.toggle input { margin: 0; cursor: pointer; }
+
+      /* Canvas area */
+      main {
+        position: relative;
+        background: var(--canvas-bg);
+        overflow: hidden;
+      }
+      canvas#stage {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        cursor: none;
+        background: var(--canvas-bg);
+        display: block;
+      }
+      canvas#fx-overlay,
+      canvas#overlay {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        display: block;
+      }
+      #brush-cursor {
+        position: absolute;
+        pointer-events: none;
+        border: 1.5px solid rgba(0, 0, 0, 0.6);
+        border-radius: 50%;
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.7);
+        transform: translate(-50%, -50%);
+        display: none;
+        z-index: 20;
+      }
+
+      /* Status bar */
+      footer.statusbar {
+        background: var(--status-bg);
+        border-top: 1px solid var(--border);
+        padding: 6px 14px;
+        font-size: 12px;
+        color: var(--text-muted);
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      footer.statusbar .status-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      footer.statusbar .status-item b {
+        color: var(--text);
+        font-weight: 500;
+      }
+      footer.statusbar .spacer { flex: 1; }
+      footer.statusbar .tier-pill {
+        padding: 2px 8px;
+        border-radius: 10px;
+        background: var(--bg-input);
+      }
+      footer.statusbar .tier-pill.high { background: #1d3a26; color: #6ee7a4; }
+      footer.statusbar .tier-pill.medium { background: #3a341d; color: #f0d264; }
+      footer.statusbar .tier-pill.low { background: #3a1d1d; color: #f08c8c; }
+      footer.statusbar .tier-pill.degraded { background: #3a1d1d; color: #f08c8c; }
 
       /* Brush settings panel */
-      .panel-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; z-index: 100; }
+      .panel-backdrop {
+        position: fixed; inset: 0;
+        background: rgba(0, 0, 0, 0.7);
+        display: none;
+        z-index: 100;
+      }
       .panel-backdrop.open { display: block; }
-      .panel { position: fixed; top: 4vh; left: 4vw; right: 4vw; bottom: 4vh; background: #1f2937; border: 1px solid #374151; border-radius: 12px; box-shadow: 0 30px 80px rgba(0,0,0,0.6); z-index: 101; display: none; flex-direction: column; overflow: hidden; }
-      .panel.open { display: flex; }
-      .panel-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid #374151; }
-      .panel-header h2 { margin: 0; font-size: 18px; color: #f3f4f6; }
-      .panel-header .close { background: #374151; border: none; color: #f3f4f6; padding: 6px 12px; border-radius: 6px; cursor: pointer; }
-      .panel-header .close:hover { background: #4b5563; }
-      .panel-body { display: grid; grid-template-columns: 1fr 1fr; gap: 0; flex: 1; min-height: 0; }
-      .panel-controls { padding: 16px 20px; overflow-y: auto; border-right: 1px solid #374151; }
-      .panel-preview { display: flex; flex-direction: column; padding: 16px 20px; }
-      .panel-preview h3 { margin: 0 0 8px 0; font-size: 14px; color: #d1d5db; }
-      .panel-preview .preview-stage { flex: 1; min-height: 0; background: #ffffff; border-radius: 8px; border: 1px solid #374151; position: relative; overflow: hidden; }
-      .panel-preview .preview-stage canvas { width: 100%; height: 100%; display: block; }
-      .panel-preview .preview-actions { margin-top: 8px; display: flex; gap: 8px; }
-      .panel-preview .preview-actions button { background: #374151; border: none; color: #f3f4f6; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; }
-      .panel-preview .preview-actions button:hover { background: #4b5563; }
 
-      .control-group { margin-bottom: 22px; }
-      .control-group h3 { margin: 0 0 8px 0; font-size: 13px; color: #93c5fd; text-transform: uppercase; letter-spacing: 0.04em; }
-      .control-row { display: grid; grid-template-columns: 130px 1fr 50px; gap: 10px; align-items: center; padding: 4px 0; }
-      .control-row label { font-size: 13px; color: #d1d5db; }
+      .panel {
+        position: fixed;
+        top: 4vh; left: 4vw; right: 4vw; bottom: 4vh;
+        background: var(--bg-panel);
+        border: 1px solid var(--border-strong);
+        border-radius: 12px;
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+        z-index: 101;
+        display: none;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .panel.open { display: flex; }
+      .panel-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px 22px;
+        border-bottom: 1px solid var(--border);
+      }
+      .panel-header h2 {
+        margin: 0;
+        font-size: 18px;
+        color: var(--text);
+        font-weight: 600;
+      }
+      .panel-header .subtitle {
+        color: var(--text-muted);
+        font-size: 12px;
+        margin-left: 10px;
+      }
+      .panel-body {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0;
+        flex: 1;
+        min-height: 0;
+      }
+      .panel-controls {
+        padding: 18px 22px;
+        overflow-y: auto;
+        border-right: 1px solid var(--border);
+      }
+      .panel-preview {
+        display: flex;
+        flex-direction: column;
+        padding: 18px 22px;
+        background: var(--bg-app);
+      }
+      .panel-preview h3 {
+        margin: 0 0 8px 0;
+        font-size: 13px;
+        color: var(--text-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .panel-preview .preview-stage {
+        flex: 1;
+        min-height: 0;
+        background: #ffffff;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        position: relative;
+        overflow: hidden;
+      }
+      .panel-preview .preview-stage canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .panel-preview .preview-actions {
+        margin-top: 10px;
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+      }
+
+      .control-group {
+        margin-bottom: 22px;
+      }
+      .control-group .group-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 0 0 10px 0;
+        padding-bottom: 6px;
+        border-bottom: 1px solid var(--border);
+      }
+      .control-group h3 {
+        margin: 0;
+        font-size: 12px;
+        color: var(--accent-hover);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        font-weight: 600;
+      }
+      .control-group .group-reset {
+        background: transparent;
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+        padding: 3px 8px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 11px;
+        font-family: inherit;
+      }
+      .control-group .group-reset:hover {
+        background: var(--bg-input);
+        color: var(--text);
+      }
+
+      .control-row {
+        display: grid;
+        grid-template-columns: 130px 1fr 56px;
+        gap: 12px;
+        align-items: center;
+        padding: 5px 0;
+      }
+      .control-row label {
+        font-size: 12px;
+        color: var(--text-soft);
+      }
       .control-row input[type="range"] { width: 100%; }
-      .control-row .val { font-size: 12px; color: #9ca3af; text-align: right; font-variant-numeric: tabular-nums; }
-      .control-row.toggle-row { grid-template-columns: 130px auto 1fr; gap: 10px; }
-      .control-row.toggle-row input[type="checkbox"] { width: 18px; height: 18px; }
-      .panel-footer { padding: 12px 20px; border-top: 1px solid #374151; display: flex; gap: 10px; justify-content: flex-end; }
-      .panel-footer button { background: #374151; border: none; color: #f3f4f6; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
-      .panel-footer button.primary { background: #2563eb; }
-      .panel-footer button:hover { background: #4b5563; }
-      .panel-footer button.primary:hover { background: #3b82f6; }
+      .control-row .val {
+        font-size: 12px;
+        color: var(--text-muted);
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .control-row.toggle-row {
+        grid-template-columns: 130px 24px 1fr;
+      }
+      .control-row.toggle-row input[type="checkbox"] {
+        width: 18px;
+        height: 18px;
+      }
+      .control-row select {
+        background: var(--bg-input);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 4px 6px;
+        font-size: 12px;
+        font-family: inherit;
+      }
+
+      .panel-footer {
+        padding: 12px 22px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        gap: 10px;
+        justify-content: flex-end;
+      }
 
       /* Diagnostics overlay */
       #diagnostics-panel {
-        position: absolute; top: 8px; right: 8px; background: rgba(17, 24, 39, 0.88);
-        color: #e5e7eb; border: 1px solid #374151; border-radius: 6px;
-        padding: 8px 12px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        min-width: 210px; z-index: 50; pointer-events: none; line-height: 1.5;
+        position: absolute;
+        top: 12px; right: 12px;
+        background: rgba(15, 17, 21, 0.92);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px 14px;
+        font-size: 12px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        min-width: 220px;
+        z-index: 50;
+        pointer-events: none;
+        line-height: 1.6;
       }
-      #diagnostics-panel .diag-row { display: flex; justify-content: space-between; gap: 12px; }
-      #diagnostics-panel b { color: #93c5fd; font-weight: 600; font-variant-numeric: tabular-nums; }
+      #diagnostics-panel .diag-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      #diagnostics-panel b {
+        color: var(--accent-hover);
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .help-hint {
+        font-size: 11px;
+        color: var(--text-muted);
+        margin-left: auto;
+      }
     </style>
   </head>
   <body>
-    <header>
-      <button data-tool="draw" id="btn-pencil">Draw</button>
-      <button data-tool="erase" id="btn-eraser">Eraser</button>
-      <button id="btn-undo" title="⌘/Ctrl+Z">Undo</button>
-      <button id="btn-redo" title="⇧⌘/Ctrl+Z">Redo</button>
-      <button id="btn-clear">Clear</button>
-      <label>
-        Color
-        <input id="color-picker" type="color" value="#222222" />
-      </label>
-      <label>
-        Brush
-        <select id="brush-select">
-          <option value="preset-pencil" selected>Pencil</option>
-          <option value="preset-marker">Marker</option>
-          <option value="preset-crayon">Crayon</option>
-          <option value="preset-watercolor">Watercolor</option>
-        </select>
-      </label>
-      <span class="slider">Size <input id="size-slider" type="range" min="1" max="100" value="14" /><span class="val" id="size-val">14</span></span>
-      <span class="slider">Opacity <input id="opacity-slider" type="range" min="5" max="100" value="100" /><span class="val" id="opacity-val">100%</span></span>
-      <button id="btn-brush-settings">Brush Settings…</button>
-      <span class="brush-active" id="active-brush">Pencil</span>
-      <button id="btn-reset-view">Reset View</button>
-      <button id="btn-export">Export PNG</button>
-      <label class="toggle"><input type="checkbox" id="toggle-smoothing" /> Show smoothing</label>
-      <label class="toggle"><input type="checkbox" id="toggle-spacing" /> Show spacing</label>
-      <label class="toggle"><input type="checkbox" id="toggle-fx" /> FX: Bubbles</label>
-      <label class="toggle"><input type="checkbox" id="toggle-diagnostics" /> Diagnostics</label>
-      <span class="tier" id="tier-label">tier: —</span>
-      <span class="tier" id="fx-count-label"></span>
-      <span id="status"></span>
+    <header class="toolbar">
+      <div class="toolbar-row">
+        <div class="group" id="brush-family-group">
+          <span class="label">Family</span>
+          <select id="brush-family-select" class="family-select" aria-label="Brush family"></select>
+        </div>
+
+        <div class="group" id="brush-preset-group" aria-label="Brush presets">
+          <!-- populated by brush-toolbar.ts -->
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="group">
+          <button class="btn active" id="btn-tool-draw" data-tool="draw" aria-label="Draw tool">✏︎ Draw</button>
+          <button class="btn" id="btn-tool-erase" data-tool="erase" aria-label="Eraser tool">⌫ Eraser</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="group">
+          <button class="btn icon-only" id="btn-undo" title="Undo (Ctrl/⌘+Z)" aria-label="Undo">↶</button>
+          <button class="btn icon-only" id="btn-redo" title="Redo (Ctrl/⌘+Shift+Z)" aria-label="Redo">↷</button>
+          <button class="btn" id="btn-clear" title="Clear active layer">Clear</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="group">
+          <button class="btn" id="btn-reset-view" title="Reset zoom and pan">Reset View</button>
+          <button class="btn" id="btn-export" title="Export PNG">⤓ Export</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="group">
+          <button class="btn primary" id="btn-brush-settings" title="Open brush settings">⚙ Settings</button>
+        </div>
+      </div>
+
+      <div class="toolbar-row">
+        <div class="group">
+          <span class="label">Color</span>
+          <input id="color-picker" type="color" value="#222222" aria-label="Color picker" />
+          <div class="color-palette" id="color-palette" role="group" aria-label="Color swatches"></div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="group">
+          <span class="slider">
+            <span class="name">Size</span>
+            <input id="size-slider" type="range" min="1" max="100" value="14" />
+            <span class="val" id="size-val">14px</span>
+          </span>
+        </div>
+
+        <div class="group">
+          <span class="slider">
+            <span class="name">Opacity</span>
+            <input id="opacity-slider" type="range" min="5" max="100" value="100" />
+            <span class="val" id="opacity-val">100%</span>
+          </span>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="group" id="overlay-toggles">
+          <label class="toggle"><input type="checkbox" id="toggle-smoothing" /> Smoothing</label>
+          <label class="toggle"><input type="checkbox" id="toggle-spacing" /> Spacing</label>
+          <label class="toggle"><input type="checkbox" id="toggle-fx" /> Bubbles FX</label>
+          <label class="toggle"><input type="checkbox" id="toggle-diagnostics" /> Diagnostics</label>
+        </div>
+
+        <span class="help-hint">Wheel/pinch to zoom · Space+drag or middle-click to pan · ⌘/Ctrl+Z to undo</span>
+      </div>
     </header>
+
     <main>
       <canvas id="stage"></canvas>
       <canvas id="fx-overlay"></canvas>
       <canvas id="overlay"></canvas>
+      <div id="brush-cursor"></div>
       <div id="diagnostics-panel"></div>
     </main>
-    <footer>
-      Phase 5 reusable engine demo. Choose a brush, adjust size/opacity, click <em>Brush Settings…</em> for full controls. Pen/mouse/touch draw, wheel zoom, space+drag pan, ⌘/Ctrl+Z undo. Toggle <em>FX: Bubbles</em> to see a non-blocking FxHook in action.
+
+    <footer class="statusbar">
+      <span class="status-item">Tier <span class="tier-pill" id="status-tier">—</span></span>
+      <span class="status-item">Layer <b id="status-layer">—</b></span>
+      <span class="status-item">Zoom <b id="status-zoom">100%</b></span>
+      <span class="status-item">Brush <b id="status-brush">—</b></span>
+      <span class="spacer"></span>
+      <span class="status-item" id="status-fps-wrap" style="display:none">FPS <b id="status-fps">—</b></span>
+      <span class="status-item" id="status-latency-wrap" style="display:none">Latency <b id="status-latency">—</b></span>
+      <span class="status-item" id="status-fx" style="display:none">Bubbles <b id="status-fx-count">0</b></span>
     </footer>
 
     <div class="panel-backdrop" id="brush-panel-backdrop"></div>
     <div class="panel" id="brush-panel" role="dialog" aria-modal="true" aria-labelledby="brush-panel-title">
       <div class="panel-header">
-        <h2 id="brush-panel-title">Brush Settings</h2>
-        <button class="close" id="brush-panel-close">Close</button>
+        <div>
+          <h2 id="brush-panel-title">Brush Settings</h2>
+          <span class="subtitle" id="brush-panel-subtitle"></span>
+        </div>
+        <button class="btn" id="brush-panel-close">Close</button>
       </div>
       <div class="panel-body">
-        <div class="panel-controls" id="brush-panel-controls"><!-- populated by panel.ts --></div>
+        <div class="panel-controls" id="brush-panel-controls"><!-- populated by brush-settings-panel.ts --></div>
         <div class="panel-preview">
           <h3>Live preview</h3>
           <div class="preview-stage"><canvas id="brush-preview-canvas"></canvas></div>
           <div class="preview-actions">
-            <button id="brush-preview-redraw">Replay Sample Stroke</button>
+            <button class="btn" id="brush-preview-redraw">Replay sample stroke</button>
           </div>
         </div>
       </div>
       <div class="panel-footer">
-        <button id="brush-panel-reset">Reset to preset</button>
-        <button class="primary" id="brush-panel-apply">Apply</button>
+        <button class="btn" id="brush-panel-reset">Reset to preset</button>
+        <button class="btn primary" id="brush-panel-apply">Apply</button>
       </div>
     </div>
 
