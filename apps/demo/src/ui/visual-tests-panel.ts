@@ -116,7 +116,9 @@ const ROWS: readonly Row[] = [
     name: 'spacing.base',
     stroke: 'straight',
     override: sized(22),
-    tiles: [0.04, 0.08, 0.15, 0.25, 0.4].map(v => ({
+    // Wider spread — previous low end (0.04, 0.08) produced identical solid
+    // ribbons; pushing the top end to 0.55 surfaces the "dotted line" regime.
+    tiles: [0.03, 0.1, 0.22, 0.38, 0.6].map(v => ({
       label: v.toFixed(2),
       mutate: d => ({
         ...d,
@@ -129,21 +131,29 @@ const ROWS: readonly Row[] = [
     name: 'spacing.minDistance',
     stroke: 'straight',
     override: sized(22),
-    tiles: [0, 0.5, 1.0, 2.0, 5.0].map(v => ({
-      label: `${v.toFixed(1)}px`,
+    // Previous values (0..5px) never exceeded the stamp radius, so every tile
+    // rendered as a solid ribbon. Stepping to ≥ stamp diameter reveals the
+    // "minimum separation" behaviour visually.
+    tiles: [0, 6, 16, 32, 64].map(v => ({
+      label: `${v.toFixed(0)}px`,
       mutate: d => ({
         ...d,
         path: { ...d.path, spacing: { ...d.path.spacing, minDistance: v } },
       }),
     })),
   },
-  // Smoothing: the input path zigzags sharply so smoothing has something to
-  // do. 'none' preserves the zigzag; 'ema'/'catmull' round the corners.
+  // Smoothing: longer-wavelength jagged input (see StrokePattern 'jagged')
+  // plus a stronger override amount makes smoothing modes visibly differ.
   {
     section: 'Path',
     name: 'smoothing.mode',
     stroke: 'jagged',
-    override: sized(10),
+    // Force a high amount so ema/catmull/bezier/hybrid actually round the
+    // corners — the default ~0.45 was too gentle for the corners to differ.
+    override: compose(sized(10), d => ({
+      ...d,
+      path: { ...d.path, smoothing: { ...d.path.smoothing, amount: 0.85 } },
+    })),
     tiles: (['none', 'ema', 'catmull', 'bezier', 'hybrid'] as const).map(v => ({
       label: v,
       mutate: (d: BrushDefinition) => ({
@@ -189,10 +199,12 @@ const ROWS: readonly Row[] = [
       mutate: d => ({ ...d, shape: { ...d.shape, hardness: v } }),
     })),
   },
-  // Aspect: single stamp at constant size, varying horizontal squish.
+  // Aspect: the current WebGL stamp shader renders every stamp as a circle —
+  // aspectRatio is on the BrushDefinition but never reaches the vertex
+  // program. Tiles will all look identical; labels note the limitation.
   {
     section: 'Shape',
-    name: 'aspectRatio',
+    name: 'aspectRatio (renderer stub)',
     stroke: 'single-stamp',
     override: compose(sized(70), hardness(0.9)),
     tiles: [0.2, 0.4, 0.6, 0.8, 1.0].map(v => ({
@@ -200,11 +212,12 @@ const ROWS: readonly Row[] = [
       mutate: d => ({ ...d, shape: { ...d.shape, aspectRatio: v } }),
     })),
   },
-  // Rotation: force aspectRatio < 1 so the shape has an orientation to rotate.
-  // Without this override, rotating a circle is a no-op.
+  // Rotation: depends on aspectRatio < 1 being visible, which the renderer
+  // doesn't support (see above). Kept so the row surfaces the limitation;
+  // all tiles read identical.
   {
     section: 'Shape',
-    name: 'rotation',
+    name: 'rotation (needs aspect)',
     stroke: 'single-stamp',
     override: compose(sized(70), hardness(0.9), flatten(0.35)),
     tiles: [-Math.PI / 2, -Math.PI / 4, 0, Math.PI / 4, Math.PI / 2].map(v => ({
@@ -238,25 +251,27 @@ const ROWS: readonly Row[] = [
     })),
   },
   // Scale: force the custom demo-noise texture so scale has something to
-  // sample — on a procedural-stub kind it'd be invisible.
+  // sample. Broader range (0.3 → 6.0) to show both coarse and fine patterns.
   {
     section: 'Texture',
     name: 'scale',
     stroke: 'single-stamp',
     override: compose(sized(80), hardness(0.9), withCustomTexture),
-    tiles: [0.5, 1.0, 2.0, 4.0].map(v => ({
-      label: v.toFixed(1),
+    tiles: [0.3, 0.75, 1.5, 3.0, 6.0].map(v => ({
+      label: v.toFixed(2),
       mutate: d => withTextureScale(d, v),
     })),
   },
 
   // ----- Dynamics -----------------------------------------------------------
-  // Pressure → size/opacity: S-curve with pressure ramping 0.2→1.0→0.2. The
-  // thickening/thinning and transparency pulse is the reveal.
+  // Pressure → size/opacity: S-curve with pressure ramping 0.2→1.0→0.2. Size
+  // override is essential — at the default pencil size=6, the per-stamp
+  // thickness change is sub-pixel and the tiles look identical.
   {
     section: 'Dynamics',
     name: 'pressure→size',
     stroke: 'scurve',
+    override: sized(22),
     tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
       label: v.toFixed(2),
       mutate: d => ({
@@ -272,6 +287,14 @@ const ROWS: readonly Row[] = [
     section: 'Dynamics',
     name: 'pressure→opacity',
     stroke: 'scurve',
+    // Big stamps + strokeOpacity=1 + WIDE spacing. Overlapping stamps average
+    // per-stamp opacity to a uniform ribbon, hiding the dynamic. Separating
+    // the stamps lets each one's individual alpha read.
+    override: compose(sized(20), hardness(0.9), d => ({
+      ...d,
+      composite: { ...(d.composite ?? {}), strokeOpacity: 1 },
+      path: { ...d.path, spacing: { ...d.path.spacing, base: 0.75, minDistance: 2 } },
+    })),
     tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
       label: v.toFixed(2),
       mutate: d => ({
@@ -283,10 +306,11 @@ const ROWS: readonly Row[] = [
       }),
     })),
   },
-  // Tilt → rotation: tiltX sweeps −1→+1 along the S-curve. Needs a non-circle.
+  // Tilt → rotation: depends on stamps being elliptical (aspectRatio<1),
+  // which the renderer doesn't support. Tiles will read identical.
   {
     section: 'Dynamics',
-    name: 'tilt-x→rotation',
+    name: 'tilt-x→rotation (needs aspect)',
     stroke: 'scurve',
     override: compose(sized(14), flatten(0.35)),
     tiles: [false, true].map(enabled => ({
@@ -316,21 +340,29 @@ const ROWS: readonly Row[] = [
       mutate: d => withJitter(d, 'size', v),
     })),
   },
+  // Jitter opacity: per-stamp opacity changes average out when stamps
+  // overlap heavily. Wide spacing (big gap between stamps) lets individual
+  // per-stamp alpha variation read.
   {
     section: 'Dynamics',
     name: 'jitter.opacity',
     stroke: 'straight',
-    override: sized(18),
+    override: compose(sized(18), hardness(0.9), d => ({
+      ...d,
+      path: { ...d.path, spacing: { ...d.path.spacing, base: 0.9, minDistance: 3 } },
+      composite: { ...(d.composite ?? {}), strokeOpacity: 1 },
+    })),
     tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
       label: v.toFixed(2),
       mutate: d => withJitter(d, 'opacity', v),
     })),
   },
-  // Jitter rotation: needs a non-circle plus spaced-out stamps so the
-  // individual rotations read rather than averaging into a ribbon.
+  // Jitter rotation: depends on stamps being elliptical (aspectRatio<1),
+  // which the renderer doesn't support. Wide spacing kept so individual
+  // stamps are visible, but all tiles read identical.
   {
     section: 'Dynamics',
-    name: 'jitter.rotation',
+    name: 'jitter.rotation (needs aspect)',
     stroke: 'straight',
     override: compose(sized(22), hardness(0.9), flatten(0.35), d => ({
       ...d,
@@ -359,22 +391,30 @@ const ROWS: readonly Row[] = [
     })),
   },
   // Blend mode: straight line over a warm underlay (drawn per-tile before the
-  // variant stroke). Needs a non-transparent base stroke to blend against.
+  // variant stroke). The renderer implements source-over/multiply/screen/
+  // destination-out; 'overlay' is declared in the type but isn't implemented,
+  // so it falls back to normal blending — tile labels surface that honestly.
   {
     section: 'Composite',
     name: 'blendMode',
     stroke: 'straight',
     override: sized(16),
-    tiles: (['source-over', 'multiply', 'screen', 'overlay', 'destination-out'] as const).map(
-      v => ({
-        label: v,
-        underlay: true,
-        mutate: (d: BrushDefinition) => ({
-          ...d,
-          composite: { ...(d.composite ?? {}), blendMode: v },
-        }),
+    tiles: (
+      [
+        { mode: 'source-over', label: 'source-over' },
+        { mode: 'multiply', label: 'multiply' },
+        { mode: 'screen', label: 'screen' },
+        { mode: 'overlay', label: 'overlay (stub)' },
+        { mode: 'destination-out', label: 'destination-out' },
+      ] as const
+    ).map(({ mode, label }) => ({
+      label,
+      underlay: true,
+      mutate: (d: BrushDefinition) => ({
+        ...d,
+        composite: { ...(d.composite ?? {}), blendMode: mode },
       }),
-    ),
+    })),
   },
 ]
 
@@ -733,12 +773,13 @@ const sampleStroke = (cell: Cell, shape: StrokePattern): NormalizedInputSample[]
     } else if (shape === 'pressure-ramp') {
       pressure = t
     } else if (shape === 'jagged') {
-      // Tight triangle-wave zigzag so smoothing.mode/amount has a visible
-      // corner-rounding effect. Deterministic — no RNG — so repeated renders
-      // produce the same path and only the smoothing setting changes.
-      const period = 0.08
+      // Triangle-wave zigzag with sharp corners every ~18% of the stroke.
+      // Deterministic (no RNG) so repeated renders differ only in smoothing.
+      // Longer wavelength + taller amplitude = visibly sharper corners, which
+      // makes smoothing.mode differences (none vs. ema vs. catmull) read.
+      const period = 0.18
       const tri = Math.abs(((t / period) % 2) - 1) * 2 - 1 // −1..1 sawtooth→triangle
-      y = midY + tri * (amplitude * 0.55)
+      y = midY + tri * (amplitude * 0.8)
       pressure = 0.75
     } else {
       // 'straight' — constant pressure flat line.
