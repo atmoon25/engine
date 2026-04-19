@@ -1,0 +1,880 @@
+import {
+  createDrawingEngine,
+  documentId,
+  type BrushDefinition,
+  type BrushDynamicsCurve,
+  type BrushSmoothingMode,
+  type BrushTextureKind,
+  type LayerId,
+  type NormalizedInputSample,
+} from '@drawtopia/engine-core'
+import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
+import { buildNoiseTexture } from '../brushes/noise-texture.js'
+import type { BrushWorkbench } from '../brushes/workbench.js'
+
+/**
+ * Visual test grid — every brush property swept across its range at once so a
+ * regression in any single value pops out visually. Each cell is a real engine
+ * stroke: we clone the selected base preset, apply a row-specific override,
+ * apply the tile's property mutation, register the result as a variant brush,
+ * and synthesize the stroke pattern best suited to expose that property.
+ * Labels are DOM overlays so the renderer only has to paint strokes.
+ */
+
+type StrokePattern =
+  | 'scurve'        // varying pressure, S-shaped path — reveals pressure dynamics
+  | 'straight'      // constant pressure, flat horizontal line — isolates other effects
+  | 'pressure-ramp' // constant path, pressure 0→1 — reveals pressure→size / pressure→opacity
+  | 'jagged'        // zigzag path — reveals smoothing mode / amount
+  | 'single-stamp'  // one big stamp centered — zoomed view of stamp geometry / texture
+
+type TileMutation = (base: BrushDefinition) => BrushDefinition
+
+type Tile = {
+  readonly label: string
+  readonly mutate: TileMutation
+  /** Overlay mode: draw an underlay stroke first so composite modes are visible. */
+  readonly underlay?: boolean
+}
+
+type Row = {
+  readonly section: string
+  readonly name: string
+  readonly tiles: readonly Tile[]
+  /** Stroke pattern used for every tile in this row. Defaults to 'scurve'. */
+  readonly stroke?: StrokePattern
+  /**
+   * Row-level brush adjustment applied to the base preset *before* the per-tile
+   * mutation. Used to force prerequisites (e.g. aspectRatio<1 so rotation is
+   * visible) or boost stamp size so stamp-level features are readable.
+   */
+  readonly override?: (d: BrushDefinition) => BrushDefinition
+}
+
+const TILE_W = 180
+const TILE_H = 90
+const TILE_LABEL_H = 22
+const SECTION_HEADING_H = 28
+const COLS = 5
+const PADDING = 8
+
+// ---- Row-level brush overrides ----------------------------------------------
+// Composed with the base preset before the tile's mutation runs. Used to force
+// prerequisites (rotation needs a non-circular shape; single-stamp views need
+// a size that's readable at tile scale) rather than trust every base preset to
+// coincidentally reveal the property.
+
+const sized = (size: number) => (d: BrushDefinition): BrushDefinition =>
+  ({ ...d, stamp: { ...d.stamp, size } })
+
+const flatten = (aspectRatio: number) => (d: BrushDefinition): BrushDefinition =>
+  ({ ...d, shape: { ...d.shape, aspectRatio } })
+
+const hardness = (h: number) => (d: BrushDefinition): BrushDefinition =>
+  ({ ...d, shape: { ...d.shape, hardness: h } })
+
+const withCustomTexture = (d: BrushDefinition): BrushDefinition => ({
+  ...d,
+  texture: { kind: 'custom', mapping: 'rolling', assetRef: 'demo-noise', scale: 1 },
+})
+
+const compose = (
+  ...ops: ((d: BrushDefinition) => BrushDefinition)[]
+) => (d: BrushDefinition): BrushDefinition => ops.reduce((acc, op) => op(acc), d)
+
+const ROWS: readonly Row[] = [
+  // ----- Stamp --------------------------------------------------------------
+  // Size: one centered stamp per tile so the difference reads as "tiny dot →
+  // fills the cell" rather than a thin line's thickness changing subtly.
+  {
+    section: 'Stamp',
+    name: 'size',
+    stroke: 'single-stamp',
+    tiles: [4, 12, 24, 48, 80].map(v => ({
+      label: `${v}px`,
+      mutate: d => ({ ...d, stamp: { ...d.stamp, size: v } }),
+    })),
+  },
+  // Opacity: one fixed-size stamp at varying opacity — compares the stamp
+  // alpha directly without stroke-overlap muddying the comparison.
+  {
+    section: 'Stamp',
+    name: 'opacity',
+    stroke: 'single-stamp',
+    override: sized(60),
+    tiles: [0.1, 0.3, 0.5, 0.75, 1.0].map(v => ({
+      label: `${Math.round(v * 100)}%`,
+      mutate: d => ({ ...d, stamp: { ...d.stamp, opacity: v } }),
+    })),
+  },
+
+  // ----- Path ---------------------------------------------------------------
+  // Spacing: a straight line with size boosted so gaps between stamps are
+  // legible (at size=6 a 0.4 spacing is ~2.4px — visually the same as 0.04).
+  {
+    section: 'Path',
+    name: 'spacing.base',
+    stroke: 'straight',
+    override: sized(22),
+    tiles: [0.04, 0.08, 0.15, 0.25, 0.4].map(v => ({
+      label: v.toFixed(2),
+      mutate: d => ({
+        ...d,
+        path: { ...d.path, spacing: { ...d.path.spacing, base: v } },
+      }),
+    })),
+  },
+  {
+    section: 'Path',
+    name: 'spacing.minDistance',
+    stroke: 'straight',
+    override: sized(22),
+    tiles: [0, 0.5, 1.0, 2.0, 5.0].map(v => ({
+      label: `${v.toFixed(1)}px`,
+      mutate: d => ({
+        ...d,
+        path: { ...d.path, spacing: { ...d.path.spacing, minDistance: v } },
+      }),
+    })),
+  },
+  // Smoothing: the input path zigzags sharply so smoothing has something to
+  // do. 'none' preserves the zigzag; 'ema'/'catmull' round the corners.
+  {
+    section: 'Path',
+    name: 'smoothing.mode',
+    stroke: 'jagged',
+    override: sized(10),
+    tiles: (['none', 'ema', 'catmull', 'bezier', 'hybrid'] as const).map(v => ({
+      label: v,
+      mutate: (d: BrushDefinition) => ({
+        ...d,
+        path: {
+          ...d.path,
+          smoothing: { ...d.path.smoothing, mode: v as BrushSmoothingMode },
+        },
+      }),
+    })),
+  },
+  {
+    section: 'Path',
+    name: 'smoothing.amount',
+    stroke: 'jagged',
+    // Force EMA so amount actually has an effect; 'none' ignores amount.
+    override: compose(sized(10), d => ({
+      ...d,
+      path: { ...d.path, smoothing: { ...d.path.smoothing, mode: 'ema' as BrushSmoothingMode } },
+    })),
+    tiles: [0, 0.25, 0.5, 0.75, 0.95].map(v => ({
+      label: v.toFixed(2),
+      mutate: d => ({
+        ...d,
+        path: {
+          ...d.path,
+          smoothing: { ...d.path.smoothing, amount: v },
+        },
+      }),
+    })),
+  },
+
+  // ----- Shape --------------------------------------------------------------
+  // Big single stamp so the falloff gradient is readable from the soft edge
+  // of a 0-hardness stamp to the crisp disk of 1.0.
+  {
+    section: 'Shape',
+    name: 'hardness',
+    stroke: 'single-stamp',
+    override: sized(70),
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      mutate: d => ({ ...d, shape: { ...d.shape, hardness: v } }),
+    })),
+  },
+  // Aspect: single stamp at constant size, varying horizontal squish.
+  {
+    section: 'Shape',
+    name: 'aspectRatio',
+    stroke: 'single-stamp',
+    override: compose(sized(70), hardness(0.9)),
+    tiles: [0.2, 0.4, 0.6, 0.8, 1.0].map(v => ({
+      label: `${Math.round(v * 100)}%`,
+      mutate: d => ({ ...d, shape: { ...d.shape, aspectRatio: v } }),
+    })),
+  },
+  // Rotation: force aspectRatio < 1 so the shape has an orientation to rotate.
+  // Without this override, rotating a circle is a no-op.
+  {
+    section: 'Shape',
+    name: 'rotation',
+    stroke: 'single-stamp',
+    override: compose(sized(70), hardness(0.9), flatten(0.35)),
+    tiles: [-Math.PI / 2, -Math.PI / 4, 0, Math.PI / 4, Math.PI / 2].map(v => ({
+      label: `${Math.round((v * 180) / Math.PI)}°`,
+      mutate: d => ({ ...d, shape: { ...d.shape, rotation: v } }),
+    })),
+  },
+
+  // ----- Texture ------------------------------------------------------------
+  // Big, hard stamps so the texture pattern reads clearly. Note: the current
+  // WebGL renderer only samples a real texture asset when texture.assetRef is
+  // set — 'grain' / 'weave' / 'dots' are procedural stubs that fall back to
+  // no texture, so they look identical to 'none'. That's a renderer-side
+  // limitation the grid happens to surface honestly.
+  {
+    section: 'Texture',
+    name: 'kind',
+    stroke: 'single-stamp',
+    override: compose(sized(80), hardness(0.9)),
+    tiles: (
+      [
+        { kind: 'none', label: 'none' },
+        { kind: 'grain', label: 'grain (stub)' },
+        { kind: 'weave', label: 'weave (stub)' },
+        { kind: 'dots', label: 'dots (stub)' },
+        { kind: 'custom', label: 'custom (noise)' },
+      ] as const
+    ).map(({ kind, label }) => ({
+      label,
+      mutate: (d: BrushDefinition) => withTextureKind(d, kind),
+    })),
+  },
+  // Scale: force the custom demo-noise texture so scale has something to
+  // sample — on a procedural-stub kind it'd be invisible.
+  {
+    section: 'Texture',
+    name: 'scale',
+    stroke: 'single-stamp',
+    override: compose(sized(80), hardness(0.9), withCustomTexture),
+    tiles: [0.5, 1.0, 2.0, 4.0].map(v => ({
+      label: v.toFixed(1),
+      mutate: d => withTextureScale(d, v),
+    })),
+  },
+
+  // ----- Dynamics -----------------------------------------------------------
+  // Pressure → size/opacity: S-curve with pressure ramping 0.2→1.0→0.2. The
+  // thickening/thinning and transparency pulse is the reveal.
+  {
+    section: 'Dynamics',
+    name: 'pressure→size',
+    stroke: 'scurve',
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      mutate: d => ({
+        ...d,
+        dynamics: {
+          ...(d.dynamics ?? {}),
+          pressure: { ...(d.dynamics?.pressure ?? {}), sizeInfluence: v },
+        },
+      }),
+    })),
+  },
+  {
+    section: 'Dynamics',
+    name: 'pressure→opacity',
+    stroke: 'scurve',
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      mutate: d => ({
+        ...d,
+        dynamics: {
+          ...(d.dynamics ?? {}),
+          pressure: { ...(d.dynamics?.pressure ?? {}), opacityInfluence: v },
+        },
+      }),
+    })),
+  },
+  // Tilt → rotation: tiltX sweeps −1→+1 along the S-curve. Needs a non-circle.
+  {
+    section: 'Dynamics',
+    name: 'tilt-x→rotation',
+    stroke: 'scurve',
+    override: compose(sized(14), flatten(0.35)),
+    tiles: [false, true].map(enabled => ({
+      label: enabled ? 'on' : 'off',
+      mutate: d => withCurveEnabled(d, 'tilt-x', 'rotation', enabled),
+    })),
+  },
+  // Jitter position/size/opacity: straight constant-pressure line isolates
+  // the jitter effect from pressure / path curvature.
+  {
+    section: 'Dynamics',
+    name: 'jitter.position',
+    stroke: 'straight',
+    override: sized(14),
+    tiles: [0, 0.25, 0.5, 1.0, 2.0].map(v => ({
+      label: v.toFixed(2),
+      mutate: d => withJitter(d, 'position', v),
+    })),
+  },
+  {
+    section: 'Dynamics',
+    name: 'jitter.size',
+    stroke: 'straight',
+    override: sized(18),
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      mutate: d => withJitter(d, 'size', v),
+    })),
+  },
+  {
+    section: 'Dynamics',
+    name: 'jitter.opacity',
+    stroke: 'straight',
+    override: sized(18),
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      mutate: d => withJitter(d, 'opacity', v),
+    })),
+  },
+  // Jitter rotation: needs a non-circle plus spaced-out stamps so the
+  // individual rotations read rather than averaging into a ribbon.
+  {
+    section: 'Dynamics',
+    name: 'jitter.rotation',
+    stroke: 'straight',
+    override: compose(sized(22), hardness(0.9), flatten(0.35), d => ({
+      ...d,
+      path: { ...d.path, spacing: { ...d.path.spacing, base: 0.9, minDistance: 4 } },
+    })),
+    tiles: [0, Math.PI / 8, Math.PI / 4, Math.PI / 2, Math.PI].map(v => ({
+      label: `${Math.round((v * 180) / Math.PI)}°`,
+      mutate: d => withJitter(d, 'rotation', v),
+    })),
+  },
+
+  // ----- Composite ----------------------------------------------------------
+  // Stroke opacity: S-curve that self-overlaps so you see build-up at low
+  // opacity values vs. uniform fill at 1.0.
+  {
+    section: 'Composite',
+    name: 'strokeOpacity',
+    stroke: 'scurve',
+    override: sized(16),
+    tiles: [0.1, 0.3, 0.5, 0.75, 1.0].map(v => ({
+      label: `${Math.round(v * 100)}%`,
+      mutate: d => ({
+        ...d,
+        composite: { ...(d.composite ?? {}), strokeOpacity: v },
+      }),
+    })),
+  },
+  // Blend mode: straight line over a warm underlay (drawn per-tile before the
+  // variant stroke). Needs a non-transparent base stroke to blend against.
+  {
+    section: 'Composite',
+    name: 'blendMode',
+    stroke: 'straight',
+    override: sized(16),
+    tiles: (['source-over', 'multiply', 'screen', 'overlay', 'destination-out'] as const).map(
+      v => ({
+        label: v,
+        underlay: true,
+        mutate: (d: BrushDefinition) => ({
+          ...d,
+          composite: { ...(d.composite ?? {}), blendMode: v },
+        }),
+      }),
+    ),
+  },
+]
+
+export type VisualTestsPanel = {
+  /** Render (or re-render) the full grid for the currently selected base preset. */
+  refresh(): void
+  /** Change the base preset and re-render. */
+  setBasePreset(brushId: string): void
+  dispose(): void
+}
+
+type WireDeps = {
+  readonly workbench: BrushWorkbench
+  readonly canvas: HTMLCanvasElement
+  readonly labels: HTMLElement
+  readonly basePresetSelect: HTMLSelectElement
+  readonly replayButton: HTMLButtonElement
+  readonly statusEl: HTMLElement
+}
+
+export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
+  const { workbench, canvas, labels, basePresetSelect, replayButton, statusEl } = deps
+
+  type Diag = { ok: number; failRegister: number; failBegin: number; failAppend: number; failFinalize: number; errors: string[] }
+  const makeDiag = (): Diag => ({ ok: 0, failRegister: 0, failBegin: 0, failAppend: 0, failFinalize: 0, errors: [] })
+  let diag: Diag = makeDiag()
+  const reportDiag = (): void => {
+    const totals = `ok=${diag.ok} reg=${diag.failRegister} begin=${diag.failBegin} append=${diag.failAppend} finalize=${diag.failFinalize}`
+    const first = diag.errors.slice(0, 3).join(' · ')
+    statusEl.textContent = first ? `${totals} — ${first}` : totals
+  }
+
+  const renderer = createWebGLRenderer()
+  const engine = createDrawingEngine({ renderer })
+  let layerId: LayerId | null = null
+  let initialized = false
+
+  let basePresetId = workbench.getInitialBrushId()
+
+  // Populate preset dropdown.
+  const paintPresets = workbench.list().filter(p => p.id !== 'preset-eraser')
+  for (const preset of paintPresets) {
+    const opt = document.createElement('option')
+    opt.value = preset.id
+    opt.textContent = `${preset.family ? preset.family + ' · ' : ''}${preset.name}`
+    if (preset.id === basePresetId) opt.selected = true
+    basePresetSelect.appendChild(opt)
+  }
+
+  const gridDims = computeGridDims()
+
+  const initIfNeeded = (): void => {
+    if (initialized) return
+    renderer.initialize(canvas)
+
+    // Size the canvas element to the grid's document size in CSS pixels; this
+    // keeps the rendered strokes at native resolution without DPR blow-up.
+    canvas.style.width = `${gridDims.width}px`
+    canvas.style.height = `${gridDims.height}px`
+
+    const created = engine.createDocument({
+      id: documentId('visual-tests'),
+      name: 'Visual tests',
+      size: { width: gridDims.width, height: gridDims.height },
+      background: { r: 1, g: 1, b: 1, a: 1 },
+    })
+    if (!created.ok) throw new Error(created.error.message)
+    const layer = engine.addLayer({ kind: 'paint_raster', name: 'tiles' })
+    if (!layer.ok) throw new Error(layer.error.message)
+    layerId = layer.value.layerId
+    engine.setActiveLayer(layerId)
+    engine.registerBrushTexture('demo-noise', buildNoiseTexture())
+
+    engine.setViewportSize({ width: gridDims.width, height: gridDims.height }, 1)
+    engine.applyCameraIntent({ kind: 'zoom_to_fit' })
+    initialized = true
+  }
+
+  const resetLayer = (): void => {
+    if (!layerId) return
+    const tx = engine.beginTransaction('visual-tests-clear')
+    if (!tx.ok) return
+    engine.removeLayer(layerId)
+    const re = engine.addLayer({ kind: 'paint_raster', name: 'tiles' })
+    if (re.ok) {
+      layerId = re.value.layerId
+      engine.setActiveLayer(layerId)
+    }
+    engine.commitTransaction(tx.value.transactionId)
+  }
+
+  const buildLabels = (): void => {
+    labels.innerHTML = ''
+    let y = PADDING
+    let lastSection = ''
+    for (const row of ROWS) {
+      if (row.section !== lastSection) {
+        const heading = document.createElement('div')
+        heading.className = 'vt-section'
+        heading.textContent = row.section
+        heading.style.top = `${y}px`
+        heading.style.left = `${PADDING}px`
+        labels.appendChild(heading)
+        y += SECTION_HEADING_H
+        lastSection = row.section
+      }
+
+      const rowLabel = document.createElement('div')
+      rowLabel.className = 'vt-row-label'
+      rowLabel.textContent = row.name
+      rowLabel.style.top = `${y}px`
+      rowLabel.style.left = `${PADDING}px`
+      labels.appendChild(rowLabel)
+
+      for (let c = 0; c < row.tiles.length; c++) {
+        const tile = row.tiles[c]!
+        const tx = PADDING + c * TILE_W
+        const ty = y + TILE_H
+        const tileLabel = document.createElement('div')
+        tileLabel.className = 'vt-tile-label'
+        tileLabel.textContent = tile.label
+        tileLabel.style.top = `${ty}px`
+        tileLabel.style.left = `${tx}px`
+        tileLabel.style.width = `${TILE_W}px`
+        labels.appendChild(tileLabel)
+      }
+      y += TILE_H + TILE_LABEL_H
+    }
+  }
+
+  const renderGrid = (): void => {
+    initIfNeeded()
+    resetLayer()
+    diag = makeDiag()
+
+    const base = workbench.getOriginal(basePresetId)
+    const inkColor = { r: 0.13, g: 0.13, b: 0.13, a: 1 }
+    // Underlay color used for the blendMode row so multiply/screen/etc. have
+    // something to composite against.
+    const underlayColor = { r: 0.85, g: 0.45, b: 0.25, a: 1 }
+
+    let y = PADDING
+    let lastSection = ''
+    let rowIdx = 0
+    for (const row of ROWS) {
+      if (row.section !== lastSection) {
+        y += SECTION_HEADING_H
+        lastSection = row.section
+      }
+
+      const rowStroke: StrokePattern = row.stroke ?? 'scurve'
+      const rowBase = row.override ? row.override(clone(base)) : base
+
+      for (let c = 0; c < row.tiles.length; c++) {
+        const tile = row.tiles[c]!
+        const tx = PADDING + c * TILE_W
+        const cell = { x: tx, y, w: TILE_W - 6, h: TILE_H }
+
+        if (tile.underlay) {
+          // Underlay is drawn with the unmutated base preset in a warm color so
+          // the overlaid stroke's blend mode reads clearly.
+          drawStrokeInCell({
+            engine,
+            layerId: layerId!,
+            brush: base,
+            brushIdOverride: `visual-test-underlay-${rowIdx}-${c}`,
+            cell,
+            color: underlayColor,
+            strokeShape: 'straight',
+            thicknessScale: 1.3,
+            diag,
+            tileTag: `u${rowIdx}.${c}`,
+          })
+        }
+
+        const variant = tile.mutate(clone(rowBase))
+        drawStrokeInCell({
+          engine,
+          layerId: layerId!,
+          brush: variant,
+          brushIdOverride: `visual-test-${rowIdx}-${c}`,
+          cell,
+          color: inkColor,
+          strokeShape: rowStroke,
+          diag,
+          tileTag: `${row.name}[${c}]`,
+        })
+      }
+      y += TILE_H + TILE_LABEL_H
+      rowIdx++
+    }
+
+    engine.requestRender()
+    reportDiag()
+  }
+
+  const refresh = (): void => {
+    buildLabels()
+    renderGrid()
+  }
+
+  basePresetSelect.addEventListener('change', () => {
+    basePresetId = basePresetSelect.value
+    refresh()
+  })
+  replayButton.addEventListener('click', () => refresh())
+
+  return {
+    refresh,
+    setBasePreset: id => {
+      basePresetId = id
+      basePresetSelect.value = id
+      refresh()
+    },
+    dispose: () => {
+      engine.dispose()
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Grid geometry
+// ---------------------------------------------------------------------------
+
+const computeGridDims = (): { readonly width: number; readonly height: number } => {
+  const width = COLS * TILE_W + PADDING * 2
+  let height = PADDING * 2
+  let lastSection = ''
+  for (const row of ROWS) {
+    if (row.section !== lastSection) {
+      height += SECTION_HEADING_H
+      lastSection = row.section
+    }
+    height += TILE_H + TILE_LABEL_H
+  }
+  return { width, height }
+}
+
+// ---------------------------------------------------------------------------
+// Stroke synthesis & rendering helpers
+// ---------------------------------------------------------------------------
+
+type Cell = { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+
+type DiagCounters = {
+  ok: number
+  failRegister: number
+  failBegin: number
+  failAppend: number
+  failFinalize: number
+  errors: string[]
+}
+
+const drawStrokeInCell = (args: {
+  engine: ReturnType<typeof createDrawingEngine>
+  layerId: LayerId
+  brush: BrushDefinition
+  brushIdOverride: string
+  cell: Cell
+  color: { r: number; g: number; b: number; a: number }
+  strokeShape: StrokePattern
+  thicknessScale?: number
+  diag: DiagCounters
+  tileTag: string
+}): void => {
+  const { engine, layerId, brush, brushIdOverride, cell, color, strokeShape, thicknessScale, diag, tileTag } = args
+  const record = (label: string, msg: string): void => {
+    if (diag.errors.length < 10) diag.errors.push(`${tileTag}:${label}:${msg}`)
+  }
+  const def: BrushDefinition = {
+    ...brush,
+    id: brushIdOverride,
+    stamp: thicknessScale
+      ? { ...brush.stamp, size: brush.stamp.size * thicknessScale }
+      : brush.stamp,
+  }
+  const reg = engine.registerBrush(def)
+  if (!reg.ok) {
+    diag.failRegister++
+    record('reg', reg.error.message)
+    return
+  }
+
+  const samples = sampleStroke(cell, strokeShape)
+  if (samples.length < 2) return
+  const begin = engine.beginStroke(
+    {
+      brushId: def.id,
+      color,
+      toolMode: 'draw',
+      layerId,
+    },
+    { kind: 'begin', sample: samples[0]! },
+  )
+  if (!begin.ok) {
+    diag.failBegin++
+    record('begin', begin.error.message)
+    return
+  }
+  const sid = begin.value.strokeId
+  const chunkSize = 6
+  let appendFailed = false
+  for (let i = 1; i < samples.length - 1; i += chunkSize) {
+    const end = Math.min(i + chunkSize, samples.length - 1)
+    const r = engine.appendInput(sid, { kind: 'move', samples: samples.slice(i, end) })
+    if (!r.ok) {
+      diag.failAppend++
+      record('append', r.error.message)
+      appendFailed = true
+      break
+    }
+  }
+  if (appendFailed) {
+    engine.cancelStroke(sid)
+    return
+  }
+  const last = samples[samples.length - 1]!
+  const fin = engine.finalizeStroke(sid, { kind: 'end', sample: last })
+  if (!fin.ok) {
+    diag.failFinalize++
+    record('finalize', fin.error.message)
+    return
+  }
+  diag.ok++
+}
+
+const sampleStroke = (cell: Cell, shape: StrokePattern): NormalizedInputSample[] => {
+  // Single-stamp: begin + end at the same center point. The stamp generator
+  // always emits the first sample's stamp regardless of spacing, so this
+  // produces exactly one stamp per tile — ideal for inspecting stamp shape,
+  // hardness falloff, or texture pattern at a zoomed scale.
+  if (shape === 'single-stamp') {
+    const cx = cell.x + cell.w / 2
+    const cy = cell.y + cell.h / 2
+    return [
+      makeSample('begin', cx, cy, 0, 0.8, 0),
+      makeSample('end', cx, cy, 16, 0.8, 0),
+    ]
+  }
+
+  const out: NormalizedInputSample[] = []
+  const N = 70
+  const padX = 16
+  const startX = cell.x + padX
+  const endX = cell.x + cell.w - padX
+  const midY = cell.y + cell.h / 2
+  const amplitude = cell.h / 2.8
+  for (let i = 0; i < N; i++) {
+    const t = i / (N - 1)
+    const x = startX + (endX - startX) * t
+    let y = midY
+    let pressure = 0.6
+    if (shape === 'scurve') {
+      y = midY + Math.sin(t * Math.PI * 2) * amplitude
+      pressure = 0.2 + Math.sin(t * Math.PI) * 0.8
+    } else if (shape === 'pressure-ramp') {
+      pressure = t
+    } else if (shape === 'jagged') {
+      // Tight triangle-wave zigzag so smoothing.mode/amount has a visible
+      // corner-rounding effect. Deterministic — no RNG — so repeated renders
+      // produce the same path and only the smoothing setting changes.
+      const period = 0.08
+      const tri = Math.abs(((t / period) % 2) - 1) * 2 - 1 // −1..1 sawtooth→triangle
+      y = midY + tri * (amplitude * 0.55)
+      pressure = 0.75
+    } else {
+      // 'straight' — constant pressure flat line.
+      pressure = 0.75
+    }
+    const tiltX = (t - 0.5) * 2
+    out.push({
+      pointerId: 1,
+      pointerType: 'pen',
+      phase: i === 0 ? 'begin' : i === N - 1 ? 'end' : 'move',
+      x,
+      y,
+      timestamp: i * 12,
+      pressure,
+      tiltX,
+      tiltY: 0,
+      isPrimary: true,
+    })
+  }
+  return out
+}
+
+const makeSample = (
+  phase: 'begin' | 'move' | 'end',
+  x: number,
+  y: number,
+  timestamp: number,
+  pressure: number,
+  tiltX: number,
+): NormalizedInputSample => ({
+  pointerId: 1,
+  pointerType: 'pen',
+  phase,
+  x,
+  y,
+  timestamp,
+  pressure,
+  tiltX,
+  tiltY: 0,
+  isPrimary: true,
+})
+
+// ---------------------------------------------------------------------------
+// Brush-definition mutation helpers
+// ---------------------------------------------------------------------------
+
+const withTextureKind = (d: BrushDefinition, kind: BrushTextureKind): BrushDefinition => {
+  if (kind === 'none') {
+    const { texture: _omit, ...rest } = d
+    void _omit
+    return rest
+  }
+  const existing = d.texture
+  const texture: NonNullable<BrushDefinition['texture']> = {
+    kind,
+    mapping: existing?.mapping ?? 'rolling',
+    scale: existing?.scale ?? 1,
+    ...(existing?.rotation !== undefined ? { rotation: existing.rotation } : {}),
+    ...(existing?.randomRotation !== undefined ? { randomRotation: existing.randomRotation } : {}),
+    ...(kind === 'custom' ? { assetRef: 'demo-noise' } : {}),
+  }
+  return { ...d, texture }
+}
+
+const withTextureScale = (d: BrushDefinition, scale: number): BrushDefinition => ({
+  ...d,
+  texture: {
+    kind: d.texture?.kind && d.texture.kind !== 'none' ? d.texture.kind : 'grain',
+    mapping: d.texture?.mapping ?? 'rolling',
+    scale,
+    ...(d.texture?.assetRef ? { assetRef: d.texture.assetRef } : {}),
+  },
+})
+
+const withJitter = (
+  d: BrushDefinition,
+  key: 'size' | 'opacity' | 'position' | 'rotation',
+  value: number,
+): BrushDefinition => ({
+  ...d,
+  dynamics: {
+    ...(d.dynamics ?? {}),
+    jitter: { ...(d.dynamics?.jitter ?? {}), [key]: value },
+  },
+})
+
+const withCurveEnabled = (
+  d: BrushDefinition,
+  source: BrushDynamicsCurve['source'],
+  target: BrushDynamicsCurve['target'],
+  enabled: boolean,
+): BrushDefinition => {
+  const filtered = (d.dynamics?.curves ?? []).filter(
+    c => !(c.source === source && c.target === target),
+  )
+  const curves = enabled ? [...filtered, defaultCurve(source, target)] : filtered
+  return { ...d, dynamics: { ...(d.dynamics ?? {}), curves } }
+}
+
+const defaultCurve = (
+  source: BrushDynamicsCurve['source'],
+  target: BrushDynamicsCurve['target'],
+): BrushDynamicsCurve => {
+  if (target === 'rotation') {
+    return {
+      source,
+      target,
+      points: [
+        { input: -1, output: -Math.PI / 3 },
+        { input: 0, output: 0 },
+        { input: 1, output: Math.PI / 3 },
+      ],
+      combine: 'add',
+    }
+  }
+  if (target === 'scatter') {
+    return {
+      source,
+      target,
+      points: [
+        { input: 0, output: 0 },
+        { input: 1, output: 10 },
+      ],
+      combine: 'add',
+    }
+  }
+  return {
+    source,
+    target,
+    points: [
+      { input: 0, output: 0.2 },
+      { input: 0.5, output: 0.7 },
+      { input: 1, output: 1.1 },
+    ],
+    combine: 'multiply',
+  }
+}
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))

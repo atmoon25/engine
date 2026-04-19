@@ -16,6 +16,7 @@ import { wireDiagnosticsOverlay } from './ui/diagnostics-overlay.js'
 import { wireColorPalette } from './ui/color-palette.js'
 import { wireCursorPreview } from './ui/cursor-preview.js'
 import { wireStatusBar } from './ui/status-bar.js'
+import { wireVisualTestsPanel } from './ui/visual-tests-panel.js'
 
 const stage = document.querySelector<HTMLCanvasElement>('#stage')
 const overlay = document.querySelector<HTMLCanvasElement>('#overlay')
@@ -156,6 +157,43 @@ diagnosticsToggle?.addEventListener('change', () => {
   statusBar.setDiagnosticsEnabled(!!diagnosticsToggle.checked)
 })
 
+// Visual tests tab — isolated engine on its own canvas renders a grid of
+// variant strokes so every brush property can be eyeballed at once.
+const vtCanvas = document.getElementById('visual-tests-canvas') as HTMLCanvasElement | null
+const vtLabels = document.getElementById('visual-tests-labels') as HTMLElement | null
+const vtBaseSelect = document.getElementById('vt-base-preset') as HTMLSelectElement | null
+const vtReplay = document.getElementById('vt-replay') as HTMLButtonElement | null
+const vtStatus = document.getElementById('vt-status') as HTMLElement | null
+if (!vtCanvas || !vtLabels || !vtBaseSelect || !vtReplay || !vtStatus) {
+  throw new Error('visual-tests: missing DOM elements')
+}
+const visualTests = wireVisualTestsPanel({
+  workbench,
+  canvas: vtCanvas,
+  labels: vtLabels,
+  basePresetSelect: vtBaseSelect,
+  replayButton: vtReplay,
+  statusEl: vtStatus,
+})
+
+// Tab switching — toggles the body class; the tests panel lazily renders the
+// first time it's opened (cheap no-op on subsequent opens if unchanged).
+let testsRenderedOnce = false
+const tabCanvas = document.getElementById('tab-canvas') as HTMLButtonElement | null
+const tabTests = document.getElementById('tab-tests') as HTMLButtonElement | null
+const setView = (view: 'canvas' | 'tests'): void => {
+  document.body.classList.toggle('view-canvas', view === 'canvas')
+  document.body.classList.toggle('view-tests', view === 'tests')
+  tabCanvas?.setAttribute('aria-selected', view === 'canvas' ? 'true' : 'false')
+  tabTests?.setAttribute('aria-selected', view === 'tests' ? 'true' : 'false')
+  if (view === 'tests' && !testsRenderedOnce) {
+    testsRenderedOnce = true
+    visualTests.refresh()
+  }
+}
+tabCanvas?.addEventListener('click', () => setView('canvas'))
+tabTests?.addEventListener('click', () => setView('tests'))
+
 const adapter = createWebInputAdapter({
   canvas: stage,
   engine,
@@ -181,6 +219,7 @@ window.addEventListener('beforeunload', () => {
   diagnosticsHandles?.dispose()
   cursorPreview.dispose()
   statusBar.dispose()
+  visualTests.dispose()
   adapter.dispose()
   engine.dispose()
 })
