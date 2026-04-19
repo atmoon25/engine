@@ -81,8 +81,19 @@ const main = async (): Promise<void> => {
 }
 
 const capturePreset = async (page: import('playwright').Page, presetId: string): Promise<void> => {
+  // Clear the status strip so we can't re-match the previous preset's result
+  // and skip past our own wait. We then trigger the preset change and wait
+  // for ANY ok=N line to re-appear — including ok=0, which is exactly the
+  // regression case the capture tool needs to diagnose (a render that
+  // finishes with only failures must still produce screenshots, not time
+  // out and abort the rest of the run).
+  await page.evaluate(() => {
+    const el = document.getElementById('vt-status')
+    if (el) el.textContent = ''
+  })
+
   // Switch preset. The panel listens for `change` on the select and calls
-  // refresh() → renderGrid() synchronously, which resets ok=0 and climbs.
+  // refresh() → renderGrid() synchronously.
   await page.evaluate((id) => {
     const sel = document.getElementById('vt-base-preset') as HTMLSelectElement | null
     if (!sel) throw new Error('vt-base-preset not found')
@@ -90,14 +101,11 @@ const capturePreset = async (page: import('playwright').Page, presetId: string):
     sel.dispatchEvent(new Event('change', { bubbles: true }))
   }, presetId)
 
-  // Wait for the new render to complete. Status contains counts; we consider
-  // ok > 0 sufficient (matches our "first rAF fired" signal).
+  // renderGrid() → reportDiag() writes "ok=N reg=N ..." regardless of
+  // whether any strokes succeeded. We match the prefix only, so ok=0 is a
+  // valid completion signal.
   await page.waitForFunction(
-    () => {
-      const txt = document.getElementById('vt-status')?.textContent ?? ''
-      const m = /ok=(\d+)/.exec(txt)
-      return m !== null && Number(m[1]) > 0
-    },
+    () => /ok=\d+/.test(document.getElementById('vt-status')?.textContent ?? ''),
     { timeout: 30_000 },
   )
   // One more rAF to guarantee the WebGL frame has presented.
