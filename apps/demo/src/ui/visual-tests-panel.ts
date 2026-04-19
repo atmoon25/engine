@@ -10,6 +10,7 @@ import {
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { buildNoiseTexture } from '../brushes/noise-texture.js'
+import { buildStarShape } from '../brushes/star-shape.js'
 import type { BrushWorkbench } from '../brushes/workbench.js'
 
 /**
@@ -49,6 +50,15 @@ type Row = {
    * visible) or boost stamp size so stamp-level features are readable.
    */
   readonly override?: (d: BrushDefinition) => BrushDefinition
+  /**
+   * Number of parallel strokes rendered per tile. Defaults to 1. Useful for
+   * properties that only differ across multiple strokes — `texture.mapping`
+   * per-stroke vs per-stamp looks identical in a single stroke because the
+   * per-stroke seed offset is constant across stamps; two strokes side-by-side
+   * reveal the per-stroke seed varying between strokes. Each stroke is
+   * vertically offset inside the tile.
+   */
+  readonly strokesPerTile?: number
 }
 
 const TILE_W = 180
@@ -116,7 +126,9 @@ const ROWS: readonly Row[] = [
     name: 'spacing.base',
     stroke: 'straight',
     override: sized(22),
-    tiles: [0.04, 0.08, 0.15, 0.25, 0.4].map(v => ({
+    // Wider spread — previous low end (0.04, 0.08) produced identical solid
+    // ribbons; pushing the top end to 0.55 surfaces the "dotted line" regime.
+    tiles: [0.03, 0.12, 0.25, 0.42, 0.65].map(v => ({
       label: v.toFixed(2),
       mutate: d => ({
         ...d,
@@ -129,21 +141,29 @@ const ROWS: readonly Row[] = [
     name: 'spacing.minDistance',
     stroke: 'straight',
     override: sized(22),
-    tiles: [0, 0.5, 1.0, 2.0, 5.0].map(v => ({
-      label: `${v.toFixed(1)}px`,
+    // Previous values (0..5px) never exceeded the stamp radius, so every tile
+    // rendered as a solid ribbon. Stepping to ≥ stamp diameter reveals the
+    // "minimum separation" behaviour visually.
+    tiles: [0, 6, 16, 32, 64].map(v => ({
+      label: `${v.toFixed(0)}px`,
       mutate: d => ({
         ...d,
         path: { ...d.path, spacing: { ...d.path.spacing, minDistance: v } },
       }),
     })),
   },
-  // Smoothing: the input path zigzags sharply so smoothing has something to
-  // do. 'none' preserves the zigzag; 'ema'/'catmull' round the corners.
+  // Smoothing: longer-wavelength jagged input (see StrokePattern 'jagged')
+  // plus a stronger override amount makes smoothing modes visibly differ.
   {
     section: 'Path',
     name: 'smoothing.mode',
     stroke: 'jagged',
-    override: sized(10),
+    // Force a high amount so ema/catmull/bezier/hybrid actually round the
+    // corners — the default ~0.45 was too gentle for the corners to differ.
+    override: compose(sized(10), d => ({
+      ...d,
+      path: { ...d.path, smoothing: { ...d.path.smoothing, amount: 0.85 } },
+    })),
     tiles: (['none', 'ema', 'catmull', 'bezier', 'hybrid'] as const).map(v => ({
       label: v,
       mutate: (d: BrushDefinition) => ({
@@ -164,7 +184,9 @@ const ROWS: readonly Row[] = [
       ...d,
       path: { ...d.path, smoothing: { ...d.path.smoothing, mode: 'ema' as BrushSmoothingMode } },
     })),
-    tiles: [0, 0.25, 0.5, 0.75, 0.95].map(v => ({
+    // Pushed values up the curve — EMA's effect is sub-linear, so 0.25 looked
+    // nearly identical to 0.0; the dramatic flattening only kicks in past ~0.85.
+    tiles: [0, 0.4, 0.65, 0.85, 0.97].map(v => ({
       label: v.toFixed(2),
       mutate: d => ({
         ...d,
@@ -177,8 +199,42 @@ const ROWS: readonly Row[] = [
   },
 
   // ----- Shape --------------------------------------------------------------
-  // Big single stamp so the falloff gradient is readable from the soft edge
-  // of a 0-hardness stamp to the crisp disk of 1.0.
+  // Kind: one big stamp per tile covering each built-in silhouette. Hardness
+  // fixed at 0.85 so the differences are about shape, not edge softness.
+  // 'custom' uses the baked-in star asset registered by initIfNeeded.
+  {
+    section: 'Shape',
+    name: 'kind',
+    stroke: 'single-stamp',
+    override: compose(sized(70), hardness(0.85)),
+    tiles: [
+      {
+        label: 'soft-circle',
+        mutate: (d: BrushDefinition) => ({ ...d, shape: { ...d.shape, kind: 'soft-circle' } }),
+      },
+      {
+        label: 'circle',
+        mutate: (d: BrushDefinition) => ({ ...d, shape: { ...d.shape, kind: 'circle' } }),
+      },
+      {
+        label: 'rectangle',
+        mutate: (d: BrushDefinition) => ({ ...d, shape: { ...d.shape, kind: 'rectangle' } }),
+      },
+      {
+        label: 'ring',
+        mutate: (d: BrushDefinition) => ({ ...d, shape: { ...d.shape, kind: 'ring' } }),
+      },
+      {
+        label: 'custom (star)',
+        mutate: (d: BrushDefinition) => ({
+          ...d,
+          shape: { ...d.shape, kind: 'custom', assetRef: 'demo-star' },
+        }),
+      },
+    ],
+  },
+  // Hardness: big single stamp so the falloff gradient is readable from the
+  // soft edge of a 0-hardness stamp to the crisp disk of 1.0.
   {
     section: 'Shape',
     name: 'hardness',
@@ -189,7 +245,9 @@ const ROWS: readonly Row[] = [
       mutate: d => ({ ...d, shape: { ...d.shape, hardness: v } }),
     })),
   },
-  // Aspect: single stamp at constant size, varying horizontal squish.
+  // Aspect: single stamp with varying horizontal squish — stamp shader
+  // applies aspectRatio via a per-instance attribute, squishing the quad's
+  // y before rotation.
   {
     section: 'Shape',
     name: 'aspectRatio',
@@ -200,8 +258,8 @@ const ROWS: readonly Row[] = [
       mutate: d => ({ ...d, shape: { ...d.shape, aspectRatio: v } }),
     })),
   },
-  // Rotation: force aspectRatio < 1 so the shape has an orientation to rotate.
-  // Without this override, rotating a circle is a no-op.
+  // Rotation: row override forces aspectRatio=0.35 so the shape is elliptical
+  // and rotation has something to tilt.
   {
     section: 'Shape',
     name: 'rotation',
@@ -214,11 +272,9 @@ const ROWS: readonly Row[] = [
   },
 
   // ----- Texture ------------------------------------------------------------
-  // Big, hard stamps so the texture pattern reads clearly. Note: the current
-  // WebGL renderer only samples a real texture asset when texture.assetRef is
-  // set — 'grain' / 'weave' / 'dots' are procedural stubs that fall back to
-  // no texture, so they look identical to 'none'. That's a renderer-side
-  // limitation the grid happens to surface honestly.
+  // Big, hard stamps so the texture pattern reads clearly. `none` renders no
+  // texture modulation; `grain` / `weave` / `dots` run procedural alpha
+  // patterns in the stamp frag shader; `custom` samples an asset (demo-noise).
   {
     section: 'Texture',
     name: 'kind',
@@ -227,10 +283,10 @@ const ROWS: readonly Row[] = [
     tiles: (
       [
         { kind: 'none', label: 'none' },
-        { kind: 'grain', label: 'grain (stub)' },
-        { kind: 'weave', label: 'weave (stub)' },
-        { kind: 'dots', label: 'dots (stub)' },
-        { kind: 'custom', label: 'custom (noise)' },
+        { kind: 'grain', label: 'grain' },
+        { kind: 'weave', label: 'weave' },
+        { kind: 'dots', label: 'dots' },
+        { kind: 'custom', label: 'custom (asset)' },
       ] as const
     ).map(({ kind, label }) => ({
       label,
@@ -238,25 +294,71 @@ const ROWS: readonly Row[] = [
     })),
   },
   // Scale: force the custom demo-noise texture so scale has something to
-  // sample — on a procedural-stub kind it'd be invisible.
+  // sample. Broader range (0.3 → 6.0) to show both coarse and fine patterns.
   {
     section: 'Texture',
     name: 'scale',
     stroke: 'single-stamp',
     override: compose(sized(80), hardness(0.9), withCustomTexture),
-    tiles: [0.5, 1.0, 2.0, 4.0].map(v => ({
-      label: v.toFixed(1),
+    // Capped at 3.0 — the demo-noise texture is 128×128 so scales above ~3 are
+    // oversampled and visually saturate to the same fine-noise look.
+    tiles: [0.25, 0.6, 1.2, 2.0, 3.0].map(v => ({
+      label: v.toFixed(2),
       mutate: d => withTextureScale(d, v),
+    })),
+  },
+  // Mapping: three tiles showing how per-fragment UVs are sourced. 2 parallel
+  // strokes per tile — per-stamp and rolling look the same from stroke to
+  // stroke; per-stroke varies its UV offset per stroke, so the two parallel
+  // strokes land on different pattern phases. Uses `weave` because its
+  // regular grid makes the distinction obvious — per-stamp repeats within
+  // each stamp; rolling shows a single continuous grid across the stroke.
+  {
+    section: 'Texture',
+    name: 'mapping',
+    stroke: 'straight',
+    strokesPerTile: 2,
+    override: compose(sized(24), hardness(0.9), d => ({
+      ...d,
+      // Wide spacing so each stamp reads as its own weave patch in
+      // per-stamp / per-stroke modes — heavy overlap blurred the per-stamp
+      // pattern into dotted fuzz and hid the per-stroke offset difference.
+      path: { ...d.path, spacing: { base: 0.85, minDistance: 4 } },
+      // scale=1.5 fits ~6 weave cycles across a stamp (per-stamp/per-stroke)
+      // and ~1.5 per 32 doc px (rolling) — dense enough to read in a 45px slice.
+      texture: { kind: 'weave', mapping: 'per-stamp', scale: 1.5 },
+    })),
+    tiles: (
+      [
+        { mapping: 'per-stamp', label: 'per-stamp' },
+        { mapping: 'per-stroke', label: 'per-stroke' },
+        { mapping: 'rolling', label: 'rolling' },
+      ] as const
+    ).map(({ mapping, label }) => ({
+      label,
+      mutate: (d: BrushDefinition) => ({
+        ...d,
+        texture: {
+          kind: d.texture?.kind ?? 'weave',
+          mapping,
+          scale: d.texture?.scale ?? 1,
+          ...(d.texture?.rotation !== undefined ? { rotation: d.texture.rotation } : {}),
+          ...(d.texture?.randomRotation !== undefined ? { randomRotation: d.texture.randomRotation } : {}),
+          ...(d.texture?.assetRef !== undefined ? { assetRef: d.texture.assetRef } : {}),
+        },
+      }),
     })),
   },
 
   // ----- Dynamics -----------------------------------------------------------
-  // Pressure → size/opacity: S-curve with pressure ramping 0.2→1.0→0.2. The
-  // thickening/thinning and transparency pulse is the reveal.
+  // Pressure → size/opacity: S-curve with pressure ramping 0.2→1.0→0.2. Size
+  // override is essential — at the default pencil size=6, the per-stamp
+  // thickness change is sub-pixel and the tiles look identical.
   {
     section: 'Dynamics',
     name: 'pressure→size',
     stroke: 'scurve',
+    override: sized(22),
     tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
       label: v.toFixed(2),
       mutate: d => ({
@@ -272,6 +374,14 @@ const ROWS: readonly Row[] = [
     section: 'Dynamics',
     name: 'pressure→opacity',
     stroke: 'scurve',
+    // Big stamps + strokeOpacity=1 + WIDE spacing. Overlapping stamps average
+    // per-stamp opacity to a uniform ribbon, hiding the dynamic. Separating
+    // the stamps lets each one's individual alpha read.
+    override: compose(sized(20), hardness(0.9), d => ({
+      ...d,
+      composite: { ...(d.composite ?? {}), strokeOpacity: 1 },
+      path: { ...d.path, spacing: { ...d.path.spacing, base: 0.75, minDistance: 2 } },
+    })),
     tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
       label: v.toFixed(2),
       mutate: d => ({
@@ -283,7 +393,9 @@ const ROWS: readonly Row[] = [
       }),
     })),
   },
-  // Tilt → rotation: tiltX sweeps −1→+1 along the S-curve. Needs a non-circle.
+  // Tilt → rotation: tiltX sweeps −1→+1 along the S-curve; with
+  // aspectRatio<1 forced via the override, each stamp's tilt-driven rotation
+  // reads as a varying orientation along the stroke.
   {
     section: 'Dynamics',
     name: 'tilt-x→rotation',
@@ -316,18 +428,26 @@ const ROWS: readonly Row[] = [
       mutate: d => withJitter(d, 'size', v),
     })),
   },
+  // Jitter opacity: per-stamp opacity changes average out when stamps
+  // overlap heavily. Wide spacing (big gap between stamps) lets individual
+  // per-stamp alpha variation read.
   {
     section: 'Dynamics',
     name: 'jitter.opacity',
     stroke: 'straight',
-    override: sized(18),
+    override: compose(sized(18), hardness(0.9), d => ({
+      ...d,
+      path: { ...d.path, spacing: { ...d.path.spacing, base: 0.9, minDistance: 3 } },
+      composite: { ...(d.composite ?? {}), strokeOpacity: 1 },
+    })),
     tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
       label: v.toFixed(2),
       mutate: d => withJitter(d, 'opacity', v),
     })),
   },
-  // Jitter rotation: needs a non-circle plus spaced-out stamps so the
-  // individual rotations read rather than averaging into a ribbon.
+  // Jitter rotation: flat ellipse + wide spacing so each stamp's random
+  // rotation reads individually. Progression: no jitter (aligned stamps) →
+  // full random (scattered orientations).
   {
     section: 'Dynamics',
     name: 'jitter.rotation',
@@ -359,22 +479,30 @@ const ROWS: readonly Row[] = [
     })),
   },
   // Blend mode: straight line over a warm underlay (drawn per-tile before the
-  // variant stroke). Needs a non-transparent base stroke to blend against.
+  // variant stroke). The renderer implements source-over/multiply/screen/
+  // destination-out; 'overlay' is declared in the type but isn't implemented,
+  // so it falls back to normal blending — tile labels surface that honestly.
   {
     section: 'Composite',
     name: 'blendMode',
     stroke: 'straight',
     override: sized(16),
-    tiles: (['source-over', 'multiply', 'screen', 'overlay', 'destination-out'] as const).map(
-      v => ({
-        label: v,
-        underlay: true,
-        mutate: (d: BrushDefinition) => ({
-          ...d,
-          composite: { ...(d.composite ?? {}), blendMode: v },
-        }),
+    tiles: (
+      [
+        { mode: 'source-over', label: 'source-over' },
+        { mode: 'multiply', label: 'multiply' },
+        { mode: 'screen', label: 'screen' },
+        { mode: 'overlay', label: 'overlay (stub)' },
+        { mode: 'destination-out', label: 'destination-out' },
+      ] as const
+    ).map(({ mode, label }) => ({
+      label,
+      underlay: true,
+      mutate: (d: BrushDefinition) => ({
+        ...d,
+        composite: { ...(d.composite ?? {}), blendMode: mode },
       }),
-    ),
+    })),
   },
 ]
 
@@ -446,7 +574,8 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     if (!layer.ok) throw new Error(layer.error.message)
     layerId = layer.value.layerId
     engine.setActiveLayer(layerId)
-    engine.registerBrushTexture('demo-noise', buildNoiseTexture())
+    engine.registerBrushAsset({ ref: 'demo-noise', kind: 'texture', source: buildNoiseTexture() })
+    engine.registerBrushAsset({ ref: 'demo-star', kind: 'shape', source: buildStarShape() })
 
     engine.setViewportSize({ width: gridDims.width, height: gridDims.height }, 1)
     engine.applyCameraIntent({ kind: 'zoom_to_fit' })
@@ -534,34 +663,48 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
         const cell = { x: tx, y, w: TILE_W - 6, h: TILE_H }
 
         if (tile.underlay) {
-          // Underlay is drawn with the unmutated base preset in a warm color so
-          // the overlaid stroke's blend mode reads clearly.
+          // Underlay must be visibly wider than the variant so destination-out
+          // leaves a halo (and so multiply / screen have surrounding underlay
+          // to read against). Use rowBase (so underlay matches the variant's
+          // size override) then bump thickness to 2.0× — large enough to
+          // survive the variant's soft-edge falloff.
           drawStrokeInCell({
             engine,
             layerId: layerId!,
-            brush: base,
+            brush: rowBase,
             brushIdOverride: `visual-test-underlay-${rowIdx}-${c}`,
             cell,
             color: underlayColor,
             strokeShape: 'straight',
-            thicknessScale: 1.3,
+            thicknessScale: 2.0,
             diag,
             tileTag: `u${rowIdx}.${c}`,
           })
         }
 
         const variant = tile.mutate(clone(rowBase))
-        drawStrokeInCell({
-          engine,
-          layerId: layerId!,
-          brush: variant,
-          brushIdOverride: `visual-test-${rowIdx}-${c}`,
-          cell,
-          color: inkColor,
-          strokeShape: rowStroke,
-          diag,
-          tileTag: `${row.name}[${c}]`,
-        })
+        // strokesPerTile > 1 draws N vertically-offset parallel strokes so
+        // per-stroke-varying effects (texture.mapping per-stroke seed) can
+        // be compared against per-stamp effects which stay constant.
+        const strokeCount = row.strokesPerTile ?? 1
+        for (let s = 0; s < strokeCount; s++) {
+          const sliceH = cell.h / strokeCount
+          const strokeCell =
+            strokeCount === 1
+              ? cell
+              : { x: cell.x, y: cell.y + s * sliceH, w: cell.w, h: sliceH }
+          drawStrokeInCell({
+            engine,
+            layerId: layerId!,
+            brush: variant,
+            brushIdOverride: `visual-test-${rowIdx}-${c}-${s}`,
+            cell: strokeCell,
+            color: inkColor,
+            strokeShape: rowStroke,
+            diag,
+            tileTag: `${row.name}[${c}]${strokeCount > 1 ? `/${s}` : ''}`,
+          })
+        }
       }
       y += TILE_H + TILE_LABEL_H
       rowIdx++
@@ -733,12 +876,13 @@ const sampleStroke = (cell: Cell, shape: StrokePattern): NormalizedInputSample[]
     } else if (shape === 'pressure-ramp') {
       pressure = t
     } else if (shape === 'jagged') {
-      // Tight triangle-wave zigzag so smoothing.mode/amount has a visible
-      // corner-rounding effect. Deterministic — no RNG — so repeated renders
-      // produce the same path and only the smoothing setting changes.
-      const period = 0.08
+      // Triangle-wave zigzag with sharp corners every ~18% of the stroke.
+      // Deterministic (no RNG) so repeated renders differ only in smoothing.
+      // Longer wavelength + taller amplitude = visibly sharper corners, which
+      // makes smoothing.mode differences (none vs. ema vs. catmull) read.
+      const period = 0.18
       const tri = Math.abs(((t / period) % 2) - 1) * 2 - 1 // −1..1 sawtooth→triangle
-      y = midY + tri * (amplitude * 0.55)
+      y = midY + tri * (amplitude * 0.8)
       pressure = 0.75
     } else {
       // 'straight' — constant pressure flat line.

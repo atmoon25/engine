@@ -26,6 +26,13 @@ export class StampGenerator {
   private readonly rng: () => number
   private readonly maxStampsPerBatch: number
   private readonly decimationMinDistance: number
+  /**
+   * Random seed shared across every stamp of this stroke. Drawn once from
+   * the rng at construction so it's deterministic when the host passes a
+   * seeded rng. Rendered into each StampCommand.texStrokeSeed and used by
+   * the texture-mapping shader in `per-stroke` mode.
+   */
+  private readonly strokeSeed: number
 
   constructor(private readonly config: LockedStrokeConfig, rng: () => number = Math.random) {
     this.rng = rng
@@ -34,6 +41,7 @@ export class StampGenerator {
     this.maxStampsPerBatch = features.maxStampsPerBatch
     // Decimate samples that are closer than a tenth of the base stamp distance.
     this.decimationMinDistance = Math.max(0.25, this.threshold * 0.1)
+    this.strokeSeed = rng()
   }
 
   process(samples: readonly NormalizedInputSample[]): StampGeneratorOutput {
@@ -163,6 +171,8 @@ export class StampGenerator {
       size: baseSize,
       opacity: baseOpacity,
       rotation: (this.config.brush.shape.rotation ?? 0) + dyn.rotationOffset,
+      aspect: this.config.brush.shape.aspectRatio ?? 1,
+      texStrokeSeed: this.strokeSeed,
       color: this.config.resolvedColor,
     }
     out.push(stamp)

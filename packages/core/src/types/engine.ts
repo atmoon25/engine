@@ -134,9 +134,27 @@ export interface DrawingEngine {
    * Uploads a brush-alpha texture keyed by assetRef. Brushes reference these
    * via `texture.assetRef` on their BrushDefinition. Tier gating may skip
    * texture usage at stroke start — registration still succeeds.
+   *
+   * Thin alias for `registerBrushAsset({ ref, kind: 'texture', source })`.
    */
   registerBrushTexture(assetRef: string, source: BrushTextureSource): EngineResult<void>
   releaseBrushTexture(assetRef: string): EngineResult<void>
+
+  /**
+   * Registers a user-supplied RGBA asset for use as a brush shape mask
+   * (referenced via `shape.assetRef` with `shape.kind: 'custom'`) or as a
+   * tiling texture (referenced via `texture.assetRef` with `texture.kind:
+   * 'custom'`). The same asset can be referenced by either role — the brush
+   * definition decides how it's used.
+   *
+   * The asset is uploaded to the GPU for immediate rendering AND recorded
+   * in the AssetRegistry so document export/import can round-trip it.
+   */
+  registerBrushAsset(input: {
+    readonly ref: string
+    readonly kind: 'shape' | 'texture'
+    readonly source: BrushTextureSource
+  }): EngineResult<void>
 
   beginStroke(invocation: StrokeInvocation, beginEvent: NormalizedInputEvent): EngineResult<{ readonly strokeId: StrokeId }>
   appendInput(strokeId: StrokeId, event: NormalizedInputEvent): EngineResult<void>

@@ -120,6 +120,15 @@ const settingsPanel = wireBrushSettingsPanel({
     cursorPreview.setBrush(workbench.get(toolbar.getBrushId()))
     statusBar.setBrushName(workbench.get(toolbar.getBrushId()).name)
   },
+  onAssetUpload: ({ ref, kind, source }) => {
+    // Route user PNG uploads to the host engine so the real canvas can see
+    // the asset. The panel's isolated preview engine is handled inside the
+    // panel itself — it registers on its own previewEngine too.
+    const result = engine.registerBrushAsset({ ref, kind, source })
+    if (!result.ok) {
+      console.error(`[asset-upload] ${ref}: ${result.error.message}`)
+    }
+  },
 })
 toolbar.setBrushSettingsOpener(() => settingsPanel.open(toolbar.getDrawBrushId()))
 

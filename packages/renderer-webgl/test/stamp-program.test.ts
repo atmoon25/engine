@@ -14,8 +14,46 @@ describe('shader sources', () => {
   })
 
   it('stamp fragment shader declares texture uniforms', () => {
-    expect(STAMP_FRAG).toContain('u_useTexture')
+    expect(STAMP_FRAG).toContain('u_textureKind')
     expect(STAMP_FRAG).toContain('u_textureScale')
     expect(STAMP_FRAG).toContain('sampler2D u_texture')
+  })
+
+  it('stamp fragment shader implements all procedural texture kinds', () => {
+    // Kind switch values must stay in sync with textureKindToInt in
+    // stamp-program.ts: 1=grain, 2=weave, 3=dots, 4=sampler.
+    expect(STAMP_FRAG).toContain('u_textureKind == 1')
+    expect(STAMP_FRAG).toContain('u_textureKind == 2')
+    expect(STAMP_FRAG).toContain('u_textureKind == 3')
+    expect(STAMP_FRAG).toContain('u_textureKind == 4')
+    expect(STAMP_FRAG).toContain('grainAlpha')
+    expect(STAMP_FRAG).toContain('weaveAlpha')
+    expect(STAMP_FRAG).toContain('dotsAlpha')
+  })
+
+  it('stamp fragment shader implements non-default shape kinds', () => {
+    // Shape enum must stay in sync with shapeKindToInt in stamp-program.ts.
+    // 0=soft-circle (default, no branch), 1=circle, 2=rectangle, 3=ring,
+    // 4=custom (samples u_shapeAsset with u_shapeAssetReady == 1).
+    expect(STAMP_FRAG).toContain('u_shapeKind')
+    expect(STAMP_FRAG).toContain('u_shapeKind == 1')
+    expect(STAMP_FRAG).toContain('u_shapeKind == 2')
+    expect(STAMP_FRAG).toContain('u_shapeKind == 3')
+    expect(STAMP_FRAG).toContain('u_shapeKind == 4')
+    expect(STAMP_FRAG).toContain('u_shapeAsset')
+    expect(STAMP_FRAG).toContain('u_shapeAssetReady')
+  })
+
+  it('stamp shaders wire the texture mapping path', () => {
+    // Mapping enum stays in sync with textureMappingToInt in stamp-program.ts:
+    // 0 per-stamp (default), 1 per-stroke, 2 rolling. Per-stroke needs the
+    // stroke seed varying; rolling needs the doc-pos varying.
+    expect(STAMP_VERT).toContain('a_texStrokeSeed')
+    expect(STAMP_VERT).toContain('v_docPos')
+    expect(STAMP_FRAG).toContain('u_textureMapping')
+    expect(STAMP_FRAG).toContain('u_textureMapping == 1')
+    expect(STAMP_FRAG).toContain('u_textureMapping == 2')
+    expect(STAMP_FRAG).toContain('v_texStrokeSeed')
+    expect(STAMP_FRAG).toContain('v_docPos')
   })
 })

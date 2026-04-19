@@ -11,6 +11,16 @@ export type StampCommand = {
   readonly size: number
   readonly opacity: number
   readonly rotation: number
+  /** Width:height ratio. 1 = circle; <1 squishes the y axis before rotation. */
+  readonly aspect: number
+  /**
+   * Per-stroke random seed, the same value for every stamp emitted during a
+   * single stroke. Consumed by the texture-mapping shader: `per-stroke` mode
+   * uses it as a UV offset so all stamps in one stroke share a pattern
+   * alignment and different strokes look varied; `per-stamp` and `rolling`
+   * ignore it.
+   */
+  readonly texStrokeSeed: number
   readonly color: ColorRGBA
 }
 

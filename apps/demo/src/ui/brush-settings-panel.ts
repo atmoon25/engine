@@ -8,6 +8,7 @@ import {
   type BrushSmoothingMode,
   type BrushTextureKind,
   type BrushTextureMapping,
+  type BrushTextureSource,
   type LayerId,
   type NormalizedInputSample,
 } from '@drawtopia/engine-core'
@@ -77,8 +78,20 @@ export type BrushSettingsPanel = {
 export const wireBrushSettingsPanel = (deps: {
   workbench: BrushWorkbench
   onApplied: () => void
+  /**
+   * Registers a user-supplied PNG as a brush asset on both the host and
+   * preview engines. Called from the shape/texture sections' "Upload PNG"
+   * buttons. Host registration is what the real drawing canvas sees; the
+   * preview engine must also receive the asset so the live preview can
+   * render it before the user clicks Apply.
+   */
+  onAssetUpload: (input: {
+    ref: string
+    kind: 'shape' | 'texture'
+    source: BrushTextureSource
+  }) => void
 }): BrushSettingsPanel => {
-  const { workbench, onApplied } = deps
+  const { workbench, onApplied, onAssetUpload } = deps
   const backdrop = byId('brush-panel-backdrop')
   const panel = byId('brush-panel')
   const closeBtn = byId<HTMLButtonElement>('brush-panel-close')
@@ -265,6 +278,52 @@ export const wireBrushSettingsPanel = (deps: {
     schedulePreview()
   }
 
+  let uploadCounter = 0
+  const nextUploadRef = (prefix: 'shape' | 'texture'): string => {
+    uploadCounter++
+    // Stable within a session, unique across uploads. Survives round-trip via
+    // AssetRegistry even though the data blob isn't embedded in the manifest.
+    return `user-${prefix}-${Date.now().toString(36)}-${uploadCounter}`
+  }
+
+  // Reads a File → ImageBitmap → BrushTextureSource. The wrapper lets the GL
+  // backend upload the bitmap directly (no copy through ImageData), which
+  // matters for larger PNGs.
+  const readFileAsBitmap = async (file: File): Promise<BrushTextureSource> => {
+    const bitmap = await createImageBitmap(file, { premultiplyAlpha: 'none' })
+    return { kind: 'image-bitmap', bitmap }
+  }
+
+  const uploadAndApply = async (file: File, kind: 'shape' | 'texture'): Promise<void> => {
+    try {
+      const source = await readFileAsBitmap(file)
+      const ref = nextUploadRef(kind)
+      // Host-side registration (main drawing canvas) and preview-engine
+      // registration (this panel's live preview) both need the GPU upload.
+      onAssetUpload({ ref, kind, source })
+      previewEngine.registerBrushAsset({ ref, kind, source })
+      // Point the working brush at the new asset. For shape, force kind
+      // 'custom'; for texture, force kind 'custom' + default mapping.
+      if (kind === 'shape') {
+        mutate(d => ({ ...d, shape: { ...d.shape, kind: 'custom', assetRef: ref } }))
+      } else {
+        mutate(d => ({
+          ...d,
+          texture: {
+            kind: 'custom',
+            mapping: d.texture?.mapping ?? 'rolling',
+            scale: d.texture?.scale ?? 1,
+            assetRef: ref,
+          },
+        }))
+      }
+      renderControls()
+    } catch (err) {
+      const msg = (err as Error).message
+      window.alert(`Could not load PNG: ${msg}`)
+    }
+  }
+
   /** Reset a single section back to the saved preset for that section only. */
   const resetSection = (
     section: 'stamp' | 'path' | 'shape' | 'dynamics' | 'texture' | 'composite',
@@ -354,6 +413,43 @@ export const wireBrushSettingsPanel = (deps: {
     row.appendChild(lbl)
     row.appendChild(inp)
     row.appendChild(document.createElement('span'))
+    return row
+  }
+
+  // "Upload PNG" action row. Shows the current assetRef (if set) so users can
+  // tell the upload stuck; hidden file input avoids the default file-upload
+  // chrome taking all the available width.
+  const uploadRow = (
+    label: string,
+    currentRef: string | undefined,
+    onFile: (file: File) => void,
+  ): HTMLElement => {
+    const row = document.createElement('div')
+    row.className = 'control-row'
+    const lbl = document.createElement('label')
+    lbl.textContent = label
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'group-reset'
+    btn.textContent = currentRef ? 'Replace…' : 'Choose file…'
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'image/png,image/jpeg,image/webp'
+    input.style.display = 'none'
+    input.addEventListener('change', () => {
+      const file = input.files?.[0]
+      if (file) onFile(file)
+      input.value = ''
+    })
+    btn.addEventListener('click', () => input.click())
+    const status = document.createElement('span')
+    status.className = 'val'
+    status.textContent = currentRef ? currentRef.replace(/^user-[a-z]+-/, '').slice(0, 10) : '—'
+    status.title = currentRef ?? 'no asset'
+    row.appendChild(lbl)
+    row.appendChild(btn)
+    row.appendChild(status)
+    row.appendChild(input)
     return row
   }
 
@@ -449,6 +545,26 @@ export const wireBrushSettingsPanel = (deps: {
 
   const shapeGroup = (): HTMLElement => {
     const g = sectionGroup('Shape', 'shape')
+    g.appendChild(selectRow(
+      'Silhouette',
+      workingDef!.shape.kind,
+      [
+        { value: 'soft-circle', label: 'Soft circle' },
+        { value: 'circle', label: 'Circle (hard)' },
+        { value: 'rectangle', label: 'Rectangle' },
+        { value: 'ring', label: 'Ring' },
+        { value: 'custom', label: 'Custom (PNG)' },
+      ],
+      v => mutate(d => ({
+        ...d,
+        shape: { ...d.shape, kind: v as BrushDefinition['shape']['kind'] },
+      })),
+    ))
+    g.appendChild(uploadRow(
+      'Upload shape PNG',
+      workingDef!.shape.kind === 'custom' ? workingDef!.shape.assetRef : undefined,
+      file => uploadAndApply(file, 'shape'),
+    ))
     g.appendChild(sliderRow(
       'Hardness', workingDef!.shape.hardness ?? 0.5, 0, 1, 0.01,
       v => mutate(d => ({ ...d, shape: { ...d.shape, hardness: v } })),
@@ -573,6 +689,11 @@ export const wireBrushSettingsPanel = (deps: {
             scale: v,
           },
         })),
+      ))
+      g.appendChild(uploadRow(
+        'Upload texture PNG',
+        t.kind === 'custom' ? t.assetRef : undefined,
+        file => uploadAndApply(file, 'texture'),
       ))
     }
     return g
