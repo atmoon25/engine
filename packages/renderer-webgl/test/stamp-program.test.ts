@@ -14,8 +14,20 @@ describe('shader sources', () => {
   })
 
   it('stamp fragment shader declares texture uniforms', () => {
-    expect(STAMP_FRAG).toContain('u_useTexture')
+    expect(STAMP_FRAG).toContain('u_textureKind')
     expect(STAMP_FRAG).toContain('u_textureScale')
     expect(STAMP_FRAG).toContain('sampler2D u_texture')
+  })
+
+  it('stamp fragment shader implements all procedural texture kinds', () => {
+    // Kind switch values must stay in sync with textureKindToInt in
+    // stamp-program.ts: 1=grain, 2=weave, 3=dots, 4=sampler.
+    expect(STAMP_FRAG).toContain('u_textureKind == 1')
+    expect(STAMP_FRAG).toContain('u_textureKind == 2')
+    expect(STAMP_FRAG).toContain('u_textureKind == 3')
+    expect(STAMP_FRAG).toContain('u_textureKind == 4')
+    expect(STAMP_FRAG).toContain('grainAlpha')
+    expect(STAMP_FRAG).toContain('weaveAlpha')
+    expect(STAMP_FRAG).toContain('dotsAlpha')
   })
 })

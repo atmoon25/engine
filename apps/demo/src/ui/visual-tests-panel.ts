@@ -228,11 +228,9 @@ const ROWS: readonly Row[] = [
   },
 
   // ----- Texture ------------------------------------------------------------
-  // Big, hard stamps so the texture pattern reads clearly. Note: the current
-  // WebGL renderer only samples a real texture asset when texture.assetRef is
-  // set — 'grain' / 'weave' / 'dots' are procedural stubs that fall back to
-  // no texture, so they look identical to 'none'. That's a renderer-side
-  // limitation the grid happens to surface honestly.
+  // Big, hard stamps so the texture pattern reads clearly. `none` renders no
+  // texture modulation; `grain` / `weave` / `dots` run procedural alpha
+  // patterns in the stamp frag shader; `custom` samples an asset (demo-noise).
   {
     section: 'Texture',
     name: 'kind',
@@ -241,10 +239,10 @@ const ROWS: readonly Row[] = [
     tiles: (
       [
         { kind: 'none', label: 'none' },
-        { kind: 'grain', label: 'grain (stub)' },
-        { kind: 'weave', label: 'weave (stub)' },
-        { kind: 'dots', label: 'dots (stub)' },
-        { kind: 'custom', label: 'custom (noise)' },
+        { kind: 'grain', label: 'grain' },
+        { kind: 'weave', label: 'weave' },
+        { kind: 'dots', label: 'dots' },
+        { kind: 'custom', label: 'custom (asset)' },
       ] as const
     ).map(({ kind, label }) => ({
       label,

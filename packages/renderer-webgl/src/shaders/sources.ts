@@ -39,25 +39,64 @@ precision highp float;
 in vec2 v_uv;
 in vec4 v_color;
 
+// u_textureKind enum: 0 none, 1 grain, 2 weave, 3 dots, 4 sampler (asset)
+uniform int u_textureKind;
 uniform float u_hardness;
-uniform float u_useTexture;
 uniform float u_textureScale;
 uniform sampler2D u_texture;
 
 out vec4 fragColor;
+
+// ---- Procedural texture helpers --------------------------------------------
+// Hash and procedural patterns are deterministic per-UV so repeated renders
+// produce identical output (important for screenshot-based visual tests).
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float grainAlpha(vec2 uv, float scale) {
+  // Pixelated per-cell noise; scale=1 gives ~128 cells across the stamp.
+  vec2 p = (uv * 0.5 + 0.5) * 128.0 * max(scale, 0.01);
+  return pow(hash12(floor(p)), 1.4);
+}
+
+float weaveAlpha(vec2 uv, float scale) {
+  // Crosshatch: product of two sine waves, softly thresholded.
+  vec2 p = uv * 8.0 * max(scale, 0.01);
+  float w = sin(p.x * 3.14159) * sin(p.y * 3.14159);
+  return smoothstep(-0.3, 0.4, w);
+}
+
+float dotsAlpha(vec2 uv, float scale) {
+  // Regular grid of soft dots. Dot radius ~25% of cell so they stay separate.
+  vec2 grid = (uv * 0.5 + 0.5) * 6.0 * max(scale, 0.01);
+  vec2 cell = fract(grid) - 0.5;
+  float d = length(cell);
+  return 1.0 - smoothstep(0.2, 0.38, d);
+}
 
 void main() {
   float r = length(v_uv);
   if (r > 1.0) discard;
   float inner = clamp(u_hardness, 0.0, 1.0);
   float alpha = 1.0 - smoothstep(inner, 1.0, r);
-  if (u_useTexture > 0.5) {
-    // Sample a tiling texture based on the stamp's local UV (-1..1).
-    // texScale > 1 repeats the pattern inside the stamp, < 1 stretches it.
+
+  if (u_textureKind == 1) {
+    alpha *= grainAlpha(v_uv, u_textureScale);
+  } else if (u_textureKind == 2) {
+    alpha *= weaveAlpha(v_uv, u_textureScale);
+  } else if (u_textureKind == 3) {
+    alpha *= dotsAlpha(v_uv, u_textureScale);
+  } else if (u_textureKind == 4) {
+    // Tiling sampler for asset-backed textures. Scale > 1 repeats the
+    // pattern inside the stamp, < 1 stretches it.
     vec2 texUv = fract((v_uv * 0.5 + 0.5) * max(u_textureScale, 0.0001));
-    float tex = texture(u_texture, texUv).a;
-    alpha *= tex;
+    alpha *= texture(u_texture, texUv).a;
   }
+
   fragColor = vec4(v_color.rgb, v_color.a * alpha);
 }
 `

@@ -90,9 +90,12 @@ Row override forces `aspectRatio = 0.35` so there's an orientation to rotate. Si
 
 ### `09 texture/kind` — values `none, grain, weave, dots, custom`
 A single ~80px hard-edged stamp per tile.
-- Tile 1 (none): solid uniform stamp.
-- Tile 2–4 (grain/weave/dots): **RENDERER STUBS** — should show distinct procedural patterns but currently render identically to `none`. The stamp shader only samples a texture when `assetRef` is set (`u_useTexture` flag), and procedural kinds without `assetRef` skip the sampler entirely. Labels flagged `(stub)`.
-- Tile 5 (custom): noise texture is sampled and modulates the stamp's alpha — visibly speckled.
+- Tile 1 (none): solid uniform stamp; no texture modulation.
+- Tile 2 (grain): fine pixelated noise from a deterministic per-UV hash.
+- Tile 3 (weave): crosshatch pattern from `sin(u·π) * sin(v·π)` thresholded.
+- Tile 4 (dots): regular grid of soft round dots.
+- Tile 5 (custom, asset): samples the uploaded `demo-noise` texture's alpha — visibly speckled.
+- Each kind should look visually distinct from the others. The stamp frag shader switches on `u_textureKind`; procedural kinds compute alpha in-shader, asset kinds sample `u_texture`.
 
 ### `10 texture/scale` — values `0.25, 0.6, 1.2, 2.0, 3.0`
 Single ~80px hard-edged stamp + custom demo-noise texture.
@@ -193,7 +196,7 @@ and re-check this table.
 | 06 | shape/hardness | ✅ PASS | Soft halo → crisp disk. |
 | 07 | shape/aspectRatio | ✅ PASS | Thin ellipse → circle. Stamp shader now squishes the quad by `a_aspect` before rotation. |
 | 08 | shape/rotation | ✅ PASS | Elliptical stamp tilts through −90°..+90°. |
-| 09 | texture/kind | 🚫 PARTIAL STUB | none + custom render correctly; grain/weave/dots are stubs labelled `(stub)`. |
+| 09 | texture/kind | ✅ PASS | All 5 kinds visually distinct. Stamp frag shader runs procedural patterns for grain/weave/dots; asset path for custom. |
 | 10 | texture/scale | ✅ PASS | Coarse → fine; capped at 3.0 since the demo-noise texture is 128px. |
 | 11 | dynamics/pressure→size | ✅ PASS | Uniform → narrow-thick-narrow taper. |
 | 12 | dynamics/pressure→opacity | ✅ PASS | End stamps progressively fade as influence rises. |
@@ -205,7 +208,7 @@ and re-check this table.
 | 18 | composite/strokeOpacity | ✅ PASS | Faint → solid stroke. |
 | 19 | composite/blendMode | ✅ PASS | source-over covers, multiply darkens, screen lightens, overlay falls through to source-over (labelled stub), destination-out cuts a hole through the underlay's halo. |
 
-**Summary:** 18 / 20 PASS, 1 PARTIAL (smoothing.mode — known limitation),
-1 PARTIAL STUB (texture/kind — procedural grain/weave/dots kinds),
+**Summary:** 19 / 20 PASS, 1 PARTIAL (smoothing.mode — known limitation),
 plus `overlay` as a single stubbed tile in row 19. Remaining engine
-gaps: procedural texture kinds (grain/weave/dots), overlay blend mode.
+gaps: `overlay` blend mode (deferred — needs a custom composite shader
+rather than a blend-func change).

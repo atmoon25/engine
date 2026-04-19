@@ -1,4 +1,4 @@
-import type { StampCommand } from '@drawtopia/engine-core'
+import type { BrushTextureKind, StampCommand } from '@drawtopia/engine-core'
 import { GLProgram } from '../gl/program.js'
 import { STAMP_FRAG, STAMP_VERT } from '../shaders/sources.js'
 import { createStaticBuffer, createStreamBuffer, uploadBuffer } from '../gl/buffer.js'
@@ -20,6 +20,17 @@ export type StampDrawOptions = {
   readonly hardness: number
   readonly texture?: Texture2D | null
   readonly textureScale?: number
+  readonly textureKind?: BrushTextureKind
+}
+
+// Maps the declarative BrushTextureKind to the shader's u_textureKind enum.
+// Kept in sync with STAMP_FRAG: 0 none, 1 grain, 2 weave, 3 dots, 4 sampler.
+const textureKindToInt = (kind: BrushTextureKind | undefined, hasTexture: boolean): number => {
+  if (kind === 'grain') return 1
+  if (kind === 'weave') return 2
+  if (kind === 'dots') return 3
+  if (kind === 'custom' && hasTexture) return 4
+  return 0 // 'none' or custom-with-missing-asset
 }
 
 export type StampProgram = {
@@ -104,8 +115,10 @@ export const createStampProgram = (gl: WebGL2RenderingContext): StampProgram => 
     uploadBuffer(gl, instanceBuf, data.subarray(0, stamps.length * FLOATS_PER_INSTANCE))
     gl.uniform2f(program.uniform('u_documentSize'), options.documentSize.width, options.documentSize.height)
     gl.uniform1f(program.uniform('u_hardness'), options.hardness)
-    const useTex = options.texture ? 1 : 0
-    gl.uniform1f(program.uniform('u_useTexture'), useTex)
+    gl.uniform1i(
+      program.uniform('u_textureKind'),
+      textureKindToInt(options.textureKind, !!options.texture),
+    )
     gl.uniform1f(program.uniform('u_textureScale'), options.textureScale ?? 1)
     // Always rebind TEXTURE0 — if we leave a prior binding in place (e.g. the
     // active-stroke framebuffer's own texture, which `composite.blit` leaves
