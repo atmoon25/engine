@@ -1,4 +1,4 @@
-import type { BrushShapeKind, BrushTextureKind, StampCommand } from '@drawtopia/engine-core'
+import type { BrushShapeKind, BrushTextureKind, BrushTextureMapping, StampCommand } from '@drawtopia/engine-core'
 import { GLProgram } from '../gl/program.js'
 import { STAMP_FRAG, STAMP_VERT } from '../shaders/sources.js'
 import { createStaticBuffer, createStreamBuffer, uploadBuffer } from '../gl/buffer.js'
@@ -13,7 +13,7 @@ const QUAD_CORNERS = new Float32Array([
    1,  1,
 ])
 
-const FLOATS_PER_INSTANCE = 9 // pos.xy(2) + size(1) + rotation(1) + aspect(1) + color.rgba(4)
+const FLOATS_PER_INSTANCE = 10 // pos.xy(2) + size(1) + rotation(1) + aspect(1) + texSeed(1) + color.rgba(4)
 
 export type StampDrawOptions = {
   readonly documentSize: { width: number; height: number }
@@ -22,6 +22,7 @@ export type StampDrawOptions = {
   readonly texture?: Texture2D | null
   readonly textureScale?: number
   readonly textureKind?: BrushTextureKind
+  readonly textureMapping?: BrushTextureMapping
 }
 
 // Maps the declarative BrushShapeKind to the shader's u_shapeKind enum.
@@ -43,6 +44,14 @@ const textureKindToInt = (kind: BrushTextureKind | undefined, hasTexture: boolea
   if (kind === 'dots') return 3
   if (kind === 'custom' && hasTexture) return 4
   return 0 // 'none' or custom-with-missing-asset
+}
+
+// Maps the declarative BrushTextureMapping to the shader's u_textureMapping
+// enum. Kept in sync with STAMP_FRAG: 0 per-stamp, 1 per-stroke, 2 rolling.
+const textureMappingToInt = (mapping: BrushTextureMapping | undefined): number => {
+  if (mapping === 'per-stroke') return 1
+  if (mapping === 'rolling') return 2
+  return 0 // 'per-stamp' (default)
 }
 
 export type StampProgram = {
@@ -70,6 +79,7 @@ export const createStampProgram = (gl: WebGL2RenderingContext): StampProgram => 
   const sizeLoc = program.attribute('a_size')
   const rotLoc = program.attribute('a_rotation')
   const aspectLoc = program.attribute('a_aspect')
+  const texSeedLoc = program.attribute('a_texStrokeSeed')
   const colorLoc = program.attribute('a_color')
   const stride = FLOATS_PER_INSTANCE * 4
 
@@ -87,8 +97,11 @@ export const createStampProgram = (gl: WebGL2RenderingContext): StampProgram => 
     gl.enableVertexAttribArray(aspectLoc)
     gl.vertexAttribPointer(aspectLoc, 1, gl.FLOAT, false, stride, 16)
     gl.vertexAttribDivisor(aspectLoc, 1)
+    gl.enableVertexAttribArray(texSeedLoc)
+    gl.vertexAttribPointer(texSeedLoc, 1, gl.FLOAT, false, stride, 20)
+    gl.vertexAttribDivisor(texSeedLoc, 1)
     gl.enableVertexAttribArray(colorLoc)
-    gl.vertexAttribPointer(colorLoc, 4, gl.FLOAT, false, stride, 20)
+    gl.vertexAttribPointer(colorLoc, 4, gl.FLOAT, false, stride, 24)
     gl.vertexAttribDivisor(colorLoc, 1)
   }
   setupInstancedAttribs()
@@ -117,6 +130,7 @@ export const createStampProgram = (gl: WebGL2RenderingContext): StampProgram => 
       data[o++] = s.size
       data[o++] = s.rotation
       data[o++] = s.aspect
+      data[o++] = s.texStrokeSeed
       data[o++] = s.color.r
       data[o++] = s.color.g
       data[o++] = s.color.b
@@ -132,6 +146,7 @@ export const createStampProgram = (gl: WebGL2RenderingContext): StampProgram => 
       program.uniform('u_textureKind'),
       textureKindToInt(options.textureKind, !!options.texture),
     )
+    gl.uniform1i(program.uniform('u_textureMapping'), textureMappingToInt(options.textureMapping))
     gl.uniform1f(program.uniform('u_textureScale'), options.textureScale ?? 1)
     // Always rebind TEXTURE0 — if we leave a prior binding in place (e.g. the
     // active-stroke framebuffer's own texture, which `composite.blit` leaves

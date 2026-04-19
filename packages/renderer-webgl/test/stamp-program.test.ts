@@ -40,4 +40,17 @@ describe('shader sources', () => {
     expect(STAMP_FRAG).toContain('u_shapeKind == 2')
     expect(STAMP_FRAG).toContain('u_shapeKind == 3')
   })
+
+  it('stamp shaders wire the texture mapping path', () => {
+    // Mapping enum stays in sync with textureMappingToInt in stamp-program.ts:
+    // 0 per-stamp (default), 1 per-stroke, 2 rolling. Per-stroke needs the
+    // stroke seed varying; rolling needs the doc-pos varying.
+    expect(STAMP_VERT).toContain('a_texStrokeSeed')
+    expect(STAMP_VERT).toContain('v_docPos')
+    expect(STAMP_FRAG).toContain('u_textureMapping')
+    expect(STAMP_FRAG).toContain('u_textureMapping == 1')
+    expect(STAMP_FRAG).toContain('u_textureMapping == 2')
+    expect(STAMP_FRAG).toContain('v_texStrokeSeed')
+    expect(STAMP_FRAG).toContain('v_docPos')
+  })
 })

@@ -49,6 +49,15 @@ type Row = {
    * visible) or boost stamp size so stamp-level features are readable.
    */
   readonly override?: (d: BrushDefinition) => BrushDefinition
+  /**
+   * Number of parallel strokes rendered per tile. Defaults to 1. Useful for
+   * properties that only differ across multiple strokes — `texture.mapping`
+   * per-stroke vs per-stamp looks identical in a single stroke because the
+   * per-stroke seed offset is constant across stamps; two strokes side-by-side
+   * reveal the per-stroke seed varying between strokes. Each stroke is
+   * vertically offset inside the tile.
+   */
+  readonly strokesPerTile?: number
 }
 
 const TILE_W = 180
@@ -282,6 +291,48 @@ const ROWS: readonly Row[] = [
     tiles: [0.25, 0.6, 1.2, 2.0, 3.0].map(v => ({
       label: v.toFixed(2),
       mutate: d => withTextureScale(d, v),
+    })),
+  },
+  // Mapping: three tiles showing how per-fragment UVs are sourced. 2 parallel
+  // strokes per tile — per-stamp and rolling look the same from stroke to
+  // stroke; per-stroke varies its UV offset per stroke, so the two parallel
+  // strokes land on different pattern phases. Uses `weave` because its
+  // regular grid makes the distinction obvious — per-stamp repeats within
+  // each stamp; rolling shows a single continuous grid across the stroke.
+  {
+    section: 'Texture',
+    name: 'mapping',
+    stroke: 'straight',
+    strokesPerTile: 2,
+    override: compose(sized(24), hardness(0.9), d => ({
+      ...d,
+      // Wide spacing so each stamp reads as its own weave patch in
+      // per-stamp / per-stroke modes — heavy overlap blurred the per-stamp
+      // pattern into dotted fuzz and hid the per-stroke offset difference.
+      path: { ...d.path, spacing: { base: 0.85, minDistance: 4 } },
+      // scale=1.5 fits ~6 weave cycles across a stamp (per-stamp/per-stroke)
+      // and ~1.5 per 32 doc px (rolling) — dense enough to read in a 45px slice.
+      texture: { kind: 'weave', mapping: 'per-stamp', scale: 1.5 },
+    })),
+    tiles: (
+      [
+        { mapping: 'per-stamp', label: 'per-stamp' },
+        { mapping: 'per-stroke', label: 'per-stroke' },
+        { mapping: 'rolling', label: 'rolling' },
+      ] as const
+    ).map(({ mapping, label }) => ({
+      label,
+      mutate: (d: BrushDefinition) => ({
+        ...d,
+        texture: {
+          kind: d.texture?.kind ?? 'weave',
+          mapping,
+          scale: d.texture?.scale ?? 1,
+          ...(d.texture?.rotation !== undefined ? { rotation: d.texture.rotation } : {}),
+          ...(d.texture?.randomRotation !== undefined ? { randomRotation: d.texture.randomRotation } : {}),
+          ...(d.texture?.assetRef !== undefined ? { assetRef: d.texture.assetRef } : {}),
+        },
+      }),
     })),
   },
 
@@ -617,17 +668,28 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
         }
 
         const variant = tile.mutate(clone(rowBase))
-        drawStrokeInCell({
-          engine,
-          layerId: layerId!,
-          brush: variant,
-          brushIdOverride: `visual-test-${rowIdx}-${c}`,
-          cell,
-          color: inkColor,
-          strokeShape: rowStroke,
-          diag,
-          tileTag: `${row.name}[${c}]`,
-        })
+        // strokesPerTile > 1 draws N vertically-offset parallel strokes so
+        // per-stroke-varying effects (texture.mapping per-stroke seed) can
+        // be compared against per-stamp effects which stay constant.
+        const strokeCount = row.strokesPerTile ?? 1
+        for (let s = 0; s < strokeCount; s++) {
+          const sliceH = cell.h / strokeCount
+          const strokeCell =
+            strokeCount === 1
+              ? cell
+              : { x: cell.x, y: cell.y + s * sliceH, w: cell.w, h: sliceH }
+          drawStrokeInCell({
+            engine,
+            layerId: layerId!,
+            brush: variant,
+            brushIdOverride: `visual-test-${rowIdx}-${c}-${s}`,
+            cell: strokeCell,
+            color: inkColor,
+            strokeShape: rowStroke,
+            diag,
+            tileTag: `${row.name}[${c}]${strokeCount > 1 ? `/${s}` : ''}`,
+          })
+        }
       }
       y += TILE_H + TILE_LABEL_H
       rowIdx++

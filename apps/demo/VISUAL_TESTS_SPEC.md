@@ -107,50 +107,56 @@ A single ~80px hard-edged stamp per tile.
 
 ### `11 texture/scale` — values `0.25, 0.6, 1.2, 2.0, 3.0`
 Single ~80px hard-edged stamp + custom demo-noise texture.
-- Tile 1 (0.3): coarse, large-grain noise.
-- Tile 5 (6.0): very fine, dense noise.
-- Pattern frequency increases monotonically. (The stamp shader uses `texUv = fract((v_uv*0.5+0.5) * scale)` so larger scale = more pattern repeats per stamp.)
+- Tile 1 (0.25): coarse, large-grain noise.
+- Tile 5 (3.00): fine, dense noise.
+- Pattern frequency increases monotonically. Capped at 3.0 because the demo-noise texture is 128px and higher scales oversample.
+
+### `12 texture/mapping` — values `per-stamp, per-stroke, rolling`
+Weave texture, medium size, **two parallel horizontal strokes** per tile. Two strokes are necessary because per-stamp and per-stroke look identical within a single stroke (per-stroke only differs across strokes).
+- Tile 1 (per-stamp): both parallel strokes are pixel-identical — every stamp restarts the weave at the same local UV.
+- Tile 2 (per-stroke): the two strokes visibly differ in weave phase — each stroke picks a per-stroke seed and offsets its UV, so stamps within one stroke share an alignment that isn't shared with the other stroke.
+- Tile 3 (rolling): the weave pattern is stationary in doc space — each stamp samples its UV from its world position, not its local corner. The crosshatch reads as one continuous grid across both strokes rather than a separate pattern per stamp.
 
 ---
 
 ## Dynamics section
 
-### `12 dynamics/pressure→size` — values `0, 0.25, 0.5, 0.75, 1.0`
+### `13 dynamics/pressure→size` — values `0, 0.25, 0.5, 0.75, 1.0`
 S-curve path with pressure ramping `0.2 → 1.0 → 0.2`. Stamp size override 22.
 - Tile 1 (0.0): uniform thickness — pressure is ignored.
 - Tile 5 (1.0): pronounced narrow-thick-narrow profile — thinning at both ends where pressure is lowest.
 - Tapering at the stroke ends increases monotonically.
 
-### `13 dynamics/pressure→opacity` — values `0, 0.25, 0.5, 0.75, 1.0`
+### `14 dynamics/pressure→opacity` — values `0, 0.25, 0.5, 0.75, 1.0`
 S-curve, size=20, wide spacing, strokeOpacity=1.
 - Tile 1 (0.0): all stamps uniformly opaque.
 - Tile 5 (1.0): end stamps (low pressure) nearly transparent; middle stamps fully opaque.
 - Per-stamp alpha variation increases monotonically.
 
-### `14 dynamics/tilt-x→rotation` — values `off, on`
+### `15 dynamics/tilt-x→rotation` — values `off, on`
 S-curve with tiltX sweeping −1→+1 along the path. Row override forces `aspectRatio=0.35`.
 - Tile 1 (off): the stroke's elliptical stamps stay aligned along the path direction — no tilt influence.
 - Tile 2 (on): stamps rotate proportional to tilt, producing a visible orientation sweep along the stroke.
 
-### `15 dynamics/jitter.position` — values `0, 0.25, 0.5, 1.0, 2.0`
+### `16 dynamics/jitter.position` — values `0, 0.25, 0.5, 1.0, 2.0`
 Straight stroke + size=14.
 - Tile 1 (0.0): perfectly clean horizontal ribbon.
 - Tile 5 (2.0): visibly fuzzy edges; stamps scatter perpendicular to the path.
 - Edge roughness / scatter radius increases monotonically.
 
-### `16 dynamics/jitter.size` — values `0, 0.25, 0.5, 0.75, 1.0`
+### `17 dynamics/jitter.size` — values `0, 0.25, 0.5, 0.75, 1.0`
 Straight stroke + size=18.
 - Tile 1 (0.0): uniform-thickness ribbon.
 - Tile 5 (1.0): individual stamps clearly different sizes — the ribbon edge bumps in and out.
 - Size variance increases monotonically.
 
-### `17 dynamics/jitter.opacity` — values `0, 0.25, 0.5, 0.75, 1.0`
+### `18 dynamics/jitter.opacity` — values `0, 0.25, 0.5, 0.75, 1.0`
 Straight stroke, size=18, wide spacing (so individual stamps are visible).
 - Tile 1 (0.0): all stamps the same dark gray.
 - Tile 5 (1.0): some stamps nearly transparent, some dark; clear per-stamp opacity differences.
 - Per-stamp alpha variance increases monotonically.
 
-### `18 dynamics/jitter.rotation` — values `0°, 23°, 45°, 90°, 180°`
+### `19 dynamics/jitter.rotation` — values `0°, 23°, 45°, 90°, 180°`
 Straight stroke, aspectRatio=0.35, widely-spaced stamps so individual rotations are visible.
 - Tile 1 (0°): ellipses all aligned with the stroke.
 - Tile 5 (180°): each stamp's rotation is fully random within ±180°; stamps point every direction.
@@ -160,13 +166,13 @@ Straight stroke, aspectRatio=0.35, widely-spaced stamps so individual rotations 
 
 ## Composite section
 
-### `19 composite/strokeOpacity` — values `0.1, 0.3, 0.5, 0.75, 1.0`
+### `20 composite/strokeOpacity` — values `0.1, 0.3, 0.5, 0.75, 1.0`
 S-curve, size=16. The stroke's whole-pass alpha multiplier.
 - Tile 1 (0.1): barely visible faint stroke.
 - Tile 5 (1.0): solid dark stroke.
 - Opacity increases monotonically.
 
-### `20 composite/blendMode` — values `source-over, multiply, screen, overlay (stub), destination-out`
+### `21 composite/blendMode` — values `source-over, multiply, screen, overlay (stub), destination-out`
 Each tile draws a thicker warm-orange underlay, then a darker variant stroke on top using the named blend mode.
 - Tile 1 (source-over): dark variant covers the underlay completely along its path; orange visible only where the underlay extends past the variant.
 - Tile 2 (multiply): dark × orange = dark brown along the stroke path.
@@ -207,18 +213,19 @@ and re-check this table.
 | 09 | shape/rotation | ✅ PASS | Elliptical stamp tilts through −90°..+90°. |
 | 10 | texture/kind | ✅ PASS | All 5 kinds visually distinct. |
 | 11 | texture/scale | ✅ PASS | Coarse → fine; capped at 3.0 since the demo-noise texture is 128px. |
-| 12 | dynamics/pressure→size | ✅ PASS | Uniform → narrow-thick-narrow taper. |
-| 13 | dynamics/pressure→opacity | ✅ PASS | End stamps progressively fade as influence rises. |
-| 14 | dynamics/tilt-x→rotation | ✅ PASS | Off: uniform; on: stamps twist as tilt sweeps −1→+1. |
-| 15 | dynamics/jitter.position | ✅ PASS | Clean line → fuzzy edges. |
-| 16 | dynamics/jitter.size | ✅ PASS | Uniform → bumpy-ribbon. |
-| 17 | dynamics/jitter.opacity | ✅ PASS | Uniform stamps → mixed opaque + transparent stamps. |
-| 18 | dynamics/jitter.rotation | ✅ PASS | Aligned → fully scattered ellipse orientations. |
-| 19 | composite/strokeOpacity | ✅ PASS | Faint → solid stroke. |
-| 20 | composite/blendMode | ✅ PASS | source-over covers, multiply darkens, screen lightens, overlay falls through to source-over (labelled stub), destination-out cuts a hole through the underlay's halo. |
+| 12 | texture/mapping | ✅ PASS | per-stamp = identical parallel strokes; per-stroke = phase-shifted across strokes; rolling = continuous doc-space grid. |
+| 13 | dynamics/pressure→size | ✅ PASS | Uniform → narrow-thick-narrow taper. |
+| 14 | dynamics/pressure→opacity | ✅ PASS | End stamps progressively fade as influence rises. |
+| 15 | dynamics/tilt-x→rotation | ✅ PASS | Off: uniform; on: stamps twist as tilt sweeps −1→+1. |
+| 16 | dynamics/jitter.position | ✅ PASS | Clean line → fuzzy edges. |
+| 17 | dynamics/jitter.size | ✅ PASS | Uniform → bumpy-ribbon. |
+| 18 | dynamics/jitter.opacity | ✅ PASS | Uniform stamps → mixed opaque + transparent stamps. |
+| 19 | dynamics/jitter.rotation | ✅ PASS | Aligned → fully scattered ellipse orientations. |
+| 20 | composite/strokeOpacity | ✅ PASS | Faint → solid stroke. |
+| 21 | composite/blendMode | ✅ PASS | source-over covers, multiply darkens, screen lightens, overlay falls through to source-over (labelled stub), destination-out cuts a hole through the underlay's halo. |
 
-**Summary:** 19 / 21 PASS, 1 PARTIAL (smoothing.mode — known input-density
+**Summary:** 20 / 22 PASS, 1 PARTIAL (smoothing.mode — known input-density
 limitation), 1 PARTIAL STUB (shape/kind custom tile — Phase-4 asset
-path), plus `overlay` as a single stubbed tile in row 20. Remaining
+path), plus `overlay` as a single stubbed tile in row 21. Remaining
 engine gaps: asset-backed shapes/textures (Phase 4 — PNG upload), and
 `overlay` blend mode (deferred).

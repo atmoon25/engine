@@ -274,6 +274,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       const texture = activeTextureRef && brushTextures ? brushTextures.get(activeTextureRef) : null
       const textureScale = activeConfig?.brush.texture?.scale ?? 1
       const textureKind = activeConfig?.brush.texture?.kind
+      const textureMapping = activeConfig?.brush.texture?.mapping
       const shapeKind = activeConfig?.brush.shape.kind
       stamp.draw(stamps, {
         documentSize: snapshot.size,
@@ -282,6 +283,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         textureScale,
         ...(shapeKind !== undefined ? { shapeKind } : {}),
         ...(textureKind !== undefined ? { textureKind } : {}),
+        ...(textureMapping !== undefined ? { textureMapping } : {}),
       })
     },
     compositeActiveStrokeIntoLayer(_strokeId: StrokeId, layerId: LayerId) {

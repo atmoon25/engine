@@ -6,11 +6,14 @@ in vec2 a_position;
 in float a_size;
 in float a_rotation;
 in float a_aspect;
+in float a_texStrokeSeed;
 in vec4 a_color;
 
 uniform vec2 u_documentSize;
 
 out vec2 v_uv;
+out vec2 v_docPos;
+out float v_texStrokeSeed;
 out vec4 v_color;
 
 void main() {
@@ -29,6 +32,8 @@ void main() {
   ndc.y = -ndc.y;
   gl_Position = vec4(ndc, 0.0, 1.0);
   v_uv = a_corner;
+  v_docPos = doc;
+  v_texStrokeSeed = a_texStrokeSeed;
   v_color = a_color;
 }
 `
@@ -37,6 +42,8 @@ export const STAMP_FRAG = /* glsl */`#version 300 es
 precision highp float;
 
 in vec2 v_uv;
+in vec2 v_docPos;
+in float v_texStrokeSeed;
 in vec4 v_color;
 
 // u_shapeKind enum: 0 soft-circle (default), 1 circle (hard), 2 rectangle,
@@ -44,9 +51,17 @@ in vec4 v_color;
 uniform int u_shapeKind;
 // u_textureKind enum: 0 none, 1 grain, 2 weave, 3 dots, 4 sampler (asset)
 uniform int u_textureKind;
+// u_textureMapping enum: 0 per-stamp (default), 1 per-stroke, 2 rolling.
+// Decides how per-fragment UVs are sourced for texture sampling.
+uniform int u_textureMapping;
 uniform float u_hardness;
 uniform float u_textureScale;
 uniform sampler2D u_texture;
+
+// Doc-space pattern pitch for rolling mode. Lower = bigger pattern per tile,
+// so u_textureScale behaves consistently with the other mapping modes
+// (higher = more repeats per tile).
+const float ROLLING_PITCH_PX = 64.0;
 
 out vec4 fragColor;
 
@@ -60,25 +75,49 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-float grainAlpha(vec2 uv, float scale) {
-  // Pixelated per-cell noise; scale=1 gives ~128 cells across the stamp.
-  vec2 p = (uv * 0.5 + 0.5) * 128.0 * max(scale, 0.01);
+// Produces the pattern-space UV used by every texture kind. The caller
+// passes kindMult — how many pattern cycles fit across a reference stamp
+// width. Mapping modes:
+//   per-stamp  — uv = stamp-local (0..1) × scale × kindMult. Every stamp
+//                restarts the pattern at its local corner.
+//   per-stroke — same as per-stamp, offset by a per-stroke seed so
+//                different strokes land on different pattern phases but
+//                every stamp within one stroke stays aligned.
+//   rolling    — uv = docPos × scale × kindMult / ROLLING_PITCH_PX. The
+//                pattern is stationary on the canvas; stamps reveal a
+//                window onto it.
+vec2 patternUv(float kindMult) {
+  float scale = max(u_textureScale, 0.01);
+  if (u_textureMapping == 2) {
+    return v_docPos * scale * kindMult / ROLLING_PITCH_PX;
+  }
+  vec2 base = v_uv * 0.5 + 0.5;
+  if (u_textureMapping == 1) {
+    base += vec2(fract(v_texStrokeSeed * 7.13), fract(v_texStrokeSeed * 3.77));
+  }
+  return base * scale * kindMult;
+}
+
+float grainAlpha() {
+  vec2 p = patternUv(128.0);
   return pow(hash12(floor(p)), 1.4);
 }
 
-float weaveAlpha(vec2 uv, float scale) {
-  // Crosshatch: product of two sine waves, softly thresholded.
-  vec2 p = uv * 8.0 * max(scale, 0.01);
+float weaveAlpha() {
+  vec2 p = patternUv(8.0);
   float w = sin(p.x * 3.14159) * sin(p.y * 3.14159);
   return smoothstep(-0.3, 0.4, w);
 }
 
-float dotsAlpha(vec2 uv, float scale) {
-  // Regular grid of soft dots. Dot radius ~25% of cell so they stay separate.
-  vec2 grid = (uv * 0.5 + 0.5) * 6.0 * max(scale, 0.01);
-  vec2 cell = fract(grid) - 0.5;
-  float d = length(cell);
-  return 1.0 - smoothstep(0.2, 0.38, d);
+float dotsAlpha() {
+  vec2 p = patternUv(6.0);
+  vec2 cell = fract(p) - 0.5;
+  return 1.0 - smoothstep(0.2, 0.38, length(cell));
+}
+
+float samplerAlpha() {
+  vec2 p = patternUv(1.0);
+  return texture(u_texture, fract(p)).a;
 }
 
 void main() {
@@ -114,16 +153,13 @@ void main() {
   }
 
   if (u_textureKind == 1) {
-    alpha *= grainAlpha(v_uv, u_textureScale);
+    alpha *= grainAlpha();
   } else if (u_textureKind == 2) {
-    alpha *= weaveAlpha(v_uv, u_textureScale);
+    alpha *= weaveAlpha();
   } else if (u_textureKind == 3) {
-    alpha *= dotsAlpha(v_uv, u_textureScale);
+    alpha *= dotsAlpha();
   } else if (u_textureKind == 4) {
-    // Tiling sampler for asset-backed textures. Scale > 1 repeats the
-    // pattern inside the stamp, < 1 stretches it.
-    vec2 texUv = fract((v_uv * 0.5 + 0.5) * max(u_textureScale, 0.0001));
-    alpha *= texture(u_texture, texUv).a;
+    alpha *= samplerAlpha();
   }
 
   fragColor = vec4(v_color.rgb, v_color.a * alpha);
