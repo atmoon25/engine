@@ -327,22 +327,16 @@ export const finalizeStrokeOp = (
   const snapshot = ctx.store.getSnapshot()
   const isWet = wetStrokes.has(managed)
   let undoPayload, redoPayload, approxBytes = 0
-  // Watercolor finalize: bake the K-M display output into the layer RGBA8 so
-  // the standard tile-delta undo path works unchanged. Phase 3 will replace
-  // this with a keyframe that preserves wet state between strokes.
+  // Watercolor finalize: leave pigmentA accumulating so subsequent strokes mix
+  // via Kubelka–Munk (yellow + blue → green requires additive K accumulation
+  // across multiple strokes before a single composite pass — baking at the
+  // end of each stroke would freeze stroke 1 into sRGB and stroke 2 would
+  // only mix against that baked reflectance, collapsing the math back toward
+  // paint-over-paint). Tile-delta undo is a no-op for wet strokes in Phase 1;
+  // Phase 3 will replace it with wet-state keyframe undo.
   if (isWet) {
-    if (dirty?.hasAny()) {
-      const bounds = dirty.bounds()!
-      const tiles = tilesForRect(bounds, snapshot.size)
-      undoPayload = buildTileDelta(ctx.renderer, layerId, tiles)
-      ctx.renderer.bakeDryWetLayer?.(layerId)
-      redoPayload = buildTileDelta(ctx.renderer, layerId, tiles)
-      approxBytes = tileDeltaBytes(undoPayload) + tileDeltaBytes(redoPayload)
-    } else {
-      ctx.renderer.bakeDryWetLayer?.(layerId)
-      undoPayload = buildTileDelta(ctx.renderer, layerId, [])
-      redoPayload = buildTileDelta(ctx.renderer, layerId, [])
-    }
+    undoPayload = buildTileDelta(ctx.renderer, layerId, [])
+    redoPayload = buildTileDelta(ctx.renderer, layerId, [])
     ctx.renderer.endWetLayer?.(layerId)
     wetStrokes.delete(managed)
   } else if (dirty?.hasAny()) {

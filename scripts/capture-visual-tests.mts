@@ -42,9 +42,9 @@ const main = async (): Promise<void> => {
     args: ['--use-gl=swiftshader', '--no-sandbox'],
   })
   try {
-    // The grid is ~2500px tall. We size the viewport generously so all rows
+    // The grid grows with new rows; size the viewport generously so all rows
     // are in-viewport and page.screenshot clips don't fall off the bottom.
-    const context = await browser.newContext({ viewport: { width: 1100, height: 2800 } })
+    const context = await browser.newContext({ viewport: { width: 1100, height: 3600 } })
     const page = await context.newPage()
 
     // Surface browser console errors so renderer issues don't hide silently.

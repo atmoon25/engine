@@ -1,10 +1,13 @@
 import {
   createDrawingEngine,
+  createMaterialsModule,
+  createWetSimulationModule,
   documentId,
   type BrushDefinition,
   type BrushDynamicsCurve,
   type BrushSmoothingMode,
   type BrushTextureKind,
+  type ColorRGBA,
   type LayerId,
   type NormalizedInputSample,
 } from '@drawtopia/engine-core'
@@ -36,6 +39,18 @@ type Tile = {
   readonly mutate: TileMutation
   /** Overlay mode: draw an underlay stroke first so composite modes are visible. */
   readonly underlay?: boolean
+  /**
+   * Per-stroke colors — when set (and length > 1), the tile draws one stroke
+   * per color, all overlapping in the same cell. Used to visualize pigment
+   * mixing (yellow + blue → green under K-M).
+   */
+  readonly strokeColors?: readonly ColorRGBA[]
+  /**
+   * Which layer to draw into. Defaults to the shared paint_raster layer;
+   * 'material_raster' routes the stroke into the wet-sim watercolor layer so
+   * the K-M deposit + compositor pipeline runs.
+   */
+  readonly targetLayerKind?: 'paint_raster' | 'material_raster'
 }
 
 type Row = {
@@ -92,7 +107,146 @@ const compose = (
   ...ops: ((d: BrushDefinition) => BrushDefinition)[]
 ) => (d: BrushDefinition): BrushDefinition => ops.reduce((acc, op) => op(acc), d)
 
+// ---- Watercolor family forcing ---------------------------------------------
+// Lets a row reuse whatever the user picked as base preset but stamps a
+// watercolor material tag on it so it routes through the wet-sim pipeline.
+// Pigment preset ids correspond to entries in packages/core/src/materials/
+// pigment-presets.ts; 'custom-rgb' falls back to deriving K/S from the stroke's
+// sRGB color so per-stroke colors still read visually distinct.
+const asWatercolor = (pigmentKS: string) => (d: BrushDefinition): BrushDefinition => ({
+  ...d,
+  // Soften the shape so overlapping strokes blend their K/S rather than show
+  // hard-edged boundaries — the K-M math is the interesting part.
+  shape: { ...d.shape, hardness: 0.35 },
+  composite: { ...(d.composite ?? {}), strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      flow: 0.8, wetness: 0.9, pigmentLoad: 0.75, pigmentDensity: 1.0,
+      dilution: 0.3, bleed: 0.5, edgeDarkening: 0.55, granulation: 0.3,
+      dryingRate: 0.3, backrunStrength: 0.3, rewetting: 0.5,
+      pickup: 0.2, depositRate: 0.7, paperGrainStrength: 0.4,
+      paperTooth: 0.3, pigmentStaining: 0.4,
+      pigmentKS,
+      capillaryRadius: 1.5, surfaceTension: 0.7,
+    },
+  },
+})
+
+// Stroke colors — sRGB. Chosen so yellow + blue K-M mix lands on a green
+// clearly distinct from alpha-blend mud (which trends gray/olive).
+const YELLOW: ColorRGBA = { r: 0.95, g: 0.82, b: 0.08, a: 1 }
+const BLUE: ColorRGBA = { r: 0.08, g: 0.22, b: 0.80, a: 1 }
+const RED: ColorRGBA = { r: 0.85, g: 0.10, b: 0.10, a: 1 }
+
 const ROWS: readonly Row[] = [
+  // ----- Watercolor K-M (Phase 1 proof) -------------------------------------
+  // These rows prove the Kubelka-Munk pigment deposit pipeline is live. Every
+  // tile here targets the wet-sim `material_raster` layer; tiles with multiple
+  // `strokeColors` draw overlapping strokes so the compositor math shows up
+  // as color mixing rather than alpha blending.
+  {
+    section: 'Watercolor K-M',
+    name: 'single-pigment',
+    stroke: 'scurve',
+    override: compose(sized(32), asWatercolor('custom-rgb')),
+    tiles: [
+      { label: 'yellow', strokeColors: [YELLOW], targetLayerKind: 'material_raster', mutate: d => d },
+      { label: 'blue', strokeColors: [BLUE], targetLayerKind: 'material_raster', mutate: d => d },
+      { label: 'red', strokeColors: [RED], targetLayerKind: 'material_raster', mutate: d => d },
+      {
+        label: 'yellow+blue (alpha ref)',
+        strokeColors: [YELLOW, BLUE],
+        // Target the plain paint_raster — same overlapping strokes without
+        // K-M. Expectation: muddy gray/brown, not green.
+        targetLayerKind: 'paint_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'yellow+blue (K-M)',
+        strokeColors: [YELLOW, BLUE],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+    ],
+  },
+  {
+    section: 'Watercolor K-M',
+    name: 'mix-pairs',
+    stroke: 'scurve',
+    override: compose(sized(32), asWatercolor('custom-rgb')),
+    tiles: [
+      {
+        label: 'Y+B → green',
+        strokeColors: [YELLOW, BLUE],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'Y+R → orange',
+        strokeColors: [YELLOW, RED],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'B+R → violet',
+        strokeColors: [BLUE, RED],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'Y+B+R (muddy)',
+        strokeColors: [YELLOW, BLUE, RED],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'Y+B alpha ref',
+        strokeColors: [YELLOW, BLUE],
+        targetLayerKind: 'paint_raster',
+        mutate: d => d,
+      },
+    ],
+  },
+  {
+    section: 'Watercolor K-M',
+    name: 'pigment-presets',
+    stroke: 'scurve',
+    override: sized(32),
+    tiles: [
+      {
+        label: 'ultramarine',
+        strokeColors: [{ r: 0.15, g: 0.2, b: 0.6, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: asWatercolor('ultramarine'),
+      },
+      {
+        label: 'burnt-sienna',
+        strokeColors: [{ r: 0.55, g: 0.25, b: 0.10, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: asWatercolor('burnt-sienna'),
+      },
+      {
+        label: 'phthalo-blue',
+        strokeColors: [{ r: 0.03, g: 0.2, b: 0.48, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: asWatercolor('phthalo-blue'),
+      },
+      {
+        label: 'hansa-yellow',
+        strokeColors: [{ r: 0.95, g: 0.78, b: 0.08, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: asWatercolor('hansa-yellow'),
+      },
+      {
+        label: 'cadmium-red',
+        strokeColors: [{ r: 0.72, g: 0.08, b: 0.06, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: asWatercolor('cadmium-red'),
+      },
+    ],
+  },
+
   // ----- Stamp --------------------------------------------------------------
   // Size: one centered stamp per tile so the difference reads as "tiny dot →
   // fills the cell" rather than a thin line's thickness changing subtly.
@@ -536,8 +690,12 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
   }
 
   const renderer = createWebGLRenderer()
-  const engine = createDrawingEngine({ renderer })
+  const engine = createDrawingEngine({
+    renderer,
+    modules: [createMaterialsModule(), createWetSimulationModule()],
+  })
   let layerId: LayerId | null = null
+  let wetLayerId: LayerId | null = null
   let initialized = false
 
   let basePresetId = workbench.getInitialBrushId()
@@ -574,6 +732,17 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     if (!layer.ok) throw new Error(layer.error.message)
     layerId = layer.value.layerId
     engine.setActiveLayer(layerId)
+    // Second layer for wet-sim rows — Kubelka-Munk deposits go here. Lives
+    // above the paint_raster in the layer order so its display texture shows
+    // on top of the classic-stamp rows when both are drawn.
+    const wetLayer = engine.addLayer({
+      kind: 'material_raster',
+      name: 'wet-tiles',
+      materialFamily: 'watercolor',
+      materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
+    })
+    if (!wetLayer.ok) throw new Error(wetLayer.error.message)
+    wetLayerId = wetLayer.value.layerId
     engine.registerBrushAsset({ ref: 'demo-noise', kind: 'texture', source: buildNoiseTexture() })
     engine.registerBrushAsset({ ref: 'demo-star', kind: 'shape', source: buildStarShape() })
 
@@ -587,11 +756,19 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     const tx = engine.beginTransaction('visual-tests-clear')
     if (!tx.ok) return
     engine.removeLayer(layerId)
+    if (wetLayerId) engine.removeLayer(wetLayerId)
     const re = engine.addLayer({ kind: 'paint_raster', name: 'tiles' })
     if (re.ok) {
       layerId = re.value.layerId
       engine.setActiveLayer(layerId)
     }
+    const wetRe = engine.addLayer({
+      kind: 'material_raster',
+      name: 'wet-tiles',
+      materialFamily: 'watercolor',
+      materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
+    })
+    if (wetRe.ok) wetLayerId = wetRe.value.layerId
     engine.commitTransaction(tx.value.transactionId)
   }
 
@@ -683,23 +860,32 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
         }
 
         const variant = tile.mutate(clone(rowBase))
-        // strokesPerTile > 1 draws N vertically-offset parallel strokes so
-        // per-stroke-varying effects (texture.mapping per-stroke seed) can
-        // be compared against per-stamp effects which stay constant.
-        const strokeCount = row.strokesPerTile ?? 1
+        // Tiles can request multiple colored strokes *overlapping in the same
+        // cell* via `strokeColors` — used to visualize pigment mixing (yellow
+        // + blue → green). Otherwise `strokesPerTile > 1` splits the cell
+        // vertically and draws N identical parallel strokes (used for
+        // per-stroke-seed-varying effects).
+        const overlappingColors =
+          tile.strokeColors && tile.strokeColors.length > 0 ? tile.strokeColors : null
+        const strokeCount = overlappingColors ? overlappingColors.length : (row.strokesPerTile ?? 1)
+        const targetLayerId =
+          tile.targetLayerKind === 'material_raster' && wetLayerId
+            ? wetLayerId
+            : layerId!
         for (let s = 0; s < strokeCount; s++) {
           const sliceH = cell.h / strokeCount
           const strokeCell =
-            strokeCount === 1
+            overlappingColors || strokeCount === 1
               ? cell
               : { x: cell.x, y: cell.y + s * sliceH, w: cell.w, h: sliceH }
+          const strokeColor = overlappingColors ? overlappingColors[s]! : inkColor
           drawStrokeInCell({
             engine,
-            layerId: layerId!,
+            layerId: targetLayerId,
             brush: variant,
             brushIdOverride: `visual-test-${rowIdx}-${c}-${s}`,
             cell: strokeCell,
-            color: inkColor,
+            color: strokeColor,
             strokeShape: rowStroke,
             diag,
             tileTag: `${row.name}[${c}]${strokeCount > 1 ? `/${s}` : ''}`,

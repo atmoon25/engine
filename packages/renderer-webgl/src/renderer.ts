@@ -377,8 +377,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       // deltas), export, and compositor paths treat it like a normal stroke.
       // This collapses wet-on-wet within a stroke but discards wet behavior
       // between strokes. Phase 3 will preserve wet state across strokes via
-      // keyframe-based undo.
-      const paperRgba = { r: 1, g: 1, b: 1, a: 1 }
+      // keyframe-based undo. Paper alpha 0 keeps unpainted pixels transparent.
+      const paperRgba = { r: 1, g: 1, b: 1, a: 0 }
       wetEntry.displayFbo.bind()
       gl.viewport(0, 0, wetEntry.size.width, wetEntry.size.height)
       kmComposite.draw({
@@ -523,7 +523,11 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       let currentBoundFramebuffer: WebGLFramebuffer | null = null as WebGLFramebuffer | null
       const wetSimRef = wetSim
       const kmRef = kmComposite
-      const paperRgba = { r: 1, g: 1, b: 1, a: 1 }
+      // Paper alpha = 0 so the wet layer's display texture is transparent
+      // where no pigment has been deposited — the document background (or
+      // lower layers) shows through. Stacking respects the declared layer
+      // order; the wet-sim layer doesn't get to override that.
+      const paperRgba = { r: 1, g: 1, b: 1, a: 0 }
       const renderWetLayerIfAny = (
         layerId: LayerId,
         substrate: import('./gl/texture.js').Texture2D,
