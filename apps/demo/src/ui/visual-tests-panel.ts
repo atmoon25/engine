@@ -118,7 +118,7 @@ const ROWS: readonly Row[] = [
     override: sized(22),
     // Wider spread — previous low end (0.04, 0.08) produced identical solid
     // ribbons; pushing the top end to 0.55 surfaces the "dotted line" regime.
-    tiles: [0.03, 0.1, 0.22, 0.38, 0.6].map(v => ({
+    tiles: [0.03, 0.12, 0.25, 0.42, 0.65].map(v => ({
       label: v.toFixed(2),
       mutate: d => ({
         ...d,
@@ -174,7 +174,9 @@ const ROWS: readonly Row[] = [
       ...d,
       path: { ...d.path, smoothing: { ...d.path.smoothing, mode: 'ema' as BrushSmoothingMode } },
     })),
-    tiles: [0, 0.25, 0.5, 0.75, 0.95].map(v => ({
+    // Pushed values up the curve — EMA's effect is sub-linear, so 0.25 looked
+    // nearly identical to 0.0; the dramatic flattening only kicks in past ~0.85.
+    tiles: [0, 0.4, 0.65, 0.85, 0.97].map(v => ({
       label: v.toFixed(2),
       mutate: d => ({
         ...d,
@@ -257,7 +259,9 @@ const ROWS: readonly Row[] = [
     name: 'scale',
     stroke: 'single-stamp',
     override: compose(sized(80), hardness(0.9), withCustomTexture),
-    tiles: [0.3, 0.75, 1.5, 3.0, 6.0].map(v => ({
+    // Capped at 3.0 — the demo-noise texture is 128×128 so scales above ~3 are
+    // oversampled and visually saturate to the same fine-noise look.
+    tiles: [0.25, 0.6, 1.2, 2.0, 3.0].map(v => ({
       label: v.toFixed(2),
       mutate: d => withTextureScale(d, v),
     })),
@@ -574,17 +578,20 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
         const cell = { x: tx, y, w: TILE_W - 6, h: TILE_H }
 
         if (tile.underlay) {
-          // Underlay is drawn with the unmutated base preset in a warm color so
-          // the overlaid stroke's blend mode reads clearly.
+          // Underlay must be visibly wider than the variant so destination-out
+          // leaves a halo (and so multiply / screen have surrounding underlay
+          // to read against). Use rowBase (so underlay matches the variant's
+          // size override) then bump thickness to 2.0× — large enough to
+          // survive the variant's soft-edge falloff.
           drawStrokeInCell({
             engine,
             layerId: layerId!,
-            brush: base,
+            brush: rowBase,
             brushIdOverride: `visual-test-underlay-${rowIdx}-${c}`,
             cell,
             color: underlayColor,
             strokeShape: 'straight',
-            thicknessScale: 1.3,
+            thicknessScale: 2.0,
             diag,
             tileTag: `u${rowIdx}.${c}`,
           })

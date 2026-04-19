@@ -1,0 +1,203 @@
+# Visual Tests — Expected Behavior Spec
+
+For each row in the Visual Tests grid, this document states what the rendered
+output **should** look like if the property is working correctly. Use this to
+turn "is this output good?" into "does this output match the spec?".
+
+When tuning thresholds, the goal is for each row's 5 tiles to match its
+expectation block below. If the renderer can't satisfy the expectation
+(genuine engine limitation, not a tuning problem), the row is flagged
+**RENDERER LIMITATION** and the spec describes what we'd see *if* the
+engine implemented it.
+
+The reference preset for tuning is **Pencil**. Other presets should still
+show the same qualitative progression, possibly compressed by their base
+opacity / spacing characteristics.
+
+---
+
+## Stamp section
+
+### `00 stamp/size` — values `4, 12, 24, 48, 80px`
+A single circular stamp per tile.
+- Tile 1: a tiny dot, ~4px diameter (barely visible).
+- Tile 5: a large filled disk, ~80px (fills most of the cell vertically).
+- Diameter increases monotonically left-to-right.
+- Each step approximately doubles in area (since size doubles ~).
+
+### `01 stamp/opacity` — values `0.1, 0.3, 0.5, 0.75, 1.0`
+A single ~60px stamp per tile, all the same diameter.
+- Tile 1 (10%): a faint ghost.
+- Tile 5 (100%): solid dark gray (matches ink color).
+- Opacity increases monotonically; each step is perceptually distinct.
+
+---
+
+## Path section
+
+### `02 path/spacing.base` — values `0.03, 0.12, 0.25, 0.42, 0.65`
+A horizontal straight stroke at constant pressure with size=22.
+- Tile 1 (0.03): solid continuous ribbon, no visible stamp boundaries.
+- Tile 3 (0.22): scalloping appears, each stamp distinguishable.
+- Tile 5 (0.60): clearly separated discs (dotted line).
+- The number of visible stamps decreases monotonically.
+
+### `03 path/spacing.minDistance` — values `0, 6, 16, 32, 64px`
+Same straight stroke + size=22.
+- Tile 1 (0px): identical to spacing.base baseline — minDistance has no effect.
+- Tile 5 (64px): only 1–2 stamps in the cell — minDistance forces a larger gap than the cell can accommodate.
+- Stamp count decreases monotonically.
+
+### `04 path/smoothing.mode` — values `none, ema, catmull, bezier, hybrid`
+A jagged triangle-wave path (~5 zigzags across the cell) at size=10. Smoothing amount forced to 0.85 in the override.
+- Tile 1 (none): preserves the sharp triangle-wave zigzag exactly.
+- Tile 2 (ema): heavily smoothed — sweeping curves, corners gone.
+- Tile 3 (catmull), Tile 4 (bezier), Tile 5 (hybrid): with 70-sample input that already passes through every corner, these interpolation-based modes have nothing to fill in between widely-spaced control points and so reproduce the path almost exactly — they will visually match `none`. **Known limitation of this test path; not a renderer bug.** Fully distinguishing these modes would require a sparse-control-point input pattern (~6 points instead of 70).
+- The reliable assertion this row makes: `ema` smooths visibly; everything else preserves the input. That's the signal we depend on for catching a regression in EMA.
+
+### `05 path/smoothing.amount` — values `0, 0.4, 0.65, 0.85, 0.97`
+Same jagged path, mode forced to EMA, size=10.
+- Tile 1 (0.0): zigzag unchanged.
+- Tile 5 (0.95): nearly straight horizontal line.
+- Smoothing increases monotonically; each step visibly tames more of the zigzag.
+
+---
+
+## Shape section
+
+### `06 shape/hardness` — values `0, 0.25, 0.5, 0.75, 1.0`
+A single ~70px stamp per tile.
+- Tile 1 (0.0): soft radial gradient — dark center fading smoothly to transparent edge (no clear boundary).
+- Tile 5 (1.0): sharp-edged disk — uniform dark with a crisp circular boundary.
+- Falloff softness decreases monotonically.
+
+### `07 shape/aspectRatio` — **RENDERER LIMITATION**
+Spec: each tile would show a horizontally-squished ellipse. Tile 1 (0.2) would be a thin horizontal bar; Tile 5 (1.0) a circle.
+**Actual:** all tiles are circles. The stamp vertex shader (`STAMP_VERT` in `packages/renderer-webgl/src/shaders/sources.ts`) only consumes `a_size` and `a_rotation`; aspectRatio never reaches the GPU. Row label flagged `(renderer stub)`.
+
+### `08 shape/rotation` — **RENDERER LIMITATION (transitive)**
+Spec: rotating a non-circular stamp (aspectRatio < 1) would tilt it visibly; tiles span −90°..+90°.
+**Actual:** stamps are forced circular by the aspectRatio limitation, so rotation has no visible effect. Row label flagged `(needs aspect)`.
+
+---
+
+## Texture section
+
+### `09 texture/kind` — values `none, grain, weave, dots, custom`
+A single ~80px hard-edged stamp per tile.
+- Tile 1 (none): solid uniform stamp.
+- Tile 2–4 (grain/weave/dots): **RENDERER STUBS** — should show distinct procedural patterns but currently render identically to `none`. The stamp shader only samples a texture when `assetRef` is set (`u_useTexture` flag), and procedural kinds without `assetRef` skip the sampler entirely. Labels flagged `(stub)`.
+- Tile 5 (custom): noise texture is sampled and modulates the stamp's alpha — visibly speckled.
+
+### `10 texture/scale` — values `0.25, 0.6, 1.2, 2.0, 3.0`
+Single ~80px hard-edged stamp + custom demo-noise texture.
+- Tile 1 (0.3): coarse, large-grain noise.
+- Tile 5 (6.0): very fine, dense noise.
+- Pattern frequency increases monotonically. (The stamp shader uses `texUv = fract((v_uv*0.5+0.5) * scale)` so larger scale = more pattern repeats per stamp.)
+
+---
+
+## Dynamics section
+
+### `11 dynamics/pressure→size` — values `0, 0.25, 0.5, 0.75, 1.0`
+S-curve path with pressure ramping `0.2 → 1.0 → 0.2`. Stamp size override 22.
+- Tile 1 (0.0): uniform thickness — pressure is ignored.
+- Tile 5 (1.0): pronounced narrow-thick-narrow profile — thinning at both ends where pressure is lowest.
+- Tapering at the stroke ends increases monotonically.
+
+### `12 dynamics/pressure→opacity` — values `0, 0.25, 0.5, 0.75, 1.0`
+S-curve, size=20, wide spacing, strokeOpacity=1.
+- Tile 1 (0.0): all stamps uniformly opaque.
+- Tile 5 (1.0): end stamps (low pressure) nearly transparent; middle stamps fully opaque.
+- Per-stamp alpha variation increases monotonically.
+
+### `13 dynamics/tilt-x→rotation` — **RENDERER LIMITATION**
+Same root cause as `08 shape/rotation`. Spec: with tilt-x→rotation curve enabled, stamps rotate proportional to tilt. **Actual:** invisible because stamps are circular. Label flagged `(needs aspect)`.
+
+### `14 dynamics/jitter.position` — values `0, 0.25, 0.5, 1.0, 2.0`
+Straight stroke + size=14.
+- Tile 1 (0.0): perfectly clean horizontal ribbon.
+- Tile 5 (2.0): visibly fuzzy edges; stamps scatter perpendicular to the path.
+- Edge roughness / scatter radius increases monotonically.
+
+### `15 dynamics/jitter.size` — values `0, 0.25, 0.5, 0.75, 1.0`
+Straight stroke + size=18.
+- Tile 1 (0.0): uniform-thickness ribbon.
+- Tile 5 (1.0): individual stamps clearly different sizes — the ribbon edge bumps in and out.
+- Size variance increases monotonically.
+
+### `16 dynamics/jitter.opacity` — values `0, 0.25, 0.5, 0.75, 1.0`
+Straight stroke, size=18, wide spacing (so individual stamps are visible).
+- Tile 1 (0.0): all stamps the same dark gray.
+- Tile 5 (1.0): some stamps nearly transparent, some dark; clear per-stamp opacity differences.
+- Per-stamp alpha variance increases monotonically.
+
+### `17 dynamics/jitter.rotation` — **RENDERER LIMITATION**
+Same root cause. Spec: random rotations would scatter stamp orientations. **Actual:** invisible; circles. Label flagged `(needs aspect)`.
+
+---
+
+## Composite section
+
+### `18 composite/strokeOpacity` — values `0.1, 0.3, 0.5, 0.75, 1.0`
+S-curve, size=16. The stroke's whole-pass alpha multiplier.
+- Tile 1 (0.1): barely visible faint stroke.
+- Tile 5 (1.0): solid dark stroke.
+- Opacity increases monotonically.
+
+### `19 composite/blendMode` — values `source-over, multiply, screen, overlay (stub), destination-out`
+Each tile draws a thicker warm-orange underlay, then a darker variant stroke on top using the named blend mode.
+- Tile 1 (source-over): dark variant covers the underlay completely along its path; orange visible only where the underlay extends past the variant.
+- Tile 2 (multiply): dark × orange = dark brown along the stroke path.
+- Tile 3 (screen): dark stroke screened against orange ≈ orange (screen with near-black is identity), so the stroke region appears similar to the underlay color.
+- Tile 4 (overlay): **RENDERER STUB** — the composite program's blend-mode switch (`packages/renderer-webgl/src/programs/composite-program.ts:setBlendForMode`) has no `overlay` case, so it falls through to `normal`. Should look identical to source-over. Label flagged `(stub)`.
+- Tile 5 (destination-out): the variant erases the underlay where they overlap; the underlay's halo (where it extends past the variant) remains visible.
+
+---
+
+## Cross-preset check
+
+Switch the base preset dropdown through Pencil → Marker → Acrylic Round →
+Acrylic Flat → Watercolor Soft → Watercolor Wash. **Every row should still
+show the same qualitative progression** (e.g. opacity tiles still go faint
+→ dark; smoothing.amount still goes jagged → smooth). Some presets dampen
+overall (Watercolor Wash has `strokeOpacity: 0.35`, so everything is
+faint), but the *spread within each row* should remain readable.
+
+---
+
+## Evaluation results — Pencil capture
+
+Last evaluated against `screenshots/visual-tests/preset-pencil/` after
+the threshold-tuning pass. Re-run `pnpm capture:visual-tests` to refresh
+and re-check this table.
+
+| # | Row | Status | Notes |
+|---|-----|--------|-------|
+| 00 | stamp/size | ✅ PASS | Tiny dot → big disk; areas roughly geometric. |
+| 01 | stamp/opacity | ✅ PASS | Even perceptual steps from faint to solid. |
+| 02 | path/spacing.base | ✅ PASS | Solid → scalloped → discrete dots; tile 1 vs 2 now clearly differ after pushing 0.10 → 0.12. |
+| 03 | path/spacing.minDistance | ✅ PASS | Solid → ribbon-of-discs → 1-2 stamps. |
+| 04 | path/smoothing.mode | ⚠️ PARTIAL | EMA visibly smooths; catmull/bezier/hybrid are indistinguishable from `none` on a dense triangle-wave input — see row spec for known limitation. |
+| 05 | path/smoothing.amount | ✅ PASS | Sharp zigzag → nearly straight; pushed values up the curve so each step matters. |
+| 06 | shape/hardness | ✅ PASS | Soft halo → crisp disk. |
+| 07 | shape/aspectRatio | 🚫 RENDERER STUB | All circles. Stamp shader doesn't consume aspectRatio — labelled. |
+| 08 | shape/rotation | 🚫 RENDERER STUB | Transitive on aspectRatio — labelled. |
+| 09 | texture/kind | 🚫 PARTIAL STUB | none + custom render correctly; grain/weave/dots are stubs labelled `(stub)`. |
+| 10 | texture/scale | ✅ PASS | Coarse → fine; capped at 3.0 since the demo-noise texture is 128px. |
+| 11 | dynamics/pressure→size | ✅ PASS | Uniform → narrow-thick-narrow taper. |
+| 12 | dynamics/pressure→opacity | ✅ PASS | End stamps progressively fade as influence rises. |
+| 13 | dynamics/tilt-x→rotation | 🚫 RENDERER STUB | Needs aspectRatio support — labelled. |
+| 14 | dynamics/jitter.position | ✅ PASS | Clean line → fuzzy edges. |
+| 15 | dynamics/jitter.size | ✅ PASS | Uniform → bumpy-ribbon. |
+| 16 | dynamics/jitter.opacity | ✅ PASS | Uniform stamps → mixed opaque + transparent stamps. |
+| 17 | dynamics/jitter.rotation | 🚫 RENDERER STUB | Needs aspectRatio support — labelled. |
+| 18 | composite/strokeOpacity | ✅ PASS | Faint → solid stroke. |
+| 19 | composite/blendMode | ✅ PASS | source-over covers, multiply darkens, screen lightens, overlay falls through to source-over (labelled stub), destination-out cuts a hole through the underlay's halo. |
+
+**Summary:** 14 / 20 PASS, 1 PARTIAL (smoothing.mode — known limitation),
+5 RENDERER STUBS (aspectRatio + everything that depends on it, plus the
+procedural texture kinds and `overlay` blend mode). Stubs are honest
+labels, not failures — they tell us what the engine doesn't implement
+yet, which is itself a useful signal for where to invest renderer work
+next.
