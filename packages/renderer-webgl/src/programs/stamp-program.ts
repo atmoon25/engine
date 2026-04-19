@@ -1,4 +1,4 @@
-import type { BrushTextureKind, StampCommand } from '@drawtopia/engine-core'
+import type { BrushShapeKind, BrushTextureKind, StampCommand } from '@drawtopia/engine-core'
 import { GLProgram } from '../gl/program.js'
 import { STAMP_FRAG, STAMP_VERT } from '../shaders/sources.js'
 import { createStaticBuffer, createStreamBuffer, uploadBuffer } from '../gl/buffer.js'
@@ -18,9 +18,21 @@ const FLOATS_PER_INSTANCE = 9 // pos.xy(2) + size(1) + rotation(1) + aspect(1) +
 export type StampDrawOptions = {
   readonly documentSize: { width: number; height: number }
   readonly hardness: number
+  readonly shapeKind?: BrushShapeKind
   readonly texture?: Texture2D | null
   readonly textureScale?: number
   readonly textureKind?: BrushTextureKind
+}
+
+// Maps the declarative BrushShapeKind to the shader's u_shapeKind enum.
+// Kept in sync with STAMP_FRAG: 0 soft-circle, 1 circle, 2 rectangle,
+// 3 ring, 4 custom (asset stub — renders as soft-circle until Phase 4).
+const shapeKindToInt = (kind: BrushShapeKind | undefined): number => {
+  if (kind === 'circle') return 1
+  if (kind === 'rectangle') return 2
+  if (kind === 'ring') return 3
+  if (kind === 'custom') return 4
+  return 0 // 'soft-circle' or unspecified
 }
 
 // Maps the declarative BrushTextureKind to the shader's u_textureKind enum.
@@ -115,6 +127,7 @@ export const createStampProgram = (gl: WebGL2RenderingContext): StampProgram => 
     uploadBuffer(gl, instanceBuf, data.subarray(0, stamps.length * FLOATS_PER_INSTANCE))
     gl.uniform2f(program.uniform('u_documentSize'), options.documentSize.width, options.documentSize.height)
     gl.uniform1f(program.uniform('u_hardness'), options.hardness)
+    gl.uniform1i(program.uniform('u_shapeKind'), shapeKindToInt(options.shapeKind))
     gl.uniform1i(
       program.uniform('u_textureKind'),
       textureKindToInt(options.textureKind, !!options.texture),

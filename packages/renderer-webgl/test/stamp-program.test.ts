@@ -30,4 +30,14 @@ describe('shader sources', () => {
     expect(STAMP_FRAG).toContain('weaveAlpha')
     expect(STAMP_FRAG).toContain('dotsAlpha')
   })
+
+  it('stamp fragment shader implements non-default shape kinds', () => {
+    // Shape enum must stay in sync with shapeKindToInt in stamp-program.ts.
+    // 0=soft-circle (default, no branch), 1=circle, 2=rectangle, 3=ring,
+    // 4=custom (stub — falls through to soft-circle branch).
+    expect(STAMP_FRAG).toContain('u_shapeKind')
+    expect(STAMP_FRAG).toContain('u_shapeKind == 1')
+    expect(STAMP_FRAG).toContain('u_shapeKind == 2')
+    expect(STAMP_FRAG).toContain('u_shapeKind == 3')
+  })
 })

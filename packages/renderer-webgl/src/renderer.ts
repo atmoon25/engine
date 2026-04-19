@@ -274,11 +274,13 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       const texture = activeTextureRef && brushTextures ? brushTextures.get(activeTextureRef) : null
       const textureScale = activeConfig?.brush.texture?.scale ?? 1
       const textureKind = activeConfig?.brush.texture?.kind
+      const shapeKind = activeConfig?.brush.shape.kind
       stamp.draw(stamps, {
         documentSize: snapshot.size,
         hardness: activeConfig?.brush.shape.hardness ?? 0.4,
         texture,
         textureScale,
+        ...(shapeKind !== undefined ? { shapeKind } : {}),
         ...(textureKind !== undefined ? { textureKind } : {}),
       })
     },

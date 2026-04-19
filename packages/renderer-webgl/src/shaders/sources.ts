@@ -39,6 +39,9 @@ precision highp float;
 in vec2 v_uv;
 in vec4 v_color;
 
+// u_shapeKind enum: 0 soft-circle (default), 1 circle (hard), 2 rectangle,
+// 3 ring, 4 custom (asset path — Phase 4; falls back to soft-circle for now).
+uniform int u_shapeKind;
 // u_textureKind enum: 0 none, 1 grain, 2 weave, 3 dots, 4 sampler (asset)
 uniform int u_textureKind;
 uniform float u_hardness;
@@ -79,10 +82,36 @@ float dotsAlpha(vec2 uv, float scale) {
 }
 
 void main() {
-  float r = length(v_uv);
-  if (r > 1.0) discard;
+  // edgeDistance normalises (center=0, shape boundary=1) so hardness and
+  // falloff math are shape-agnostic. Discard everything past the boundary
+  // so the quad's corner fragments don't leak outside circular shapes.
+  float edgeDistance;
+  if (u_shapeKind == 2) {
+    // Rectangle: Chebyshev distance — quad corners stay inside the shape.
+    vec2 ab = abs(v_uv);
+    edgeDistance = max(ab.x, ab.y);
+  } else {
+    // soft-circle, circle, ring, custom-stub: Euclidean distance.
+    edgeDistance = length(v_uv);
+  }
+  if (edgeDistance > 1.0) discard;
+
   float inner = clamp(u_hardness, 0.0, 1.0);
-  float alpha = 1.0 - smoothstep(inner, 1.0, r);
+  float alpha;
+  if (u_shapeKind == 1) {
+    // Circle (hard edge) — ignore hardness for the silhouette; caller can
+    // still get a soft circle by picking soft-circle kind.
+    alpha = 1.0;
+  } else if (u_shapeKind == 3) {
+    // Ring: visible annulus from r=hardness to r=1 with softened edges.
+    // Fade in at the inner edge, fade out at the outer edge.
+    alpha = smoothstep(inner - 0.05, inner + 0.05, edgeDistance)
+          - smoothstep(0.95, 1.0, edgeDistance);
+  } else {
+    // soft-circle (default), rectangle, custom-stub: hardness controls the
+    // fall-off from solid interior to the boundary.
+    alpha = 1.0 - smoothstep(inner, 1.0, edgeDistance);
+  }
 
   if (u_textureKind == 1) {
     alpha *= grainAlpha(v_uv, u_textureScale);

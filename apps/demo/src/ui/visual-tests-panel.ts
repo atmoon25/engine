@@ -189,8 +189,29 @@ const ROWS: readonly Row[] = [
   },
 
   // ----- Shape --------------------------------------------------------------
-  // Big single stamp so the falloff gradient is readable from the soft edge
-  // of a 0-hardness stamp to the crisp disk of 1.0.
+  // Kind: one big stamp per tile covering each built-in silhouette. Hardness
+  // fixed at 0.85 so the differences are about shape, not edge softness.
+  // 'custom' is a Phase-4 stub; renders as soft-circle until asset shapes ship.
+  {
+    section: 'Shape',
+    name: 'kind',
+    stroke: 'single-stamp',
+    override: compose(sized(70), hardness(0.85)),
+    tiles: (
+      [
+        { kind: 'soft-circle', label: 'soft-circle' },
+        { kind: 'circle', label: 'circle' },
+        { kind: 'rectangle', label: 'rectangle' },
+        { kind: 'ring', label: 'ring' },
+        { kind: 'custom', label: 'custom (stub)' },
+      ] as const
+    ).map(({ kind, label }) => ({
+      label,
+      mutate: (d: BrushDefinition) => ({ ...d, shape: { ...d.shape, kind } }),
+    })),
+  },
+  // Hardness: big single stamp so the falloff gradient is readable from the
+  // soft edge of a 0-hardness stamp to the crisp disk of 1.0.
   {
     section: 'Shape',
     name: 'hardness',
