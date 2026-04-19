@@ -53,21 +53,20 @@ const created = engine.createDocument({
 })
 if (!created.ok) throw new Error(created.error.message)
 
-const layerRes = engine.addLayer({ kind: 'paint_raster', name: 'Layer 1' })
-if (!layerRes.ok) throw new Error(layerRes.error.message)
-engine.setActiveLayer(layerRes.value.layerId)
-
-// Second layer set up for wet-paint simulation. Watercolor presets that draw
-// here use the K-M deposit pipeline; other brushes still work via the classic
-// stamp path (layer kind accepts both, stroke-ops branches on brush+layer
-// family together).
-const wetLayerRes = engine.addLayer({
+// The default layer is a watercolor material_raster so every brush family
+// "just works" without layer-switching. Watercolor brushes trigger the K-M
+// wet pipeline (pigment mixing, later phases add diffusion/drying); all
+// other brushes (pencil, marker, acrylic, eraser) render classic stamps
+// straight into the layer RGBA8 — stroke-ops branches on brush AND layer
+// family together, so a pencil on a watercolor layer behaves like a pencil.
+const layerRes = engine.addLayer({
   kind: 'material_raster',
-  name: 'Watercolor',
+  name: 'Layer 1',
   materialFamily: 'watercolor',
   materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
 })
-if (!wetLayerRes.ok) throw new Error(wetLayerRes.error.message)
+if (!layerRes.ok) throw new Error(layerRes.error.message)
+engine.setActiveLayer(layerRes.value.layerId)
 
 const palette = wireColorPalette()
 const toolbar = wireBrushToolbar({ engine, workbench })
