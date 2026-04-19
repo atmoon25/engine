@@ -210,8 +210,15 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     },
 
     attachDocument(s) {
+      // Guard against use before initialize(), but tolerate the context-lost
+      // window where gl is temporarily null. Non-rendering document ops
+      // (setLayerVisible, reorderLayer, undo/redo paths that end in
+      // emitChanged → attachDocument) must not throw between a
+      // webglcontextlost event and its restore. The snapshot we store here
+      // is picked up by rebuildGpuResources on restore to re-ensure the
+      // active surface.
+      if (!canvas) throw new Error('WebGL renderer not initialized')
       snapshot = s
-      requireGL()
       active?.ensure(s.size)
     },
     detachDocument() {
