@@ -393,6 +393,31 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       // coverage transition zones, the K-M compositor's alpha curve
       // amplified the per-stamp pattern into visible interior mottling.
       const hardness = activeConfig?.brush.shape.hardness ?? 0.55
+
+      // Phase 4 — snapshot pigmentA → pigmentB before the deposit batch so
+      // the shader can sample "what was there a moment ago" without
+      // feedback. Binding pigmentA as both sampler and render target is
+      // undefined behaviour; the pre-batch copy gives every stamp a
+      // stable view of the stroke's prior deposits to blend pickup K
+      // against. Same-format float copy via blitFramebuffer.
+      if (params.pickup > 0.001) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, entry.pigmentAFbo.handle)
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, entry.pigmentBFbo.handle)
+        gl.blitFramebuffer(
+          0, 0, entry.size.width, entry.size.height,
+          0, 0, entry.size.width, entry.size.height,
+          gl.COLOR_BUFFER_BIT, gl.NEAREST,
+        )
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
+      }
+
+      // Rewetting reads the layer's existing RGBA8 — dry pigment the brush
+      // can lift back into the wet simulation. Null when rewetting is off
+      // so the shader's substrate branch short-circuits.
+      const layerEntry = layers?.get(layerId)
+      const substrate = params.rewetting > 0.001 && layerEntry ? layerEntry.texture : null
+
       entry.pigmentAFbo.bind()
       gl.viewport(0, 0, entry.size.width, entry.size.height)
       wetDeposit.draw(splats, {
@@ -401,6 +426,11 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         paperTexture: paperTexture ?? null,
         paperScale: params.paperScale,
         paperGrainStrength: params.paperGrainStrength,
+        previousPigment: params.pickup > 0.001 ? entry.pigmentB : null,
+        substrate,
+        pickup: params.pickup,
+        rewetting: params.rewetting,
+        pigmentStaining: params.pigmentStaining,
       })
       // Seed wetMap from the just-deposited pigment so diffusion has
       // somewhere to spread from. The seed program uses a MAX blend so

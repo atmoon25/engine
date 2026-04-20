@@ -62,16 +62,36 @@ in vec2 v_docPos;
 in vec4 v_km;
 
 uniform float u_hardness;
+uniform vec2 u_documentSize;
 // Paper height-map. Sampled in doc-space with REPEAT wrap so the grain sits
 // on the canvas rather than following each stamp. Only .r is used.
 uniform sampler2D u_paperTexture;
 uniform int u_paperReady;       // 0 = no paper bound, 1 = sample u_paperTexture
 uniform float u_paperScale;     // frequency multiplier (layer materialParams)
 uniform float u_paperGrainStrength; // 0 = no grain, 1 = full paper modulation
+// Phase 4: previous-batch pigmentA snapshot for brush pickup. The renderer
+// blits pigmentA → pigmentB before the draw so we can sample the state a
+// moment earlier without feedback. Under a stamp that passes over prior
+// wet pigment, the stamp's effective K drifts toward the sampled pigment's
+// K_eff — the brush "picks up" paint as it moves.
+uniform sampler2D u_previousPigment;
+// Layer RGBA8 (premultiplied) — dry pigment the brush can rewet + lift.
+uniform sampler2D u_substrate;
+uniform float u_pickup;          // 0..1 — how much wet pigment under stamp gets absorbed into this deposit
+uniform float u_rewetting;       // 0..1 — how much dry substrate gets lifted back into the wet stroke
+uniform float u_pigmentStaining; // 0..1 — resistance to being picked up (high = phthalo, stays put)
 
 ${PAPER_PITCH_SOURCE}
 
 out vec4 fragColor;
+
+float srgbToLinearChan(float c) {
+  return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+
+vec3 linRgb3(vec3 c) {
+  return vec3(srgbToLinearChan(c.r), srgbToLinearChan(c.g), srgbToLinearChan(c.b));
+}
 
 void main() {
   float d = length(v_uv);
@@ -92,10 +112,56 @@ void main() {
     paper = mix(1.0, h, clamp(u_paperGrainStrength, 0.0, 1.0));
   }
 
-  // v_km carries (Kr, Kg, Kb, mass). Multiply the whole tuple by coverage ×
-  // paper factor so shader output per fragment is (c·K·paper, c·paper).
-  // Additive blend sums across stamps → compositor reconstructs K_eff = rgb/a.
-  fragColor = v_km * (coverage * paper);
+  // Stamp's own K (pre-multiplied by mass in v_km.rgb; un-premultiply to
+  // get the bare K triplet so we can mix it with environmental pickup).
+  float stampMass = max(v_km.a, 1e-4);
+  vec3 stampK = v_km.rgb / stampMass;
+
+  // Pickup: sample previous-batch pigmentA at this fragment's doc position.
+  // If wet pigment exists there, blend our K toward it scaled by u_pickup,
+  // resisted by u_pigmentStaining (phthalo stains, cobalt lifts). The
+  // effective K stays within the combined range — no geometric explosion.
+  vec3 effectiveK = stampK;
+  if (u_pickup > 0.001) {
+    // pigmentA/pigmentB are stored with GL's y-up convention (the wet-deposit
+    // vertex shader flips NDC.y before writing), so sampling at the raw
+    // doc-space UV lands on the wrong row. Flip Y here so pickup samples
+    // the same pixel the stamp is about to deposit into.
+    vec2 uv = vec2(v_docPos.x / u_documentSize.x, 1.0 - v_docPos.y / u_documentSize.y);
+    vec4 prev = texture(u_previousPigment, uv);
+    if (prev.a > 0.01) {
+      vec3 prevK = prev.rgb / prev.a;
+      float w = clamp(u_pickup * (1.0 - u_pigmentStaining), 0.0, 1.0);
+      effectiveK = mix(stampK, prevK, w);
+    }
+  }
+
+  // Rewetting: sample the dry substrate (layer RGBA8). If it's non-empty,
+  // un-premultiply, linearise, and back-solve single-constant K-M
+  // (K = (1 - R)^2 / 2R) to recover the dry pigment's absorption. Blend
+  // into the stamp's K by u_rewetting × (1 - staining) so stained
+  // pigments resist being lifted by a passing wet brush.
+  if (u_rewetting > 0.001) {
+    // pigmentA/pigmentB are stored with GL's y-up convention (the wet-deposit
+    // vertex shader flips NDC.y before writing), so sampling at the raw
+    // doc-space UV lands on the wrong row. Flip Y here so pickup samples
+    // the same pixel the stamp is about to deposit into.
+    vec2 uv = vec2(v_docPos.x / u_documentSize.x, 1.0 - v_docPos.y / u_documentSize.y);
+    vec4 sub = texture(u_substrate, uv);
+    if (sub.a > 0.01) {
+      vec3 subRgb = sub.rgb / sub.a;                        // un-premul
+      vec3 subLin = linRgb3(clamp(subRgb, vec3(0.001), vec3(0.999)));
+      vec3 subK = (1.0 - subLin) * (1.0 - subLin) / (2.0 * subLin);
+      float w = clamp(u_rewetting * (1.0 - u_pigmentStaining), 0.0, 1.0);
+      effectiveK = mix(effectiveK, subK, w);
+    }
+  }
+
+  // Re-premultiply by mass and apply shape coverage + paper modulation.
+  // Additive blend in the draw call accumulates across stamps exactly as
+  // before; this pass just swapped "stamp K" for "brush-aware K".
+  float outMass = stampMass * coverage * paper;
+  fragColor = vec4(effectiveK * outMass, outMass);
 }
 `
 

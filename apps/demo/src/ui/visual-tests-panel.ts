@@ -62,6 +62,16 @@ type Tile = {
    * t=0, t=5, t=15, ... ticks side by side.
    */
   readonly tickCount?: number
+  /**
+   * When the tile has multiple `strokeColors`, bake each stroke into the
+   * layer RGBA8 (and clear wet state) between strokes. Lets a tile
+   * demonstrate rewetting: stroke 0 deposits + dries, stroke 1 (with
+   * rewetting > 0) then samples the dry substrate and lifts pigment
+   * back into the wet simulation. Without this, strokes live in the
+   * same wet-sim state and the second stroke sees wet pigment via
+   * pickup instead of dry pigment via rewetting.
+   */
+  readonly bakeBetweenColors?: boolean
 }
 
 type Row = {
@@ -496,6 +506,93 @@ const ROWS: readonly Row[] = [
       targetLayerKind: 'material_raster' as const,
       mutate: d => d,
       tickCount: t,
+    })),
+  },
+
+  // ----- Wet-Interactions (Phase 4) -----------------------------------------
+  // Each tile draws two overlapping strokes. The second stroke samples the
+  // first via the deposit shader's pickup path (pigmentA snapshot) or
+  // rewetting path (dry substrate after a bake-between). Sweeping pickup /
+  // staining / rewetting shows the brush "absorbing" the underlay colour
+  // or lifting dry pigment back into the wet simulation.
+  {
+    section: 'Wet-Interactions',
+    name: 'pickup',
+    stroke: 'straight',
+    override: compose(sized(30), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      // Staining off so pickup param is the only thing resisting
+      // absorption. Pigment load moderate so the second stroke's
+      // effective K shows clearly against the yellow underlay.
+      withWatercolorParam('pigmentStaining', 0),
+      withWatercolorParam('pigmentLoad', 0.5),
+      withWatercolorParam('flow', 0.6)),
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      // Yellow underlay stroke then blue over. As pickup rises, the
+      // blue stroke samples the yellow pigmentA at each stamp and its
+      // deposited K drifts toward yellow → the "blue" stroke reads
+      // progressively yellower / greener / muddier.
+      strokeColors: [
+        { r: 0.92, g: 0.78, b: 0.15, a: 1 },
+        { r: 0.15, g: 0.30, b: 0.70, a: 1 },
+      ],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('pickup', v),
+    })),
+  },
+  {
+    section: 'Wet-Interactions',
+    name: 'staining',
+    stroke: 'straight',
+    // Pickup fixed high so the second stroke would fully absorb the
+    // first — the staining sweep shows how much the underlay RESISTS
+    // being picked up. Low staining = cobalt, brush lifts it; high
+    // staining = phthalo, brush slides over without picking up.
+    override: compose(sized(30), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pickup', 0.9),
+      withWatercolorParam('pigmentLoad', 0.5),
+      withWatercolorParam('flow', 0.6)),
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      strokeColors: [
+        { r: 0.55, g: 0.20, b: 0.15, a: 1 },
+        { r: 0.15, g: 0.35, b: 0.70, a: 1 },
+      ],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('pigmentStaining', v),
+    })),
+  },
+  {
+    section: 'Wet-Interactions',
+    name: 'rewetting',
+    stroke: 'straight',
+    // Stroke 0 dries into the layer (bake-between), stroke 1 passes
+    // over with rewetting. At 0 the wet brush ignores dry pigment; at
+    // 1 it lifts the dried substrate's K back into the wet deposit so
+    // the second stroke looks like a softened version of the first.
+    override: compose(sized(30), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pickup', 0),
+      withWatercolorParam('pigmentStaining', 0),
+      withWatercolorParam('pigmentLoad', 0.4),
+      withWatercolorParam('flow', 0.55)),
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      // Orange underlay (dried), then very pale blue top-stroke.
+      // With rewetting, the pale blue drifts toward orange — the
+      // brush is "dragging" the dried pigment upward into its wet bed.
+      strokeColors: [
+        { r: 0.85, g: 0.45, b: 0.10, a: 1 },
+        { r: 0.55, g: 0.70, b: 0.85, a: 1 },
+      ],
+      targetLayerKind: 'material_raster' as const,
+      bakeBetweenColors: true,
+      mutate: withWatercolorParam('rewetting', v),
     })),
   },
 
@@ -1187,6 +1284,21 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
             diag,
             tileTag: `${row.name}[${c}]${strokeCount > 1 ? `/${s}` : ''}`,
           })
+          // Bake between strokes within the same tile when requested —
+          // lets a tile set up a dry substrate with stroke 0 and then
+          // probe it with stroke 1 (rewetting). Skip the bake after the
+          // LAST stroke because the outer bake-per-tile already handles
+          // that case, and baking twice would discard the second
+          // stroke's visible result.
+          if (
+            tile.bakeBetweenColors
+            && s < strokeCount - 1
+            && tile.targetLayerKind === 'material_raster'
+            && wetLayerId
+            && renderer.bakeDryWetLayer
+          ) {
+            renderer.bakeDryWetLayer(wetLayerId)
+          }
         }
 
         // After every watercolor tile, run any requested ticks then bake

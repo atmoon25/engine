@@ -21,6 +21,14 @@ export type WetDepositOptions = {
   readonly paperTexture?: import('../gl/texture.js').Texture2D | null
   readonly paperScale?: number
   readonly paperGrainStrength?: number
+  /** Phase 4: snapshot of pigmentA from before this deposit batch. The
+   *  shader samples it to compute pickup. Passing null disables pickup. */
+  readonly previousPigment?: import('../gl/texture.js').Texture2D | null
+  /** Layer RGBA8 — dry substrate the brush can lift via rewetting. */
+  readonly substrate?: import('../gl/texture.js').Texture2D | null
+  readonly pickup?: number
+  readonly rewetting?: number
+  readonly pigmentStaining?: number
 }
 
 export type WetDepositProgram = {
@@ -114,6 +122,18 @@ export const createWetDepositProgram = (gl: WebGL2RenderingContext): WetDepositP
       gl.uniform1i(program.uniform('u_paperReady'), options.paperTexture ? 1 : 0)
       gl.uniform1f(program.uniform('u_paperScale'), options.paperScale ?? 1.0)
       gl.uniform1f(program.uniform('u_paperGrainStrength'), options.paperGrainStrength ?? 0.0)
+      // Phase 4 brush-awareness uniforms: pickup from wet neighbours and
+      // lift from dry substrate. Pass zeros/null to disable so this path
+      // is a no-op for brushes that don't want the behaviour.
+      gl.activeTexture(gl.TEXTURE1)
+      gl.bindTexture(gl.TEXTURE_2D, options.previousPigment ? options.previousPigment.handle : null)
+      gl.uniform1i(program.uniform('u_previousPigment'), 1)
+      gl.activeTexture(gl.TEXTURE2)
+      gl.bindTexture(gl.TEXTURE_2D, options.substrate ? options.substrate.handle : null)
+      gl.uniform1i(program.uniform('u_substrate'), 2)
+      gl.uniform1f(program.uniform('u_pickup'), options.pickup ?? 0)
+      gl.uniform1f(program.uniform('u_rewetting'), options.rewetting ?? 0)
+      gl.uniform1f(program.uniform('u_pigmentStaining'), options.pigmentStaining ?? 0)
       // Additive blending so overlapping stamps accumulate pigment mass + K·mass.
       gl.enable(gl.BLEND)
       gl.blendEquation(gl.FUNC_ADD)
