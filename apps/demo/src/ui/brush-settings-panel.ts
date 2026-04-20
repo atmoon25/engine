@@ -113,6 +113,13 @@ export const wireBrushSettingsPanel = (deps: {
   let workingDef: BrushDefinition | null = null
   let isOpen = false
 
+  // Sticky across opens so re-opening the panel doesn't snap back to the
+  // first tab when the user was mid-edit on, say, Watercolor. Resets to
+  // 'stamp' if the remembered tab isn't available on the new brush
+  // (e.g. reopened on a non-watercolor brush after editing Watercolor).
+  type TabId = 'stamp' | 'path' | 'shape' | 'dynamics' | 'texture' | 'composite' | 'material'
+  let activeTab: TabId = 'stamp'
+
   // Dedicated preview engine on its own WebGL context — the host document
   // stays clean and the preview can be reset cheaply between renders.
   const previewRenderer = createWebGLRenderer()
@@ -346,17 +353,51 @@ export const wireBrushSettingsPanel = (deps: {
   const renderControls = (): void => {
     if (!workingDef) return
     controls.innerHTML = ''
-    controls.appendChild(stampGroup())
-    controls.appendChild(pathGroup())
-    controls.appendChild(shapeGroup())
-    controls.appendChild(dynamicsGroup())
-    controls.appendChild(textureGroup())
-    controls.appendChild(compositeGroup())
-    // Material group only shows for paint families the engine actually
-    // simulates. Phase 2 supports watercolor; acrylic/oil/smudge land later.
-    if (workingDef.material?.family === 'watercolor') {
-      controls.appendChild(materialGroup())
+
+    // Tab bar — only one group's controls show at a time. Keeps the panel
+    // short enough to read on phone screens and lets complex groups
+    // (Watercolor has 19 knobs) breathe without competing for vertical
+    // space with Stamp / Path / Shape.
+    const hasMaterial = workingDef.material?.family === 'watercolor'
+    const allTabs: ReadonlyArray<{ id: TabId; label: string }> = [
+      { id: 'stamp', label: 'Stamp' },
+      { id: 'path', label: 'Path' },
+      { id: 'shape', label: 'Shape' },
+      { id: 'dynamics', label: 'Dynamics' },
+      { id: 'texture', label: 'Texture' },
+      { id: 'composite', label: 'Composite' },
+      ...(hasMaterial ? [{ id: 'material' as TabId, label: 'Watercolor' }] : []),
+    ]
+    if (!allTabs.some(t => t.id === activeTab)) activeTab = 'stamp'
+
+    const tabBar = document.createElement('div')
+    tabBar.className = 'panel-tabs'
+    tabBar.setAttribute('role', 'tablist')
+    for (const t of allTabs) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'panel-tab' + (t.id === activeTab ? ' active' : '')
+      btn.setAttribute('role', 'tab')
+      btn.setAttribute('aria-selected', t.id === activeTab ? 'true' : 'false')
+      btn.textContent = t.label
+      btn.addEventListener('click', () => {
+        activeTab = t.id
+        renderControls()
+      })
+      tabBar.appendChild(btn)
     }
+    controls.appendChild(tabBar)
+
+    const groupByTab: Record<TabId, () => HTMLElement> = {
+      stamp: stampGroup,
+      path: pathGroup,
+      shape: shapeGroup,
+      dynamics: dynamicsGroup,
+      texture: textureGroup,
+      composite: compositeGroup,
+      material: materialGroup,
+    }
+    controls.appendChild(groupByTab[activeTab]())
   }
 
   const sectionGroup = (
@@ -759,31 +800,36 @@ export const wireBrushSettingsPanel = (deps: {
     }
   }
 
+  const subHeader = (label: string): HTMLElement => {
+    const h = document.createElement('h4')
+    h.className = 'subgroup-heading'
+    h.textContent = label
+    return h
+  }
+
   const materialGroup = (): HTMLElement => {
-    const g = sectionGroup('Material', 'material')
+    const g = sectionGroup('Watercolor', 'material')
 
-    // Pigment subgroup — how dense and how much K-M mass per stamp.
-    const pigmentHeader = document.createElement('h4')
-    pigmentHeader.className = 'subgroup-heading'
-    pigmentHeader.textContent = 'Pigment'
-    g.appendChild(pigmentHeader)
-
-    g.appendChild(sliderRow(
-      'Pigment load', matParam('pigmentLoad', 0.6), 0, 1, 0.01,
-      v => mutate(setMatParam('pigmentLoad', v)),
-    ))
-    g.appendChild(sliderRow(
-      'Pigment density', matParam('pigmentDensity', 1.0), 0.2, 3, 0.05,
-      v => mutate(setMatParam('pigmentDensity', v)),
-    ))
-    g.appendChild(sliderRow(
-      'Deposit rate', matParam('depositRate', 0.6), 0, 1, 0.01,
-      v => mutate(setMatParam('depositRate', v)),
-    ))
+    // ---- Water -----------------------------------------------------------
+    // How wet is the brush: water volume per stamp (seeds the standing-water
+    // channel), paper moisture (gates diffusion), and water-to-pigment ratio.
+    g.appendChild(subHeader('Water'))
     g.appendChild(sliderRow(
       'Flow (water per stamp)', matParam('flow', 0.7), 0, 1, 0.01,
       v => mutate(setMatParam('flow', v)),
     ))
+    g.appendChild(sliderRow(
+      'Wetness (paper moisture)', matParam('wetness', 0.8), 0, 1, 0.01,
+      v => mutate(setMatParam('wetness', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Dilution', matParam('dilution', 0.3), 0, 1, 0.01,
+      v => mutate(setMatParam('dilution', v)),
+    ))
+
+    // ---- Pigment ---------------------------------------------------------
+    // How much color, how strongly it stains, and which preset K/S pair.
+    g.appendChild(subHeader('Pigment'))
     g.appendChild(selectRow(
       'Pigment preset', matString('pigmentKS', 'custom-rgb'),
       [
@@ -799,14 +845,32 @@ export const wireBrushSettingsPanel = (deps: {
       ],
       v => mutate(setMatParam('pigmentKS', v)),
     ))
+    g.appendChild(sliderRow(
+      'Pigment load', matParam('pigmentLoad', 0.6), 0, 1, 0.01,
+      v => mutate(setMatParam('pigmentLoad', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Pigment density', matParam('pigmentDensity', 1.0), 0.2, 3, 0.05,
+      v => mutate(setMatParam('pigmentDensity', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Deposit rate', matParam('depositRate', 0.6), 0, 1, 0.01,
+      v => mutate(setMatParam('depositRate', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Pickup (from wet layer)', matParam('pickup', 0.2), 0, 1, 0.01,
+      v => mutate(setMatParam('pickup', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Staining (resists lift)', matParam('pigmentStaining', 0.4), 0, 1, 0.01,
+      v => mutate(setMatParam('pigmentStaining', v)),
+    ))
 
-    // Paper subgroup — the sheet's height field and how strongly it modulates
-    // stamp coverage / pigment settlement.
-    const paperHeader = document.createElement('h4')
-    paperHeader.className = 'subgroup-heading'
-    paperHeader.textContent = 'Paper'
-    g.appendChild(paperHeader)
-
+    // ---- Paper -----------------------------------------------------------
+    // Sheet-level knobs (paperId/paperScale/absorbency/initialWetness) live
+    // on the LAYER, not the brush — brush values for those are ignored at
+    // resolve time. Only per-brush paper interaction lives here.
+    g.appendChild(subHeader('Paper'))
     g.appendChild(sliderRow(
       'Paper grain strength', matParam('paperGrainStrength', 0.5), 0, 1, 0.01,
       v => mutate(setMatParam('paperGrainStrength', v)),
@@ -815,24 +879,60 @@ export const wireBrushSettingsPanel = (deps: {
       'Paper tooth', matParam('paperTooth', 0.4), 0, 1, 0.01,
       v => mutate(setMatParam('paperTooth', v)),
     ))
+
+    // ---- Movement --------------------------------------------------------
+    // How pigment flows after deposit: advection speed, diffusion reach, and
+    // backrun force for blooms.
+    g.appendChild(subHeader('Movement'))
     g.appendChild(sliderRow(
-      'Edge darkening', matParam('edgeDarkening', 0.6), 0, 1, 0.01,
-      v => mutate(setMatParam('edgeDarkening', v)),
+      'Bleed (advection)', matParam('bleed', 0.5), 0, 1, 0.01,
+      v => mutate(setMatParam('bleed', v)),
     ))
-    // Phase 3 settings surfaced now so their UI exists — they noop in Phase 2
-    // but presets that set them will be forward-compatible.
     g.appendChild(sliderRow(
-      'Granulation', matParam('granulation', 0.3), 0, 1, 0.01,
-      v => mutate(setMatParam('granulation', v)),
+      'Capillary radius', matParam('capillaryRadius', 1.5), 0.5, 4, 0.05,
+      v => mutate(setMatParam('capillaryRadius', v)),
+      v => `${v.toFixed(2)}px`,
     ))
+    g.appendChild(sliderRow(
+      'Backrun strength', matParam('backrunStrength', 0.4), 0, 1, 0.01,
+      v => mutate(setMatParam('backrunStrength', v)),
+    ))
+
+    // ---- Drying & Edges --------------------------------------------------
+    // Time dynamics (evaporation rate), stroke silhouette (edge-darken),
+    // sedimentation (granulation), and wet-on-dry interaction (rewetting).
+    g.appendChild(subHeader('Drying & edges'))
     g.appendChild(sliderRow(
       'Drying rate', matParam('dryingRate', 0.3), 0, 1, 0.01,
       v => mutate(setMatParam('dryingRate', v)),
     ))
     g.appendChild(sliderRow(
-      'Bleed', matParam('bleed', 0.5), 0, 1, 0.01,
-      v => mutate(setMatParam('bleed', v)),
+      'Edge darkening', matParam('edgeDarkening', 0.6), 0, 1, 0.01,
+      v => mutate(setMatParam('edgeDarkening', v)),
     ))
+    g.appendChild(sliderRow(
+      'Granulation', matParam('granulation', 0.3), 0, 1, 0.01,
+      v => mutate(setMatParam('granulation', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Rewetting (lift dry layer)', matParam('rewetting', 0.5), 0, 1, 0.01,
+      v => mutate(setMatParam('rewetting', v)),
+    ))
+
+    // ---- Advanced --------------------------------------------------------
+    // surfaceTension is declared in the param schema but not yet wired into
+    // any shader pass. Surfaced here so authoring presets can set it and
+    // become richer automatically when Phase 7 wires it in.
+    g.appendChild(subHeader('Advanced (forward-compat)'))
+    g.appendChild(sliderRow(
+      'Surface tension', matParam('surfaceTension', 0.7), 0, 1, 0.01,
+      v => mutate(setMatParam('surfaceTension', v)),
+    ))
+    const note = document.createElement('p')
+    note.className = 'subgroup-note'
+    note.textContent = 'Sheet-level params (paper id, paper scale, absorbency, initial wetness) live on the layer, not the brush. Edit them via the layer settings when creating the layer.'
+    g.appendChild(note)
+
     return g
   }
 
