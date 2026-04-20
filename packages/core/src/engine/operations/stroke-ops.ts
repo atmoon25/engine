@@ -122,12 +122,27 @@ const stampsToWetSplats = (
   // preset intended.
   const K = strokeState.ks.K
   const S = strokeState.ks.S
-  const Keff = {
-    r: K.r / Math.max(S.r, 1e-3),
-    g: K.g / Math.max(S.g, 1e-3),
-    b: K.b / Math.max(S.b, 1e-3),
-  }
   const rp = strokeState.resolvedParams
+  // Dilution models water-to-pigment ratio on the brush. At 0 the pigment
+  // is at full strength; at 1 the brush is essentially clear water with
+  // a trace of pigment. The effect is to scale K (absorption) down so the
+  // deposit lays a transparent wash instead of an opaque layer. Kept as
+  // a simple linear scale — physically you'd modulate both K and S but
+  // the shader already assumes S=1 (see ratio-scaling below) and what
+  // we care about visually is "thin wash vs heavy paint".
+  const dilutionScale = 1 - 0.8 * Math.max(0, Math.min(1, rp.dilution ?? 0))
+  // K/S ratio — see the preset-K/S comment elsewhere. Multiply by
+  // dilutionScale here so every downstream path (deposit, K-M) sees
+  // the same thinned K.
+  const Keff = {
+    r: (K.r / Math.max(S.r, 1e-3)) * dilutionScale,
+    g: (K.g / Math.max(S.g, 1e-3)) * dilutionScale,
+    b: (K.b / Math.max(S.b, 1e-3)) * dilutionScale,
+  }
+  // Deposit rate = fraction of brush mass transferred per stamp. Scales
+  // pigmentLoad downstream (shader multiplies mass = opacity·flow·load)
+  // so high depositRate = more pigment per stamp; low = "dry brush".
+  const depositScale = Math.max(0, Math.min(1, rp.depositRate ?? 1))
   return stamps.map(s => ({
     position: s.position,
     size: s.size,
@@ -135,7 +150,7 @@ const stampsToWetSplats = (
     rotation: s.rotation,
     aspect: s.aspect,
     flow: rp.flow,
-    pigmentLoad: rp.pigmentLoad,
+    pigmentLoad: rp.pigmentLoad * depositScale,
     // kmColor carries per-stamp K triplet and coverage weight (alpha). The
     // deposit shader multiplies by shape falloff and opacity/flow/pigmentLoad
     // for the final additive mass. Color alpha from the stamp is folded into

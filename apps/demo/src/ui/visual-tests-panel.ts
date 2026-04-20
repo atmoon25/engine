@@ -211,9 +211,17 @@ const ROWS: readonly Row[] = [
     // Zero paper grain and edge darkening so these tiles only vary the
     // pigment-mixing math — paper's mottling would otherwise overlay the
     // color-mixing proof with a cloudy texture and confuse interpretation.
+    // pickup also zeroed so the two overlapping strokes in the K-M tile
+    // truly accumulate as independent K contributions rather than the
+    // second stroke's K drifting toward the first via the deposit
+    // shader's pickup path. Without this, the "Y+B K-M" tile was a
+    // mix of (K_yellow + 0.2·K_blue + 0.8·K_blue_as-is), not a clean
+    // 50/50 K-M sum — the demonstrated green read slightly duller than
+    // the math predicts.
     override: compose(sized(32), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
-      withWatercolorParam('edgeDarkening', 0)),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pickup', 0)),
     tiles: [
       { label: 'yellow', strokeColors: [YELLOW], targetLayerKind: 'material_raster', mutate: d => d },
       { label: 'blue', strokeColors: [BLUE], targetLayerKind: 'material_raster', mutate: d => d },
@@ -248,6 +256,8 @@ const ROWS: readonly Row[] = [
     override: compose(sized(32), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
       withWatercolorParam('edgeDarkening', 0),
+      // pickup=0 so each overlapping stroke deposits its own K pure.
+      withWatercolorParam('pickup', 0),
       withWatercolorParam('pigmentLoad', 0.5)),
     tiles: [
       {
@@ -321,6 +331,7 @@ const ROWS: readonly Row[] = [
         mutate: compose(asWatercolor('ultramarine'),
           withWatercolorParam('paperGrainStrength', 0),
           withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('pickup', 0),
           withWatercolorParam('pigmentLoad', 0.95),
           withWatercolorParam('pigmentDensity', 1.6)),
       },
@@ -331,6 +342,7 @@ const ROWS: readonly Row[] = [
         mutate: compose(asWatercolor('burnt-sienna'),
           withWatercolorParam('paperGrainStrength', 0),
           withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('pickup', 0),
           withWatercolorParam('pigmentLoad', 0.95),
           withWatercolorParam('pigmentDensity', 1.6)),
       },
@@ -341,6 +353,7 @@ const ROWS: readonly Row[] = [
         mutate: compose(asWatercolor('phthalo-blue'),
           withWatercolorParam('paperGrainStrength', 0),
           withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('pickup', 0),
           withWatercolorParam('pigmentLoad', 0.95),
           withWatercolorParam('pigmentDensity', 1.6)),
       },
@@ -351,6 +364,7 @@ const ROWS: readonly Row[] = [
         mutate: compose(asWatercolor('hansa-yellow'),
           withWatercolorParam('paperGrainStrength', 0),
           withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('pickup', 0),
           withWatercolorParam('pigmentLoad', 0.95),
           withWatercolorParam('pigmentDensity', 1.6)),
       },
@@ -361,6 +375,7 @@ const ROWS: readonly Row[] = [
         mutate: compose(asWatercolor('cadmium-red'),
           withWatercolorParam('paperGrainStrength', 0),
           withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('pickup', 0),
           withWatercolorParam('pigmentLoad', 0.95),
           withWatercolorParam('pigmentDensity', 1.6)),
       },
@@ -421,6 +436,48 @@ const ROWS: readonly Row[] = [
       strokeColors: [{ r: 0.90, g: 0.70, b: 0.10, a: 1 }],
       targetLayerKind: 'material_raster' as const,
       mutate: withWatercolorParam('flow', v),
+    })),
+  },
+  {
+    section: 'Wet-Pigment',
+    name: 'dilution',
+    stroke: 'straight',
+    // Dilution scales K (pigment absorption) down — at 0 the brush
+    // deposits full-strength paint, at 1 it's almost clear water. Low
+    // load keeps the stroke in the sensitive regime where K scaling
+    // translates to a visibly thinner wash, not saturation either way.
+    override: compose(sized(28), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pickup', 0),
+      withWatercolorParam('pigmentLoad', 0.3),
+      withWatercolorParam('flow', 0.5)),
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      strokeColors: [{ r: 0.30, g: 0.15, b: 0.55, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('dilution', v),
+    })),
+  },
+  {
+    section: 'Wet-Pigment',
+    name: 'deposit rate',
+    stroke: 'straight',
+    // Deposit rate scales pigmentLoad per stamp. High rate = brush
+    // releases all its pigment at every stamp (saturated, heavy).
+    // Low rate = dry-brush feel; pigment comes off sparsely and the
+    // stroke reads as a pale wash even at nominal full load.
+    override: compose(sized(28), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pickup', 0),
+      withWatercolorParam('pigmentLoad', 0.7),
+      withWatercolorParam('flow', 0.6)),
+    tiles: [0.1, 0.3, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      strokeColors: [{ r: 0.20, g: 0.45, b: 0.15, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('depositRate', v),
     })),
   },
 
@@ -508,6 +565,85 @@ const ROWS: readonly Row[] = [
       tickCount: t,
     })),
   },
+  {
+    section: 'Wet-Drying',
+    name: 'drying rate',
+    stroke: 'straight',
+    // Same stroke, same tick budget, different drying-rate param.
+    // Faster drying → less diffusion time before wetness hits quiescence
+    // so the stroke stays sharper. Slower drying → more spread. Isolates
+    // dryingRate as a physical knob separate from the time-series view
+    // ('spread over time' holds drying fixed and varies ticks).
+    override: compose(sized(28), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pigmentLoad', 0.5),
+      withWatercolorParam('flow', 0.8),
+      withWatercolorParam('wetness', 1.0),
+      withWatercolorParam('bleed', 0.9),
+      withWatercolorParam('capillaryRadius', 2.0),
+      withWatercolorParam('pickup', 0)),
+    tiles: [1.0, 0.5, 0.25, 0.1, 0.02].map(v => ({
+      label: `dry ${v.toFixed(2)}`,
+      strokeColors: [{ r: 0.60, g: 0.30, b: 0.15, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('dryingRate', v),
+      tickCount: 60,
+    })),
+  },
+  {
+    section: 'Wet-Drying',
+    name: 'wetness',
+    stroke: 'straight',
+    // Wetness seeds the G channel of wetMap which gates the diffusion
+    // pass (wetness < 0.01 → no diffusion). Sweep isolates how much
+    // moisture the stroke lays down — dry brushes stay sharp even with
+    // slow drying; fully wet brushes spread heavily even with medium
+    // drying. Flow seeds the water channel (R); wetness seeds paper
+    // moisture (G) — different physical knobs.
+    override: compose(sized(28), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pigmentLoad', 0.5),
+      withWatercolorParam('flow', 0.8),
+      withWatercolorParam('bleed', 0.85),
+      withWatercolorParam('capillaryRadius', 2.0),
+      withWatercolorParam('dryingRate', 0.1),
+      withWatercolorParam('pickup', 0)),
+    tiles: [0.1, 0.3, 0.6, 0.85, 1.0].map(v => ({
+      label: v.toFixed(2),
+      strokeColors: [{ r: 0.45, g: 0.15, b: 0.55, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('wetness', v),
+      tickCount: 60,
+    })),
+  },
+  {
+    section: 'Wet-Drying',
+    name: 'capillary radius',
+    stroke: 'straight',
+    // Capillary radius = diffusion kernel offset in texels. Controls
+    // how far each Jacobi iteration reaches when smoothing pigment.
+    // Small radius = tight, fine-grained spread; large radius = broad,
+    // blurry spread that dilutes the stroke faster for the same tick
+    // count. Isolated from bleed (which controls mix rate per iter).
+    override: compose(sized(28), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pigmentLoad', 0.5),
+      withWatercolorParam('flow', 0.8),
+      withWatercolorParam('wetness', 1.0),
+      withWatercolorParam('bleed', 0.6),
+      withWatercolorParam('dryingRate', 0.05),
+      withWatercolorParam('pickup', 0)),
+    tiles: [0.5, 1.0, 2.0, 3.5, 5.0].map(v => ({
+      label: v.toFixed(1),
+      strokeColors: [{ r: 0.15, g: 0.55, b: 0.55, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('capillaryRadius', v),
+      tickCount: 40,
+    })),
+  },
 
   // ----- Wet-Flow (Phase 3 follow-ups) --------------------------------------
   // Exercises the capillary + advect loop. A stroke lands, then the tile
@@ -566,6 +702,114 @@ const ROWS: readonly Row[] = [
       mutate: withWatercolorParam('backrunStrength', v),
       tickCount: 70,
     })),
+  },
+
+  // ----- Wet-Layering -------------------------------------------------------
+  // K-M verification over a dry substrate. The first stroke bakes into the
+  // layer RGBA8; the second wet stroke's K-M compositor reads that baked
+  // pigment as its substrate and the result is the two layers composed
+  // through K-M substrate equations. Shows classical watercolor "glazing"
+  // — thin transparent washes layered over dried color, producing mixed
+  // hues via subtractive-optics, NOT via alpha blending.
+  {
+    section: 'Wet-Layering',
+    name: 'wet-on-dry glaze',
+    stroke: 'straight',
+    // Each tile draws a YELLOW underlay, bakes it so it becomes dry
+    // substrate, then overlays a BLUE glaze at increasing pigment load.
+    // At load 0 the blue is barely a mist — we should see mostly the
+    // yellow substrate. At load 1 the blue covers. Middle tiles show
+    // progressive K-M mixing through the dry yellow underneath: thin
+    // blue over yellow → greenish (the signature "glaze yields green"
+    // effect that watercolorists chase).
+    override: compose(sized(34), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pickup', 0),
+      withWatercolorParam('rewetting', 0),
+      withWatercolorParam('flow', 0.7),
+      withWatercolorParam('dryingRate', 1.0)),
+    tiles: [0.1, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: `load ${v.toFixed(2)}`,
+      strokeColors: [
+        { r: 0.92, g: 0.78, b: 0.15, a: 1 },   // yellow underlay (dries)
+        { r: 0.15, g: 0.30, b: 0.70, a: 1 },   // blue glaze on top
+      ],
+      targetLayerKind: 'material_raster' as const,
+      bakeBetweenColors: true,
+      // Tile-level pigmentLoad override applies to BOTH strokes. Fine —
+      // yellow underlay at load 0.1 is barely visible, so the mix at
+      // small loads reveals the "thin yellow + thin blue" case which
+      // K-M should render as a pale greenish wash rather than pure
+      // blue.
+      mutate: withWatercolorParam('pigmentLoad', v),
+    })),
+  },
+  {
+    section: 'Wet-Layering',
+    name: 'three-way K-M',
+    stroke: 'straight',
+    // Rigorous K-M 3-primary mix. Each tile overlays up to 3 colors
+    // wet-on-wet (no bake between) so pigmentA accumulates K from
+    // all three. Tests whether the K-M compositor correctly handles
+    // multi-pigment averaging — not just pairs. Final tile adds a
+    // bright white pigment (titanium-like) to the 3-way mix which
+    // should LIGHTEN the color overall (high S, low K) — opposite of
+    // alpha blending toward white.
+    override: compose(sized(34), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pickup', 0),
+      withWatercolorParam('pigmentLoad', 0.45),
+      withWatercolorParam('flow', 0.6)),
+    tiles: [
+      {
+        label: 'Y only',
+        strokeColors: [{ r: 0.90, g: 0.78, b: 0.12, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'Y+B (green)',
+        strokeColors: [
+          { r: 0.90, g: 0.78, b: 0.12, a: 1 },
+          { r: 0.15, g: 0.30, b: 0.70, a: 1 },
+        ],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'Y+B+R (tertiary)',
+        strokeColors: [
+          { r: 0.90, g: 0.78, b: 0.12, a: 1 },
+          { r: 0.15, g: 0.30, b: 0.70, a: 1 },
+          { r: 0.75, g: 0.20, b: 0.15, a: 1 },
+        ],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'Y+B+W (light green)',
+        strokeColors: [
+          { r: 0.90, g: 0.78, b: 0.12, a: 1 },
+          { r: 0.15, g: 0.30, b: 0.70, a: 1 },
+          { r: 0.96, g: 0.96, b: 0.96, a: 1 },
+        ],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'R+R+R (deepening)',
+        // Same pigment stacked. K-M should deepen, not change hue.
+        strokeColors: [
+          { r: 0.75, g: 0.20, b: 0.15, a: 1 },
+          { r: 0.75, g: 0.20, b: 0.15, a: 1 },
+          { r: 0.75, g: 0.20, b: 0.15, a: 1 },
+        ],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+    ],
   },
 
   // ----- Wet-Interactions (Phase 4) -----------------------------------------
