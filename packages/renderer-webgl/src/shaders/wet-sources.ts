@@ -318,6 +318,164 @@ void main() {
  * mass gradient as a proxy for wetness gradient; Phase 3 wires the real
  * wetness channel and this pass becomes a continuous update.
  */
+/**
+ * Capillary-flow velocity update. One pass per tick. The physical model:
+ * water flows from wet regions toward paper valleys, dragging pigment with
+ * it; and where a drying edge meets a still-wet interior, the receding
+ * water pulls suspended pigment back inward (the "backrun" or "cauliflower").
+ *
+ * New velocity per texel =
+ *     damping · v_prev                       (momentum decay)
+ *   − k_paper · grad(paperHeight) · wetness  (flow into troughs, scaled
+ *                                             by local moisture so dry
+ *                                             paper doesn't pull pigment)
+ *   + k_backrun · grad(wetness)              (drying → wet gradient
+ *                                             produces an inward pull)
+ *
+ * grad() uses central differences. The paper term points DOWN-gradient
+ * (peaks push into valleys) so we negate the gradient vector. The backrun
+ * term points UP-gradient of wetness so pigment at the drying edge drifts
+ * back into the wet interior — Curtis 1997's signature effect.
+ */
+export const WET_CAPILLARY_VERT = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 a_position;
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_position * 0.5 + 0.5;
+  gl_Position = vec4(a_position, 0.0, 1.0);
+}
+`
+
+export const WET_CAPILLARY_FRAG = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 outVelocity;
+
+uniform sampler2D u_velocity;        // previous tick's velocity (RG = vx, vy)
+uniform sampler2D u_wetMap;          // RG = water, wetness
+uniform sampler2D u_paperTexture;    // R8 paper height
+uniform int u_paperReady;
+uniform vec2 u_texelSize;
+uniform vec2 u_documentSize;
+uniform float u_paperScale;
+uniform float u_damping;             // 0..1 momentum decay per tick
+uniform float u_capillaryGain;       // scales paper-gradient flow
+uniform float u_backrunStrength;     // scales wetness-gradient backrun
+uniform float u_dtMs;
+
+const float PAPER_PITCH_PX = 256.0;
+
+vec2 sampleVel(vec2 uv) {
+  return texture(u_velocity, uv).rg;
+}
+
+float sampleWetness(vec2 uv) {
+  return texture(u_wetMap, uv).g;
+}
+
+float samplePaper(vec2 uv) {
+  if (u_paperReady == 0) return 0.0;
+  float scale = max(u_paperScale, 0.01);
+  vec2 puv = (uv * u_documentSize) * scale / PAPER_PITCH_PX;
+  return texture(u_paperTexture, puv).r;
+}
+
+void main() {
+  float wetness = sampleWetness(v_uv);
+  vec2 v = sampleVel(v_uv);
+  // Outside the wet region: decay aggressively and output. Keeps velocity
+  // from leaking outside the stroke footprint where there's no water to
+  // support it.
+  if (wetness < 0.005) {
+    outVelocity = vec4(v * 0.5, 0.0, 1.0);
+    return;
+  }
+
+  // Gradient of paper height (central differences over a 3-texel span so
+  // sub-paper-tile variation registers without tiny per-pixel noise).
+  vec2 d3 = u_texelSize * 3.0;
+  float hL = samplePaper(v_uv - vec2(d3.x, 0.0));
+  float hR = samplePaper(v_uv + vec2(d3.x, 0.0));
+  float hU = samplePaper(v_uv - vec2(0.0, d3.y));
+  float hD = samplePaper(v_uv + vec2(0.0, d3.y));
+  vec2 gradPaper = vec2(hR - hL, hD - hU) * 0.5;
+
+  // Gradient of wetness (inward pull at drying-edge boundary).
+  float wL = sampleWetness(v_uv - vec2(d3.x, 0.0));
+  float wR = sampleWetness(v_uv + vec2(d3.x, 0.0));
+  float wU = sampleWetness(v_uv - vec2(0.0, d3.y));
+  float wD = sampleWetness(v_uv + vec2(0.0, d3.y));
+  vec2 gradWet = vec2(wR - wL, wD - wU) * 0.5;
+
+  // Scale to pixels-per-tick using dtMs so capillary speed is framerate-
+  // independent. The tuning constants are chosen so at dt=16ms the
+  // strongest flow is ~1 texel/tick — advect then moves pigment at a
+  // visible rate without overshooting and introducing feedback.
+  float dtScale = clamp(u_dtMs / 16.0, 0.1, 4.0);
+  vec2 capillary = -gradPaper * u_capillaryGain * wetness * dtScale;
+  vec2 backrun = gradWet * u_backrunStrength * dtScale;
+  vec2 vNext = v * clamp(u_damping, 0.0, 1.0) + capillary + backrun;
+
+  // Cap per-tick speed to 2 texels/tick so advect's bilinear sample stays
+  // within stable territory. Beyond that the sim develops gridded
+  // artefacts as the advect sample wraps around texel neighbours.
+  float speed = length(vNext);
+  float maxSpeed = 2.0;
+  if (speed > maxSpeed) vNext *= (maxSpeed / speed);
+  outVelocity = vec4(vNext, 0.0, 1.0);
+}
+`
+
+/**
+ * Semi-Lagrangian advection pass. For each texel in the output (pigmentB),
+ * back-trace along the velocity field by dt, sample pigmentA at that
+ * point, and write. Pigment "flows" toward where the velocity field
+ * points. Bilinear sampling smooths the transported values so pigment
+ * spreads naturally rather than jumping texel-to-texel.
+ *
+ * dt here is the tick's millisecond delta scaled by 1/16 so the
+ * per-tick pixel displacement matches what capillary built. Advecting by
+ * velocity·dt/16 keeps sub-pixel motion stable: velocity = 1 tex/tick →
+ * back-trace of 1 texel per tick.
+ */
+export const WET_ADVECT_VERT = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 a_position;
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_position * 0.5 + 0.5;
+  gl_Position = vec4(a_position, 0.0, 1.0);
+}
+`
+
+export const WET_ADVECT_FRAG = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_pigmentA;
+uniform sampler2D u_velocity;
+uniform vec2 u_texelSize;
+uniform float u_dtMs;
+
+void main() {
+  vec2 v = texture(u_velocity, v_uv).rg;
+  // Back-trace: the new texel "came from" its old position one step ago
+  // in the direction opposite the flow. Converting texels-per-tick
+  // velocity to UV displacement.
+  float dtScale = clamp(u_dtMs / 16.0, 0.1, 4.0);
+  vec2 srcUv = v_uv - v * u_texelSize * dtScale;
+  fragColor = texture(u_pigmentA, srcUv);
+}
+`
+
 export const WET_EDGE_DARKEN_VERT = /* glsl */`#version 300 es
 precision highp float;
 

@@ -509,6 +509,65 @@ const ROWS: readonly Row[] = [
     })),
   },
 
+  // ----- Wet-Flow (Phase 3 follow-ups) --------------------------------------
+  // Exercises the capillary + advect loop. A stroke lands, then the tile
+  // ticks the wet simulation for long enough to let velocity build from
+  // paper-height gradient (capillary) and wetness gradient (backrun), and
+  // let advect displace pigment along that field. Paper type and backrun
+  // strength are the two swept axes.
+  {
+    section: 'Wet-Flow',
+    name: 'capillary × paper',
+    stroke: 'straight',
+    override: compose(sized(32), asWatercolor('custom-rgb'),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pigmentLoad', 0.55),
+      withWatercolorParam('flow', 0.8),
+      withWatercolorParam('wetness', 1.0),
+      withWatercolorParam('bleed', 0.85),
+      withWatercolorParam('capillaryRadius', 2.0),
+      // Slow drying so advect has ≥40 ticks of flow before wetness
+      // drops below the diffusion/capillary gate.
+      withWatercolorParam('dryingRate', 0.08),
+      withWatercolorParam('backrunStrength', 0),
+      withWatercolorParam('paperGrainStrength', 0.9),
+      withWatercolorParam('paperScale', 1.5)),
+    tiles: [
+      { label: 'no paper', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperGrainStrength', 0), tickCount: 60 },
+      { label: 'synthetic', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'synthetic-smooth'), tickCount: 60 },
+      { label: 'hot-press', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'hot-press-140'), tickCount: 60 },
+      { label: 'cold-press', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'cold-press-140'), tickCount: 60 },
+      { label: 'rough-300', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'rough-300'), tickCount: 60 },
+    ],
+  },
+  {
+    section: 'Wet-Flow',
+    name: 'backrun strength',
+    stroke: 'straight',
+    // Same straight wet stroke, varying backrun only. At 0 the stroke
+    // spreads outward via diffusion + capillary. At higher values, the
+    // drying gradient at the silhouette produces inward velocity, pulling
+    // pigment toward the still-wet centre — the characteristic
+    // cauliflower / bloom forms with darker concentrated interior and
+    // lighter rim.
+    override: compose(sized(34), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pigmentLoad', 0.5),
+      withWatercolorParam('flow', 0.85),
+      withWatercolorParam('wetness', 1.0),
+      withWatercolorParam('bleed', 0.5),
+      withWatercolorParam('dryingRate', 0.1),
+      withWatercolorParam('capillaryRadius', 2.0)),
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      strokeColors: [{ r: 0.65, g: 0.25, b: 0.15, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('backrunStrength', v),
+      tickCount: 70,
+    })),
+  },
+
   // ----- Wet-Interactions (Phase 4) -----------------------------------------
   // Each tile draws two overlapping strokes. The second stroke samples the
   // first via the deposit shader's pickup path (pigmentA snapshot) or

@@ -20,6 +20,8 @@ import { createWetEdgeDarkenProgram, type WetEdgeDarkenProgram } from './program
 import { createWetSeedProgram, type WetSeedProgram } from './programs/wet-seed-program.js'
 import { createWetDiffuseProgram, type WetDiffuseProgram } from './programs/wet-diffuse-program.js'
 import { createWetEvaporateProgram, type WetEvaporateProgram } from './programs/wet-evaporate-program.js'
+import { createWetCapillaryProgram, type WetCapillaryProgram } from './programs/wet-capillary-program.js'
+import { createWetAdvectProgram, type WetAdvectProgram } from './programs/wet-advect-program.js'
 import { exportFlat } from './export/flat-export.js'
 
 const texturesEnabledForTier = (tier: 'low' | 'medium' | 'high'): boolean => tier !== 'low'
@@ -101,6 +103,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   let wetSeed: WetSeedProgram | null = null
   let wetDiffuse: WetDiffuseProgram | null = null
   let wetEvaporate: WetEvaporateProgram | null = null
+  let wetCapillary: WetCapillaryProgram | null = null
+  let wetAdvect: WetAdvectProgram | null = null
   let loss: ContextLossHandlers | null = null
   let snapshot: DocumentSnapshot | null = null
   let activeConfig: LockedStrokeConfig | null = null
@@ -156,6 +160,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     wetSeed = createWetSeedProgram(gl)
     wetDiffuse = createWetDiffuseProgram(gl)
     wetEvaporate = createWetEvaporateProgram(gl)
+    wetCapillary = createWetCapillaryProgram(gl)
+    wetAdvect = createWetAdvectProgram(gl)
     capabilities = introspectCapabilities(gl)
     if (snapshot) {
       active.ensure(snapshot.size)
@@ -184,6 +190,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       wetSeed = createWetSeedProgram(gl)
       wetDiffuse = createWetDiffuseProgram(gl)
       wetEvaporate = createWetEvaporateProgram(gl)
+      wetCapillary = createWetCapillaryProgram(gl)
+      wetAdvect = createWetAdvectProgram(gl)
       capabilities = introspectCapabilities(gl)
       // Internal self-healing: mark all GPU-backed fields invalid on context
       // loss and rebuild them on restore. Runs BEFORE subscriber handlers so
@@ -197,6 +205,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         stamp = null; composite = null; present = null
         wetDeposit = null; kmComposite = null; wetEdgeDarken = null
         wetSeed = null; wetDiffuse = null; wetEvaporate = null
+        wetCapillary = null; wetAdvect = null
         layers = null; active = null; scratch = null; brushTextures = null
         wetSim = null
         state = null; gl = null
@@ -217,6 +226,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       wetSeed?.dispose(); wetSeed = null
       wetDiffuse?.dispose(); wetDiffuse = null
       wetEvaporate?.dispose(); wetEvaporate = null
+      wetCapillary?.dispose(); wetCapillary = null
+      wetAdvect?.dispose(); wetAdvect = null
       layers?.disposeAll(); layers = null
       active?.dispose(); active = null
       scratch?.dispose(); scratch = null
@@ -451,12 +462,57 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       const entry = wetSim.get(layerId)
       if (!entry) return
 
-      // Diffusion: N Jacobi iterations per tick, ping-ponging pigmentA <-> B.
-      // Two iterations per frame keeps the spread visible without drowning
-      // the silhouette inside one frame; the tick loop builds up over time.
-      const iterations = 2
       const texelSize = { x: 1 / entry.size.width, y: 1 / entry.size.height }
-      // Bleed param maps directly to per-iter mix factor (clamped in shader).
+      const paperTex = params.paperId && brushTextures
+        ? brushTextures.get(params.paperId)
+        : null
+
+      // 1. Capillary: update the velocity field from paper-height gradient,
+      //    wetness gradient, and damping. Reads velocityA + wetMap + paper,
+      //    writes velocityB, swaps so velocityA holds the new state.
+      //    capillaryGain scales with bleed (higher bleed → more flow into
+      //    paper valleys); backrunStrength is the dedicated param that
+      //    produces Curtis's "cauliflower" at drying-edge boundaries.
+      if (wetCapillary && (params.bleed > 0.001 || params.backrunStrength > 0.001)) {
+        entry.velocityBFbo.bind()
+        gl.viewport(0, 0, entry.size.width, entry.size.height)
+        wetCapillary.draw({
+          velocity: entry.velocityA,
+          wetMap: entry.wetMap,
+          paperTexture: paperTex,
+          texelSize,
+          documentSize: entry.size,
+          paperScale: params.paperScale,
+          damping: 0.92,
+          // Smaller capillary gain so the fluid-dynamics pass stays
+          // subordinate to the diffusion one — advect displaces along
+          // a few texels per tick, diffusion handles the rest.
+          capillaryGain: params.bleed * 0.7,
+          backrunStrength: params.backrunStrength * 0.6,
+          dtMs,
+        })
+        wetSim.swapVelocity(layerId)
+
+        // 2. Advect: semi-Lagrangian back-trace pigmentA along velocityA,
+        //    write to pigmentB, swap. Without a live velocity field this
+        //    pass is a no-op, so it's inside the same guard.
+        if (wetAdvect) {
+          entry.pigmentBFbo.bind()
+          gl.viewport(0, 0, entry.size.width, entry.size.height)
+          wetAdvect.draw({
+            pigmentA: entry.pigmentA,
+            velocity: entry.velocityA,
+            texelSize,
+            dtMs,
+          })
+          wetSim.swapPigment(layerId)
+        }
+      }
+
+      // 3. Diffusion: N Jacobi iterations per tick, ping-ponging pigmentA
+      //    <-> B. Two iterations per frame keeps the spread visible without
+      //    drowning the silhouette inside one frame.
+      const iterations = 2
       const diffuseRate = params.bleed
       for (let i = 0; i < iterations; i++) {
         entry.pigmentBFbo.bind()
@@ -471,11 +527,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         wetSim.swapPigment(layerId)
       }
 
-      // Evaporate: render into pigmentB as a same-format scratch (both are
-      // RGBA16F so no precision loss), then blit pigmentB → wetMap. We
-      // re-purpose pigmentB after diffusion finished — its contents from
-      // the last ping-pong are stale and the next deposit/diffuse pass
-      // overwrites it before reading.
+      // 4. Evaporate: render into pigmentB (stale after diffusion) as a
+      //    same-format scratch, then blit → wetMap.
       entry.pigmentBFbo.bind()
       gl.viewport(0, 0, entry.size.width, entry.size.height)
       wetEvaporate.draw({
@@ -483,7 +536,6 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         dryingRate: params.dryingRate,
         dtMs,
       })
-      // Same-format framebuffer blit: pigmentB (read) → wetMap (draw).
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, entry.pigmentBFbo.handle)
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, entry.wetMapFbo.handle)
       gl.blitFramebuffer(

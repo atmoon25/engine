@@ -44,7 +44,7 @@ const main = async (): Promise<void> => {
   try {
     // The grid grows with new rows; size the viewport generously so all rows
     // are in-viewport and page.screenshot clips don't fall off the bottom.
-    const context = await browser.newContext({ viewport: { width: 1100, height: 5200 } })
+    const context = await browser.newContext({ viewport: { width: 1100, height: 5500 } })
     const page = await context.newPage()
 
     // Surface browser console errors so renderer issues don't hide silently.

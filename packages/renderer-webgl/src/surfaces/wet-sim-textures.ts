@@ -33,6 +33,17 @@ export type WetSimEntry = {
    */
   wetMap: Texture2D
   wetMapFbo: GLFramebuffer
+  /**
+   * 2D velocity field in doc-space pixels per tick. R = vx, G = vy
+   * (B/A unused). Driven by `wet-capillary`: paper-height gradient × wetness
+   * + a damping term + a backrun source at drying-gradient boundaries. Read
+   * by `wet-advect` as the transport field for pigmentA. Ping-pongs with
+   * `velocityB` so capillary can write while advect reads a stable state.
+   */
+  velocityA: Texture2D
+  velocityAFbo: GLFramebuffer
+  velocityB: Texture2D
+  velocityBFbo: GLFramebuffer
   readonly displayRGBA: Texture2D
   readonly displayFbo: GLFramebuffer
 }
@@ -47,6 +58,8 @@ const bytesPerEntry = (size: Size): number =>
     8 /* pigmentA f16 RGBA */
     + 8 /* pigmentB f16 RGBA */
     + 8 /* wetMap f16 RGBA (only RG used but we allocate RGBA for MRT) */
+    + 8 /* velocityA f16 RGBA */
+    + 8 /* velocityB f16 RGBA */
     + 4 /* displayRGBA */
   )
 
@@ -109,6 +122,18 @@ export class WetSimStore {
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
 
+    const velocityA = createFloatTexture2D(gl, size.width, size.height)
+    const velocityAFbo = new GLFramebuffer(gl, velocityA)
+    velocityAFbo.bind()
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+
+    const velocityB = createFloatTexture2D(gl, size.width, size.height)
+    const velocityBFbo = new GLFramebuffer(gl, velocityB)
+    velocityBFbo.bind()
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+
     const displayRGBA = createTexture2D(gl, size.width, size.height)
     const displayFbo = new GLFramebuffer(gl, displayRGBA)
     displayFbo.bind()
@@ -120,6 +145,8 @@ export class WetSimStore {
       pigmentA, pigmentAFbo,
       pigmentB, pigmentBFbo,
       wetMap, wetMapFbo,
+      velocityA, velocityAFbo,
+      velocityB, velocityBFbo,
       displayRGBA, displayFbo,
     }
     this.entries.set(layerId, entry)
@@ -142,6 +169,18 @@ export class WetSimStore {
     entry.pigmentBFbo = fboA
   }
 
+  /** Same-pattern ping-pong swap for the velocity field. */
+  swapVelocity(layerId: LayerId): void {
+    const entry = this.entries.get(layerId)
+    if (!entry) return
+    const texA = entry.velocityA
+    const fboA = entry.velocityAFbo
+    entry.velocityA = entry.velocityB
+    entry.velocityAFbo = entry.velocityBFbo
+    entry.velocityB = texA
+    entry.velocityBFbo = fboA
+  }
+
   get(layerId: LayerId): WetSimEntry | null {
     return this.entries.get(layerId) ?? null
   }
@@ -159,6 +198,10 @@ export class WetSimStore {
     disposeTexture(this.gl, entry.pigmentB)
     entry.wetMapFbo.dispose()
     disposeTexture(this.gl, entry.wetMap)
+    entry.velocityAFbo.dispose()
+    disposeTexture(this.gl, entry.velocityA)
+    entry.velocityBFbo.dispose()
+    disposeTexture(this.gl, entry.velocityB)
     entry.displayFbo.dispose()
     disposeTexture(this.gl, entry.displayRGBA)
     this.entries.delete(layerId)
@@ -175,6 +218,8 @@ export class WetSimStore {
     clear(entry.pigmentAFbo)
     clear(entry.pigmentBFbo)
     clear(entry.wetMapFbo)
+    clear(entry.velocityAFbo)
+    clear(entry.velocityBFbo)
     clear(entry.displayFbo)
   }
 
