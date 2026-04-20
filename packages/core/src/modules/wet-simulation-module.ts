@@ -64,6 +64,17 @@ export type WetSimulationModule = OfficialEngineModule & {
   getLayerState(id: LayerId): WetLayerState | null
   /** Inspect per-stroke resolved state (test/debug). */
   getStrokeState(id: StrokeId): WetStrokeState | null
+  /**
+   * Reset the CPU-side wetnessMax for a layer. Called by the host after
+   * `renderer.bakeDryWetLayer` (which clears the GPU textures) so the
+   * module's tick pump stops scheduling rAF frames for a layer that no
+   * longer has any wet state to evolve. Without this, the visual-tests
+   * panel's bake-per-tile path leaves wetnessMax at its stroke-begin
+   * value and the loop spins for ~80 ticks of zero-work simulation
+   * after every tile finishes baking, taking the capture from minutes
+   * to hours.
+   */
+  notifyLayerBaked(id: LayerId): void
 }
 
 const isMaterialRaster = (l: Layer): l is MaterialRasterLayer => l.kind === 'material_raster'
@@ -275,6 +286,10 @@ export const createWetSimulationModule = (
     },
     getStrokeState(id: StrokeId): WetStrokeState | null {
       return strokeStates.get(id) ?? null
+    },
+    notifyLayerBaked(id: LayerId): void {
+      const s = layerStates.get(id)
+      if (s) s.wetnessMax = 0
     },
   }
 

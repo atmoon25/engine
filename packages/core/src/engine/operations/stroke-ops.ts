@@ -124,13 +124,11 @@ const stampsToWetSplats = (
   const S = strokeState.ks.S
   const rp = strokeState.resolvedParams
   // Dilution models water-to-pigment ratio on the brush. At 0 the pigment
-  // is at full strength; at 1 the brush is essentially clear water with
-  // a trace of pigment. The effect is to scale K (absorption) down so the
-  // deposit lays a transparent wash instead of an opaque layer. Kept as
-  // a simple linear scale — physically you'd modulate both K and S but
-  // the shader already assumes S=1 (see ratio-scaling below) and what
-  // we care about visually is "thin wash vs heavy paint".
-  const dilutionScale = 1 - 0.8 * Math.max(0, Math.min(1, rp.dilution ?? 0))
+  // is at full strength; at 1 it's effectively clear water — K → 0 so
+  // the deposit has no absorption and the substrate shows through.
+  // Linear scale on K; the shader already assumes S=1 (see ratio-
+  // scaling below) so modifying K alone captures the visible effect.
+  const dilutionScale = 1 - Math.max(0, Math.min(1, rp.dilution ?? 0))
   // K/S ratio — see the preset-K/S comment elsewhere. Multiply by
   // dilutionScale here so every downstream path (deposit, K-M) sees
   // the same thinned K.

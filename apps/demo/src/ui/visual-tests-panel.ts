@@ -715,35 +715,75 @@ const ROWS: readonly Row[] = [
     section: 'Wet-Layering',
     name: 'wet-on-dry glaze',
     stroke: 'straight',
-    // Each tile draws a YELLOW underlay, bakes it so it becomes dry
-    // substrate, then overlays a BLUE glaze at increasing pigment load.
-    // At load 0 the blue is barely a mist — we should see mostly the
-    // yellow substrate. At load 1 the blue covers. Middle tiles show
-    // progressive K-M mixing through the dry yellow underneath: thin
-    // blue over yellow → greenish (the signature "glaze yields green"
-    // effect that watercolorists chase).
+    // Five staged comparisons rather than a parameter sweep. The
+    // previous version swept pigmentLoad on both strokes, so at low
+    // load the yellow underlay never got thick enough to bake as a
+    // visible substrate — every tile collapsed to "thin blue on
+    // nothing". Staged tiles isolate each case:
+    //
+    //   1. Y only             — baked yellow alone (what the glaze
+    //                           will be layered over)
+    //   2. B only             — blue alone at matching load
+    //   3. Y baked + B wet    — K-M glaze: blue wet stroke reads the
+    //                           dry yellow RGBA8 as substrate; K-M
+    //                           composite mixes them through the
+    //                           substrate equation → green.
+    //   4. Y + B wet-on-wet   — both strokes wet together; K-M
+    //                           accumulates both K fields in pigmentA
+    //                           → also green (but formed differently).
+    //   5. Y + B alpha ref    — paint_raster classic blend of the two
+    //                           strokes. Reads as muddy blue. Proves
+    //                           K-M is doing work in tiles 3–4.
     override: compose(sized(34), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
       withWatercolorParam('edgeDarkening', 0),
       withWatercolorParam('pickup', 0),
       withWatercolorParam('rewetting', 0),
+      withWatercolorParam('pigmentLoad', 0.55),
       withWatercolorParam('flow', 0.7),
       withWatercolorParam('dryingRate', 1.0)),
-    tiles: [0.1, 0.25, 0.5, 0.75, 1.0].map(v => ({
-      label: `load ${v.toFixed(2)}`,
-      strokeColors: [
-        { r: 0.92, g: 0.78, b: 0.15, a: 1 },   // yellow underlay (dries)
-        { r: 0.15, g: 0.30, b: 0.70, a: 1 },   // blue glaze on top
-      ],
-      targetLayerKind: 'material_raster' as const,
-      bakeBetweenColors: true,
-      // Tile-level pigmentLoad override applies to BOTH strokes. Fine —
-      // yellow underlay at load 0.1 is barely visible, so the mix at
-      // small loads reveals the "thin yellow + thin blue" case which
-      // K-M should render as a pale greenish wash rather than pure
-      // blue.
-      mutate: withWatercolorParam('pigmentLoad', v),
-    })),
+    tiles: [
+      {
+        label: 'Y only',
+        strokeColors: [{ r: 0.92, g: 0.78, b: 0.15, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'B only',
+        strokeColors: [{ r: 0.15, g: 0.30, b: 0.70, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'Y dry + B glaze',
+        strokeColors: [
+          { r: 0.92, g: 0.78, b: 0.15, a: 1 },
+          { r: 0.15, g: 0.30, b: 0.70, a: 1 },
+        ],
+        targetLayerKind: 'material_raster',
+        bakeBetweenColors: true,
+        mutate: d => d,
+      },
+      {
+        label: 'Y+B wet-on-wet',
+        strokeColors: [
+          { r: 0.92, g: 0.78, b: 0.15, a: 1 },
+          { r: 0.15, g: 0.30, b: 0.70, a: 1 },
+        ],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+      },
+      {
+        label: 'Y+B alpha ref',
+        strokeColors: [
+          { r: 0.92, g: 0.78, b: 0.15, a: 1 },
+          { r: 0.15, g: 0.30, b: 0.70, a: 1 },
+        ],
+        targetLayerKind: 'paint_raster',
+        mutate: d => d,
+      },
+    ],
   },
   {
     section: 'Wet-Layering',
@@ -1383,9 +1423,14 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
   }
 
   const renderer = createWebGLRenderer()
+  // Hold the wet-sim module reference so the visual-tests panel can call
+  // notifyLayerBaked after each bake-per-tile — otherwise the module's
+  // CPU-side wetnessMax keeps the onTick pump running for ~80 zero-work
+  // rAF frames per tile.
+  const wetSimModule = createWetSimulationModule({ renderer })
   const engine = createDrawingEngine({
     renderer,
-    modules: [createMaterialsModule(), createWetSimulationModule({ renderer })],
+    modules: [createMaterialsModule(), wetSimModule],
   })
   let layerId: LayerId | null = null
   let wetLayerId: LayerId | null = null
@@ -1601,6 +1646,7 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
             && renderer.bakeDryWetLayer
           ) {
             renderer.bakeDryWetLayer(wetLayerId)
+            wetSimModule.notifyLayerBaked(wetLayerId)
           }
         }
 
@@ -1641,6 +1687,7 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
             renderer.tickWetSimulation(wetLayerId, 16, params)
           }
           renderer.bakeDryWetLayer(wetLayerId)
+          wetSimModule.notifyLayerBaked(wetLayerId)
         }
       }
       y += TILE_H + TILE_LABEL_H

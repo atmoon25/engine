@@ -54,9 +54,9 @@ Water volume per stamp. Higher flow = more mass deposited. Monotonic from
 thin dry-brush at 0.15 to full saturated coverage at 1.00.
 
 ### `dilution` (0.00 → 1.00)
-Water:pigment ratio on the brush. Scales K by `(1 - 0.8·dilution)`.
-Expected: at 0.00 full-strength paint; at 1.00 barely-tinted water wash.
-Monotonic lightening.
+Water:pigment ratio on the brush. Scales K by `(1 - dilution)` — at 0
+full-strength paint, at 1 pure water (zero pigment). Monotonic lightening
+to effectively-invisible at 1.0.
 
 ### `deposit rate` (0.10 → 1.00)
 Fraction of brush pigment transferred per stamp. Scales pigmentLoad
@@ -120,12 +120,17 @@ bloom signature. Subtle but progressive concentration.
 ## Wet-Layering (K-M over dry substrate)
 
 ### `wet-on-dry glaze`
-Two overlapping strokes per tile: yellow laid down first then **baked**
-(→ dry substrate in layer RGBA8), then blue wet glaze on top. The K-M
-compositor treats the baked yellow as its substrate and mixes the wet blue
-through it. Expected: at low load the blue glaze barely tints (should read
-greenish where the thin blue sits over the yellow); at high load the blue
-covers; mid-loads show progressive glaze-mixing.
+Five staged comparisons. Tiles 3 and 4 both show Y+B green via K-M
+(glaze vs. wet-on-wet); tile 5 shows the alpha-blend muddy-blue baseline.
+- `Y only` — baked yellow alone.
+- `B only` — blue alone at matching load.
+- `Y dry + B glaze` — yellow baked to dry substrate, then wet blue on
+  top. K-M compositor reads yellow as substrate and mixes blue through
+  it → **green glaze**.
+- `Y+B wet-on-wet` — both strokes wet at once, K accumulates in pigmentA
+  → green (formed differently).
+- `Y+B alpha ref` — paint_raster alpha blend of same two strokes →
+  muddy blue. Proves tiles 3–4 are doing real K-M work.
 
 ### `three-way K-M`
 Rigorous multi-pigment K-M verification.
