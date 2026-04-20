@@ -255,16 +255,27 @@ void main() {
   vec4 pig = texture(u_pigmentA, v_uv);
   vec4 sub = texture(u_substrate, v_uv);
 
-  // Substrate under transparent regions falls back to paper tint (white-ish
-  // for standard watercolor paper). Compositing happens in linear-light.
-  vec3 subLinearRgb = mix(linRgb(u_paperRgba.rgb), linRgb(sub.rgb), sub.a);
-  float subAlpha = max(sub.a, u_paperRgba.a);
-
   float mass = pig.a;
   if (mass < EPS) {
-    fragColor = vec4(srgbRgb(subLinearRgb) * subAlpha, subAlpha);
+    // No wet pigment at this pixel — pass the substrate through unchanged.
+    // CRITICAL: layer textures store premultiplied RGBA, and the previous
+    // version here re-encoded sub.rgb through an sRGB→linear→sRGB round
+    // trip as if the rgb were non-premultiplied. That mapped a 0.5-alpha
+    // white stroke stored as (0.5, 0.5, 0.5, 0.5) into (0.40, 0.40, 0.40,
+    // 0.5) — a visible grey halo on every classic stamp sitting on a
+    // wet-sim layer (user-reported on sketch/white strokes after a
+    // watercolor had activated wet-sim on the layer).
+    fragColor = sub;
     return;
   }
+
+  // Substrate reflectance for the K-M math: un-premultiply so the wet
+  // pigment sees the real color underneath, then mix with the paper tint
+  // weighted by substrate coverage. At sub.a == 0 the substrate reveals
+  // paper; at sub.a == 1 it is fully opaque classic paint.
+  vec3 subRgbUnpremul = sub.a > EPS ? sub.rgb / sub.a : vec3(0.0);
+  vec3 subLinearRgb = mix(linRgb(u_paperRgba.rgb), linRgb(subRgbUnpremul), sub.a);
+
   vec3 K = pig.rgb / max(mass, EPS);     // K_eff per channel
   // Density scales K quadratically — same pigment mass absorbs more light
   // per unit thickness at higher concentrations. At density 0.3 absorption

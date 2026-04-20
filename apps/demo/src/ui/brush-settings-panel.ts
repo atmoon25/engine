@@ -60,11 +60,18 @@ const TEXTURE_MAPPINGS: readonly { value: BrushTextureMapping; label: string }[]
   { value: 'per-stamp', label: 'Per-stamp' },
 ]
 
+// Valid engine BlendMode values (packages/core/src/types/layer.ts). The
+// previous list used the Canvas2D-style name 'source-over', which isn't in
+// the engine union — the dropdown would default to a string the renderer's
+// setBlendForMode falls back to 'normal' for, leaving the UI stuck on a
+// label that couldn't round-trip through the composite program.
 const BLEND_MODES: readonly string[] = [
-  'source-over',
+  'normal',
   'multiply',
   'screen',
   'overlay',
+  'darken',
+  'lighten',
   'destination-out',
 ]
 
@@ -716,7 +723,7 @@ export const wireBrushSettingsPanel = (deps: {
     ))
     g.appendChild(selectRow(
       'Blend mode',
-      workingDef!.composite?.blendMode ?? 'source-over',
+      workingDef!.composite?.blendMode ?? 'normal',
       BLEND_MODES.map(m => ({ value: m, label: m })),
       v => mutate(d => ({
         ...d,
