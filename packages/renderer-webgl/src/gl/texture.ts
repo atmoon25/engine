@@ -72,3 +72,30 @@ export const readPixels = (
 export const disposeTexture = (gl: WebGL2RenderingContext, texture: Texture2D | null): void => {
   if (texture) gl.deleteTexture(texture.handle)
 }
+
+/**
+ * Half-float RGBA texture for wet-paint simulation surfaces. Requires
+ * `EXT_color_buffer_float` / `EXT_color_buffer_half_float` to be renderable;
+ * callers should probe the extension before constructing one and degrade if
+ * unavailable.
+ */
+export const createFloatTexture2D = (
+  gl: WebGL2RenderingContext,
+  width: number,
+  height: number,
+): Texture2D => {
+  const handle = gl.createTexture()
+  if (!handle) throw new Error('createTexture (float) failed')
+  gl.bindTexture(gl.TEXTURE_2D, handle)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null)
+  // LINEAR filtering is required for Phase 3's semi-Lagrangian advect —
+  // the shader samples pigmentA at a back-traced sub-texel position so
+  // bilinear interpolation is the whole point. Phase 2 had set this to
+  // NEAREST to dodge a cloudy-interior artefact that turned out to be
+  // a different bug (double-premul in composite.blit, fixed in 8d1a9ca).
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  return { handle, width, height }
+}

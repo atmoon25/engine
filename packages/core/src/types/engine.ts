@@ -33,6 +33,16 @@ export type CreateEngineOptions = {
    * `registerModule` between document creation and the first stroke.
    */
   readonly modules?: readonly OfficialEngineModule[]
+  /**
+   * Deterministic tick mode. When true, the render scheduler's per-frame
+   * module onTick dispatch uses a fixed 16 ms delta instead of the
+   * wall-clock gap since the previous frame. Use this to make wet-sim
+   * diffusion/drying/advection byte-identical across capture runs so
+   * screenshot diffs catch real regressions without tripping on
+   * wall-clock noise. The performance manager still sees real wall-clock
+   * deltas — only module ticks become frame-indexed.
+   */
+  readonly deterministicTick?: boolean
 }
 
 export type CreateDocumentResult = { readonly snapshot: DocumentSnapshot }

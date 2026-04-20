@@ -413,9 +413,80 @@
         min-height: 0;
       }
       .panel-controls {
-        padding: 18px 22px;
+        padding: 0;
         overflow-y: auto;
         border-right: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+      }
+      .panel-tabs {
+        display: flex;
+        gap: 2px;
+        padding: 10px 12px 0 12px;
+        background: var(--bg-panel);
+        border-bottom: 1px solid var(--border);
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        overflow-x: auto;
+        scrollbar-width: thin;
+        flex-shrink: 0;
+      }
+      .panel-tab {
+        background: transparent;
+        border: 1px solid transparent;
+        border-bottom: none;
+        color: var(--text-muted);
+        padding: 8px 12px;
+        border-radius: 6px 6px 0 0;
+        cursor: pointer;
+        font-size: 12px;
+        font-family: inherit;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transform: translateY(1px);
+      }
+      .panel-tab:hover {
+        color: var(--text);
+        background: var(--bg-input);
+      }
+      .panel-tab.active {
+        background: var(--bg-app);
+        color: var(--text);
+        border-color: var(--border);
+      }
+      .panel-controls > .control-group {
+        padding: 18px 22px;
+      }
+      .subgroup-heading {
+        margin: 14px 0 6px 0;
+        font-size: 11px;
+        color: var(--text-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        font-weight: 600;
+      }
+      .subgroup-heading:first-child { margin-top: 2px; }
+      .subgroup-note {
+        margin: 10px 0 0 0;
+        font-size: 11px;
+        color: var(--text-muted);
+        line-height: 1.4;
+        font-style: italic;
+      }
+      /* Every slider/select/checkbox is wrapped in .control-row-wrap when
+         it has an explanatory description. The description sits on its
+         own line below the row, muted, so it doesn't fight the label for
+         horizontal space — crucial on mobile where the label column is
+         narrow anyway. */
+      .control-row-wrap { padding: 4px 0; }
+      .control-row-wrap .control-row { padding: 2px 0; }
+      .control-desc {
+        margin-top: 2px;
+        padding-left: 142px;  /* aligns under the slider on desktop (130px label + 12px gap) */
+        color: var(--text-muted);
+        font-size: 11px;
+        line-height: 1.4;
       }
       .panel-preview {
         display: flex;
@@ -510,6 +581,69 @@
         width: 18px;
         height: 18px;
       }
+      /* Mobile / narrow layout — stack panel body vertically and stack each
+         control row (label above slider+val) so the range input has real
+         pixels to work with. The desktop 130px-label grid collapses the
+         slider to zero width on iPhone, which is what caused every slider
+         to be unusable. */
+      @media (max-width: 820px) {
+        .panel {
+          top: 0; left: 0; right: 0; bottom: 0;
+          border-radius: 0;
+          border: none;
+        }
+        .panel-body {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto 1fr;
+        }
+        .panel-controls {
+          border-right: none;
+          border-bottom: 1px solid var(--border);
+        }
+        .panel-preview {
+          min-height: 180px;
+          padding: 12px 14px;
+        }
+        .panel-preview h3 { font-size: 12px; }
+        .control-row {
+          grid-template-columns: 1fr auto;
+          grid-template-rows: auto auto;
+          gap: 4px 10px;
+          row-gap: 2px;
+          padding: 10px 0;
+        }
+        .control-row label {
+          grid-column: 1 / -1;
+          grid-row: 1;
+          font-size: 13px;
+          color: var(--text);
+        }
+        .control-row input[type="range"] {
+          grid-column: 1;
+          grid-row: 2;
+          min-width: 0;
+          height: 28px;
+        }
+        .control-row .val {
+          grid-column: 2;
+          grid-row: 2;
+          min-width: 48px;
+          font-size: 13px;
+        }
+        .control-row.toggle-row {
+          grid-template-columns: 1fr auto;
+          grid-template-rows: auto;
+        }
+        .control-row.toggle-row label { grid-column: 1; grid-row: 1; }
+        .control-row.toggle-row input[type="checkbox"] { grid-column: 2; grid-row: 1; }
+        .panel-header { padding: 12px 16px; }
+        .panel-header h2 { font-size: 16px; }
+        .panel-controls > .control-group { padding: 14px 16px; }
+        .panel-tabs { padding: 8px 10px 0 10px; }
+        .panel-tab { padding: 10px 10px; font-size: 13px; }
+        .control-desc { padding-left: 0; font-size: 12px; margin-top: 4px; }
+      }
+
       .control-row select {
         background: var(--bg-input);
         color: var(--text);
@@ -629,9 +763,22 @@
       .vt-row-label {
         position: absolute;
         font-size: 11px;
+        transform: translateY(-2px);
+        white-space: nowrap;
+        max-width: 900px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .vt-row-label .vt-row-name {
         color: #475060;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        transform: translateY(-2px);
+        font-weight: 600;
+      }
+      .vt-row-label .vt-row-desc {
+        color: #8b92a0;
+        font-family: system-ui, -apple-system, sans-serif;
+        font-weight: 400;
+        margin-left: 8px;
       }
       .vt-tile-label {
         position: absolute;

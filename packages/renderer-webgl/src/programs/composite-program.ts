@@ -33,7 +33,19 @@ const setBlendForMode = (gl: WebGL2RenderingContext, mode: BlendMode) => {
       return
     case 'normal':
     default:
-      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      // Premultiplied over-compositing. Layer textures and the active-stroke
+      // surface store pixels as (color·alpha, alpha) because the stamp program
+      // blends non-premul source into a cleared-transparent FBO, producing
+      // premul output. Blending those premul pixels with SRC_ALPHA (the old
+      // value here) re-multiplied the rgb channels by alpha every composite
+      // pass — a 0.5-alpha white stamp stored (0.5,0.5,0.5,0.5) became
+      // (0.25,0.25,0.25,0.5) after being blit into the layer, then stayed
+      // premul-dark when blit into the doc scratch, and finally landed on
+      // the white canvas as 0.75 grey instead of 1.0 white. User-reported
+      // symptom: grey halo around every soft-edged stroke, especially
+      // visible with white paint on the white canvas. The premul blend
+      // below is the standard over-operation for premultiplied sources.
+      gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       return
   }
 }

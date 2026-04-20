@@ -1,8 +1,8 @@
 import type {
   AffineMatrix, BlendMode, BrushTextureSource, DocumentSnapshot, DrawingRenderer,
   FlatExportOptions, FlatExportResult, GroupLayer, Layer, LayerId, LockedStrokeConfig,
-  RendererCapabilities, RendererMemoryStats, Size, StampCommand, StrokeId, ViewportState,
-  ViewportTransform,
+  RendererCapabilities, RendererMemoryStats, ResolvedWatercolorParams, Size,
+  StampCommand, StrokeId, ViewportState, ViewportTransform, WetSplatCommand,
 } from '@drawtopia/engine-core'
 import { acquireContext, attachLossHandlers, type ContextLossHandlers } from './gl/context.js'
 import { GLState } from './gl/state.js'
@@ -10,9 +10,18 @@ import { LayerTextureStore } from './surfaces/layer-textures.js'
 import { ActiveStrokeSurface } from './surfaces/active-stroke-surface.js'
 import { ScratchPool } from './surfaces/scratch-pool.js'
 import { BrushTextureStore } from './surfaces/brush-textures.js'
+import { WetSimStore } from './surfaces/wet-sim-textures.js'
 import { createStampProgram, type StampProgram } from './programs/stamp-program.js'
 import { createCompositeProgram, type CompositeProgram } from './programs/composite-program.js'
 import { createPresentProgram, type PresentProgram } from './programs/present-program.js'
+import { createWetDepositProgram, type WetDepositProgram } from './programs/wet-deposit-program.js'
+import { createKmCompositeProgram, type KmCompositeProgram } from './programs/km-composite-program.js'
+import { createWetEdgeDarkenProgram, type WetEdgeDarkenProgram } from './programs/wet-edge-darken-program.js'
+import { createWetSeedProgram, type WetSeedProgram } from './programs/wet-seed-program.js'
+import { createWetDiffuseProgram, type WetDiffuseProgram } from './programs/wet-diffuse-program.js'
+import { createWetEvaporateProgram, type WetEvaporateProgram } from './programs/wet-evaporate-program.js'
+import { createWetCapillaryProgram, type WetCapillaryProgram } from './programs/wet-capillary-program.js'
+import { createWetAdvectProgram, type WetAdvectProgram } from './programs/wet-advect-program.js'
 import { exportFlat } from './export/flat-export.js'
 
 const texturesEnabledForTier = (tier: 'low' | 'medium' | 'high'): boolean => tier !== 'low'
@@ -87,6 +96,15 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   let stamp: StampProgram | null = null
   let composite: CompositeProgram | null = null
   let present: PresentProgram | null = null
+  let wetSim: WetSimStore | null = null
+  let wetDeposit: WetDepositProgram | null = null
+  let kmComposite: KmCompositeProgram | null = null
+  let wetEdgeDarken: WetEdgeDarkenProgram | null = null
+  let wetSeed: WetSeedProgram | null = null
+  let wetDiffuse: WetDiffuseProgram | null = null
+  let wetEvaporate: WetEvaporateProgram | null = null
+  let wetCapillary: WetCapillaryProgram | null = null
+  let wetAdvect: WetAdvectProgram | null = null
   let loss: ContextLossHandlers | null = null
   let snapshot: DocumentSnapshot | null = null
   let activeConfig: LockedStrokeConfig | null = null
@@ -106,6 +124,11 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   // persistent textures without requiring the engine to re-send attachDocument.
   const trackedLayers: Layer[] = []
   let contextLost = false
+
+  // Cache of per-layer wet params — the K-M compositor runs on every frame
+  // a wet layer is visible, but the engine only hands params in during
+  // depositWetSplat/beginWetLayer. Stashing them here avoids a round-trip.
+  const wetLayerParams = new Map<LayerId, ResolvedWatercolorParams>()
 
   const rememberLayer = (layer: Layer): void => {
     const idx = trackedLayers.findIndex(l => l.id === layer.id)
@@ -127,9 +150,18 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     active = new ActiveStrokeSurface(gl)
     scratch = new ScratchPool(gl)
     brushTextures = new BrushTextureStore(gl)
+    wetSim = new WetSimStore(gl)
     stamp = createStampProgram(gl)
     composite = createCompositeProgram(gl)
     present = createPresentProgram(gl)
+    wetDeposit = createWetDepositProgram(gl)
+    kmComposite = createKmCompositeProgram(gl)
+    wetEdgeDarken = createWetEdgeDarkenProgram(gl)
+    wetSeed = createWetSeedProgram(gl)
+    wetDiffuse = createWetDiffuseProgram(gl)
+    wetEvaporate = createWetEvaporateProgram(gl)
+    wetCapillary = createWetCapillaryProgram(gl)
+    wetAdvect = createWetAdvectProgram(gl)
     capabilities = introspectCapabilities(gl)
     if (snapshot) {
       active.ensure(snapshot.size)
@@ -148,9 +180,18 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       active = new ActiveStrokeSurface(gl)
       scratch = new ScratchPool(gl)
       brushTextures = new BrushTextureStore(gl)
+      wetSim = new WetSimStore(gl)
       stamp = createStampProgram(gl)
       composite = createCompositeProgram(gl)
       present = createPresentProgram(gl)
+      wetDeposit = createWetDepositProgram(gl)
+      kmComposite = createKmCompositeProgram(gl)
+      wetEdgeDarken = createWetEdgeDarkenProgram(gl)
+      wetSeed = createWetSeedProgram(gl)
+      wetDiffuse = createWetDiffuseProgram(gl)
+      wetEvaporate = createWetEvaporateProgram(gl)
+      wetCapillary = createWetCapillaryProgram(gl)
+      wetAdvect = createWetAdvectProgram(gl)
       capabilities = introspectCapabilities(gl)
       // Internal self-healing: mark all GPU-backed fields invalid on context
       // loss and rebuild them on restore. Runs BEFORE subscriber handlers so
@@ -162,7 +203,11 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         // the lost context silently ignores them and could surface errors on
         // some drivers.
         stamp = null; composite = null; present = null
+        wetDeposit = null; kmComposite = null; wetEdgeDarken = null
+        wetSeed = null; wetDiffuse = null; wetEvaporate = null
+        wetCapillary = null; wetAdvect = null
         layers = null; active = null; scratch = null; brushTextures = null
+        wetSim = null
         state = null; gl = null
       })
       loss.onRestored(() => {
@@ -175,10 +220,19 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       stamp?.dispose(); stamp = null
       composite?.dispose(); composite = null
       present?.dispose(); present = null
+      wetDeposit?.dispose(); wetDeposit = null
+      kmComposite?.dispose(); kmComposite = null
+      wetEdgeDarken?.dispose(); wetEdgeDarken = null
+      wetSeed?.dispose(); wetSeed = null
+      wetDiffuse?.dispose(); wetDiffuse = null
+      wetEvaporate?.dispose(); wetEvaporate = null
+      wetCapillary?.dispose(); wetCapillary = null
+      wetAdvect?.dispose(); wetAdvect = null
       layers?.disposeAll(); layers = null
       active?.dispose(); active = null
       scratch?.dispose(); scratch = null
       brushTextures?.disposeAll(); brushTextures = null
+      wetSim?.disposeAll(); wetSim = null
       loss?.dispose(); loss = null
       state?.reset(); state = null
       gl = null
@@ -198,6 +252,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       const activeStats = active?.stats() ?? { hasTexture: false, bytes: 0 }
       const scratchStats = scratch?.stats() ?? { slotCount: 0, totalBytes: 0 }
       const brushStats = brushTextures?.stats() ?? { count: 0, totalBytes: 0 }
+      const wetStats = wetSim?.stats() ?? { count: 0, totalBytes: 0 }
       return {
         layerTextureBytes: layerStats.totalBytes,
         layerCount: layerStats.count,
@@ -206,6 +261,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         scratchSlotCount: scratchStats.slotCount,
         brushTextureBytes: brushStats.totalBytes,
         brushTextureCount: brushStats.count,
+        wetSimBytes: wetStats.totalBytes,
+        wetSimLayerCount: wetStats.count,
       }
     },
 
@@ -224,6 +281,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     detachDocument() {
       layers?.disposeAll()
       active?.dispose()
+      wetSim?.disposeAll()
       trackedLayers.length = 0
       snapshot = null
     },
@@ -244,6 +302,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     },
     releaseLayerTexture(id: LayerId) {
       layers?.release(id)
+      wetSim?.release(id)
+      wetLayerParams.delete(id)
       forgetLayer(id)
     },
 
@@ -318,6 +378,279 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       active?.clear()
       activeConfig = null
       activeTextureRef = null
+    },
+
+    beginWetLayer(layerId: LayerId, params: ResolvedWatercolorParams) {
+      if (!gl || !wetSim || !snapshot) return
+      if (!wetSim.isSupported()) return
+      wetSim.ensure(layerId, snapshot.size)
+      wetLayerParams.set(layerId, params)
+    },
+
+    endWetLayer(_layerId: LayerId) {
+      // Phase 1: nothing to do. Phase 3 will flush any pending sim tick state.
+    },
+
+    depositWetSplat(layerId: LayerId, splats: readonly WetSplatCommand[], params: ResolvedWatercolorParams) {
+      if (splats.length === 0) return
+      if (!gl || !wetSim || !wetDeposit || !snapshot) return
+      const entry = wetSim.ensure(layerId, snapshot.size)
+      if (!entry) return
+      wetLayerParams.set(layerId, params)
+      const paperTexture = params.paperId && brushTextures
+        ? brushTextures.get(params.paperId)
+        : null
+      // Read the real stamp hardness from the active stroke's locked config.
+      // Previous versions hardcoded 0.55 here, which made every watercolor
+      // stroke land with a soft edge no matter what the brush declared —
+      // and because soft stamps at tight spacing overlap with partial-
+      // coverage transition zones, the K-M compositor's alpha curve
+      // amplified the per-stamp pattern into visible interior mottling.
+      const hardness = activeConfig?.brush.shape.hardness ?? 0.55
+
+      // Phase 4 — snapshot pigmentA → pigmentB before the deposit batch so
+      // the shader can sample "what was there a moment ago" without
+      // feedback. Binding pigmentA as both sampler and render target is
+      // undefined behaviour; the pre-batch copy gives every stamp a
+      // stable view of the stroke's prior deposits to blend pickup K
+      // against. Same-format float copy via blitFramebuffer.
+      if (params.pickup > 0.001) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, entry.pigmentAFbo.handle)
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, entry.pigmentBFbo.handle)
+        gl.blitFramebuffer(
+          0, 0, entry.size.width, entry.size.height,
+          0, 0, entry.size.width, entry.size.height,
+          gl.COLOR_BUFFER_BIT, gl.NEAREST,
+        )
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
+      }
+
+      // Rewetting reads the layer's existing RGBA8 — dry pigment the brush
+      // can lift back into the wet simulation. Null when rewetting is off
+      // so the shader's substrate branch short-circuits.
+      const layerEntry = layers?.get(layerId)
+      const substrate = params.rewetting > 0.001 && layerEntry ? layerEntry.texture : null
+
+      entry.pigmentAFbo.bind()
+      gl.viewport(0, 0, entry.size.width, entry.size.height)
+      wetDeposit.draw(splats, {
+        documentSize: snapshot.size,
+        hardness,
+        paperTexture: paperTexture ?? null,
+        paperScale: params.paperScale,
+        paperGrainStrength: params.paperGrainStrength,
+        previousPigment: params.pickup > 0.001 ? entry.pigmentB : null,
+        substrate,
+        pickup: params.pickup,
+        rewetting: params.rewetting,
+        pigmentStaining: params.pigmentStaining,
+      })
+      // Seed wetMap from the just-deposited pigment so diffusion has
+      // somewhere to spread from. The seed program uses a MAX blend so
+      // overlapping wet strokes accumulate wetness rather than fighting.
+      if (wetSeed) {
+        entry.wetMapFbo.bind()
+        gl.viewport(0, 0, entry.size.width, entry.size.height)
+        wetSeed.draw({
+          pigmentA: entry.pigmentA,
+          wetness: params.wetness,
+          flow: params.flow,
+        })
+      }
+    },
+
+    tickWetSimulation(layerId: LayerId, dtMs: number, params: ResolvedWatercolorParams) {
+      if (!gl || !wetSim || !wetDiffuse || !wetEvaporate) return
+      const entry = wetSim.get(layerId)
+      if (!entry) return
+
+      const texelSize = { x: 1 / entry.size.width, y: 1 / entry.size.height }
+      const paperTex = params.paperId && brushTextures
+        ? brushTextures.get(params.paperId)
+        : null
+
+      // 1. Capillary: update the velocity field from paper-height gradient,
+      //    wetness gradient, and damping. Reads velocityA + wetMap + paper,
+      //    writes velocityB, swaps so velocityA holds the new state.
+      //    capillaryGain scales with bleed (higher bleed → more flow into
+      //    paper valleys); backrunStrength is the dedicated param that
+      //    produces Curtis's "cauliflower" at drying-edge boundaries.
+      if (wetCapillary && (params.bleed > 0.001 || params.backrunStrength > 0.001)) {
+        entry.velocityBFbo.bind()
+        gl.viewport(0, 0, entry.size.width, entry.size.height)
+        wetCapillary.draw({
+          velocity: entry.velocityA,
+          wetMap: entry.wetMap,
+          paperTexture: paperTex,
+          texelSize,
+          documentSize: entry.size,
+          paperScale: params.paperScale,
+          damping: 0.92,
+          // Smaller capillary gain so the fluid-dynamics pass stays
+          // subordinate to the diffusion one — advect displaces along
+          // a few texels per tick, diffusion handles the rest.
+          capillaryGain: params.bleed * 0.7,
+          backrunStrength: params.backrunStrength * 0.6,
+          dtMs,
+        })
+        wetSim.swapVelocity(layerId)
+
+        // 2. Advect: semi-Lagrangian back-trace pigmentA along velocityA,
+        //    write to pigmentB, swap. Without a live velocity field this
+        //    pass is a no-op, so it's inside the same guard.
+        if (wetAdvect) {
+          entry.pigmentBFbo.bind()
+          gl.viewport(0, 0, entry.size.width, entry.size.height)
+          wetAdvect.draw({
+            pigmentA: entry.pigmentA,
+            velocity: entry.velocityA,
+            texelSize,
+            dtMs,
+          })
+          wetSim.swapPigment(layerId)
+        }
+      }
+
+      // 3. Diffusion: N Jacobi iterations per tick, ping-ponging pigmentA
+      //    <-> B. Two iterations per frame keeps the spread visible without
+      //    drowning the silhouette inside one frame.
+      const iterations = 2
+      const diffuseRate = params.bleed
+      for (let i = 0; i < iterations; i++) {
+        entry.pigmentBFbo.bind()
+        gl.viewport(0, 0, entry.size.width, entry.size.height)
+        wetDiffuse.draw({
+          pigmentA: entry.pigmentA,
+          wetMap: entry.wetMap,
+          texelSize,
+          diffuseRate,
+          capillaryRadius: params.capillaryRadius,
+        })
+        wetSim.swapPigment(layerId)
+      }
+
+      // 4. Evaporate: render into pigmentB (stale after diffusion) as a
+      //    same-format scratch, then blit → wetMap.
+      entry.pigmentBFbo.bind()
+      gl.viewport(0, 0, entry.size.width, entry.size.height)
+      wetEvaporate.draw({
+        wetMap: entry.wetMap,
+        dryingRate: params.dryingRate,
+        dtMs,
+      })
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, entry.pigmentBFbo.handle)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, entry.wetMapFbo.handle)
+      gl.blitFramebuffer(
+        0, 0, entry.size.width, entry.size.height,
+        0, 0, entry.size.width, entry.size.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      )
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
+    },
+
+    applyWetEdgeDarken(
+      layerId: LayerId,
+      params: ResolvedWatercolorParams,
+      bounds?: { x: number; y: number; width: number; height: number },
+    ) {
+      if (!gl || !wetSim || !wetEdgeDarken) return
+      const entry = wetSim.get(layerId)
+      if (!entry) return
+      // Ping-pong: render into pigmentB sampling pigmentA. Copy prior
+      // contents first — we need pigmentB to mirror pigmentA outside the
+      // stroke's dirty rect so the post-swap pigmentA keeps everything
+      // outside the stroke intact. Use the K-M compositor's blit? No, we
+      // need pigmentA→pigmentB as a float-to-float passthrough. Simpler:
+      // let the scissor rect gate the write, and prime pigmentB with a full
+      // blit of pigmentA first via the edge-darken shader with edge=0.
+      entry.pigmentBFbo.bind()
+      gl.viewport(0, 0, entry.size.width, entry.size.height)
+      gl.disable(gl.SCISSOR_TEST)
+      // Full-surface copy with edge=0 (the shader noops at 0).
+      wetEdgeDarken.draw({
+        pigmentA: entry.pigmentA,
+        texelSize: { x: 1 / entry.size.width, y: 1 / entry.size.height },
+        edgeDarkening: 0,
+      })
+      // Now run the real edge-darken, scissored to the stroke's dirty rect
+      // so unrelated regions (previous strokes) aren't amplified cumulatively.
+      if (bounds && params.edgeDarkening > 0) {
+        // Doc-space is y-down but GL scissor is y-up; flip once here.
+        const x = Math.max(0, Math.floor(bounds.x))
+        const w = Math.max(1, Math.ceil(bounds.width))
+        const h = Math.max(1, Math.ceil(bounds.height))
+        const y = Math.max(0, entry.size.height - Math.ceil(bounds.y) - h)
+        gl.enable(gl.SCISSOR_TEST)
+        gl.scissor(x, y, w, h)
+        wetEdgeDarken.draw({
+          pigmentA: entry.pigmentA,
+          texelSize: { x: 1 / entry.size.width, y: 1 / entry.size.height },
+          edgeDarkening: params.edgeDarkening,
+        })
+        gl.disable(gl.SCISSOR_TEST)
+      }
+      wetSim.swapPigment(layerId)
+    },
+
+    bakeDryWetLayer(layerId: LayerId) {
+      if (!gl || !wetSim || !kmComposite || !layers || !composite) return
+      const wetEntry = wetSim.get(layerId)
+      if (!wetEntry) return
+      const layerEntry = layers.get(layerId)
+      if (!layerEntry) return
+      // Bake the K-M output into the layer's RGBA8 so the standard
+      // tile-delta history, export, and compositor paths treat it like a
+      // normal stroke. Critically, the K-M call here MUST use the same
+      // resolved per-layer wet params that the per-frame compositor uses
+      // — passing nothing here meant density / paper grain / paper scale
+      // all silently fell back to defaults at bake time, so visual-test
+      // sweeps for those settings looked identical no matter what the
+      // tile selected. Pull from the per-layer cache populated by
+      // depositWetSplat / beginWetLayer.
+      const wetParams = wetLayerParams.get(layerId) ?? null
+      const paperTex = wetParams?.paperId && brushTextures
+        ? brushTextures.get(wetParams.paperId)
+        : null
+      const paperRgba = { r: 1, g: 1, b: 1, a: 0 }
+      wetEntry.displayFbo.bind()
+      gl.viewport(0, 0, wetEntry.size.width, wetEntry.size.height)
+      kmComposite.draw({
+        pigmentA: wetEntry.pigmentA,
+        substrate: layerEntry.texture,
+        paperRgba,
+        paperTexture: paperTex,
+        documentSize: wetEntry.size,
+        ...(wetParams?.paperScale !== undefined ? { paperScale: wetParams.paperScale } : {}),
+        ...(wetParams?.paperGrainStrength !== undefined ? { paperGrainStrength: wetParams.paperGrainStrength } : {}),
+        ...(wetParams?.pigmentDensity !== undefined ? { pigmentDensity: wetParams.pigmentDensity } : {}),
+      })
+      // Same-format pure copy of displayRGBA → layer texture via
+      // blitFramebuffer. composite.blit re-enables premul 'over' blending
+      // in setBlendForMode, which over-brightens already-present layer
+      // pixels (a passthrough K-M output of (col, 0.5) blitted over
+      // (col, 0.5) gave col·1.5 instead of col, so paper-grain valleys
+      // got lifted back to opaque). blitFramebuffer skips the shader
+      // entirely and copies bytes 1:1.
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, wetEntry.displayFbo.handle)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, layerEntry.framebuffer.handle)
+      gl.blitFramebuffer(
+        0, 0, wetEntry.size.width, wetEntry.size.height,
+        0, 0, layerEntry.texture.width, layerEntry.texture.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      )
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
+      wetSim.clearEntry(layerId)
+    },
+
+    isWetLayer(layerId: LayerId): boolean {
+      return wetSim?.has(layerId) ?? false
+    },
+
+    discardWetLayer(layerId: LayerId) {
+      wetSim?.clearEntry(layerId)
     },
 
     readLayerTile(layerId: LayerId, tileX: number, tileY: number, tileSize: number) {
@@ -413,7 +746,16 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           }
           if (child.kind === 'group') {
             const slot = scratchRef.acquire(snapshotRef.size)
+            // Update currentBoundFramebuffer before recursion so any wet
+            // layer encountered inside this nested group's children
+            // restores to THIS scratch slot, not the parent. Without this
+            // swap, renderWetLayerIfAny captures the outer FBO via
+            // currentBoundFramebuffer and returns to it after its K-M
+            // pass, draining all subsequent nested-group children into
+            // the wrong buffer.
+            const prevBound: WebGLFramebuffer | null = currentBoundFramebuffer
             slot.framebuffer.bind()
+            currentBoundFramebuffer = slot.framebuffer.handle
             glRef.viewport(0, 0, snapshotRef.size.width, snapshotRef.size.height)
             glRef.disable(glRef.BLEND)
             glRef.clearColor(0, 0, 0, 0)
@@ -422,7 +764,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
             // Return to the outer framebuffer that called us. Since we were
             // bound to a parent scratch (or the top-level scratch), rebind it
             // after the recursive pass.
-            glRef.bindFramebuffer(glRef.FRAMEBUFFER, currentBoundFramebuffer)
+            glRef.bindFramebuffer(glRef.FRAMEBUFFER, prevBound)
+            currentBoundFramebuffer = prevBound
             glRef.viewport(0, 0, snapshotRef.size.width, snapshotRef.size.height)
             compositeRef.blit(slot.texture, child.opacity, child.blendMode)
             slot.release()
@@ -431,11 +774,53 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           if (child.kind !== 'paint_raster' && child.kind !== 'material_raster') continue
           const entry = layers2.get(child.id)
           if (!entry) continue
-          compositeRef.blit(entry.texture, child.opacity, child.blendMode)
+          const wetTex = renderWetLayerIfAny(child.id, entry.texture)
+          compositeRef.blit(wetTex ?? entry.texture, child.opacity, child.blendMode)
           if (isActiveTarget) drawActivePreviewComposite(child.opacity)
         }
       }
       let currentBoundFramebuffer: WebGLFramebuffer | null = null as WebGLFramebuffer | null
+      const wetSimRef = wetSim
+      const kmRef = kmComposite
+      const brushTexturesRef = brushTextures
+      // Paper alpha = 0 so the wet layer's display texture is transparent
+      // where no pigment has been deposited — the document background (or
+      // lower layers) shows through. Stacking respects the declared layer
+      // order; the wet-sim layer doesn't get to override that.
+      const paperRgba = { r: 1, g: 1, b: 1, a: 0 }
+      const renderWetLayerIfAny = (
+        layerId: LayerId,
+        substrate: import('./gl/texture.js').Texture2D,
+      ): import('./gl/texture.js').Texture2D | null => {
+        if (!wetSimRef || !kmRef) return null
+        const wetEntry = wetSimRef.get(layerId)
+        if (!wetEntry) return null
+        // Look up layer-scope wet params — we persist them on the wet-sim
+        // entry so presentScene can paper-mask without a round-trip through
+        // the engine. Phase 2 stores them on the entry via depositWetSplat.
+        const wetParams = wetLayerParams.get(layerId) ?? null
+        const paperTex = wetParams && wetParams.paperId && brushTexturesRef
+          ? brushTexturesRef.get(wetParams.paperId)
+          : null
+        // Render K-M compositor output into the layer's display texture.
+        const prev: WebGLFramebuffer | null = currentBoundFramebuffer
+        wetEntry.displayFbo.bind()
+        glRef.viewport(0, 0, wetEntry.size.width, wetEntry.size.height)
+        kmRef.draw({
+          pigmentA: wetEntry.pigmentA,
+          substrate,
+          paperRgba,
+          paperTexture: paperTex,
+          documentSize: snapshotRef.size,
+          ...(wetParams?.paperScale !== undefined ? { paperScale: wetParams.paperScale } : {}),
+          ...(wetParams?.paperGrainStrength !== undefined ? { paperGrainStrength: wetParams.paperGrainStrength } : {}),
+          ...(wetParams?.pigmentDensity !== undefined ? { pigmentDensity: wetParams.pigmentDensity } : {}),
+        })
+        // Restore caller's framebuffer before blit.
+        glRef.bindFramebuffer(glRef.FRAMEBUFFER, prev)
+        glRef.viewport(0, 0, snapshotRef.size.width, snapshotRef.size.height)
+        return wetEntry.displayRGBA
+      }
       const drawActivePreviewComposite = (layerOpacity: number): void => {
         try {
           compositeRef.blit(activeRef.getTexture(), activeStrokeOpacity * layerOpacity, 'normal')
@@ -492,7 +877,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         if (child.kind !== 'paint_raster' && child.kind !== 'material_raster') continue
         const entry = layers2.get(child.id)
         if (!entry) continue
-        compositeRef.blit(entry.texture, child.opacity, child.blendMode)
+        const wetTex = renderWetLayerIfAny(child.id, entry.texture)
+        compositeRef.blit(wetTex ?? entry.texture, child.opacity, child.blendMode)
         if (isActiveTarget) {
           drawActivePreviewComposite(child.opacity)
           emittedTopLevelPreview = true

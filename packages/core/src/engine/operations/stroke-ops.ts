@@ -22,10 +22,12 @@ import type { DiagnosticsManager } from '../../diagnostics/index.js'
 import type { StrokeDebugEvent } from '../../types/engine.js'
 import type { ProcessedPoint } from '../../stroke/point-history.js'
 import type { StampCommand } from '../../types/renderer.js'
+import type { WetSplatCommand } from '../../types/wet-sim.js'
 import type { FxManager, FxStrokeEvent, FxStrokeEventKind, FxStrokePoint } from '../../fx/index.js'
 import type { EngineStateMachine } from '../state-machine.js'
 import type { ModuleRegistry } from '../../registry/module-registry.js'
 import type { ModuleContext } from '../../types/module.js'
+import type { WetSimulationModule } from '../../modules/wet-simulation-module.js'
 
 export type StrokeOpsContext = {
   store: SnapshotStore | null
@@ -80,6 +82,112 @@ const toDebug = (
 
 const dirtyByStroke = new WeakMap<ManagedSession, DirtyTracker>()
 const lastEventByStroke = new WeakMap<ManagedSession, NormalizedInputEvent>()
+const wetStrokes = new WeakSet<ManagedSession>()
+
+const getWetSimModule = (ctx: StrokeOpsContext): WetSimulationModule | null => {
+  const m = ctx.modules.get('official.wet-simulation') as WetSimulationModule | null
+  return m
+}
+
+/**
+ * Determine whether a stroke should go through the wet-paint pipeline. Both
+ * the brush's material family AND the target layer's material family must be
+ * `watercolor`. If either isn't, the stroke falls back to classic stamps —
+ * this lets dry brushes (pencil, marker) coexist on a watercolor layer, and
+ * watercolor brushes coexist on a plain paint_raster (they'll look muted
+ * without the K-M pipeline, but still draw).
+ */
+const isWetStroke = (ctx: StrokeOpsContext, managed: ManagedSession): boolean => {
+  const cfg = managed.session.config
+  // Low-tier devices bypass the wet-sim pipeline entirely. The float
+  // textures (pigmentA/B, wetMap, velocityA/B) are ~40 B/pixel per wet
+  // layer, and running capillary/advect/diffuse/evaporate per tick costs
+  // several draw passes every frame while wet — both too much for phones
+  // and integrated GPUs that the perf manager already classifies as low.
+  // Watercolor brushes still draw; they just go through the classic stamp
+  // path, which looks less authentic but keeps the canvas responsive.
+  if (cfg.performanceTier === 'low') return false
+  if (cfg.brush.material?.family !== 'watercolor') return false
+  if (!ctx.store) return false
+  const snapshot = ctx.store.getSnapshot()
+  const layer = findLayer(snapshot, cfg.targetLayerId)
+  if (!layer) return false
+  if (layer.kind !== 'material_raster') return false
+  return layer.materialFamily === 'watercolor'
+}
+
+const stampsToWetSplats = (
+  stamps: readonly StampCommand[],
+  strokeState: NonNullable<ReturnType<WetSimulationModule['getStrokeState']>>,
+): readonly WetSplatCommand[] => {
+  // K-M reflectance depends on the ratio K/S, not on K and S separately.
+  // The deposit shader stores only one value per channel and assumes S=1
+  // (single-constant K-M); to honour calibrated pigment presets that
+  // declare distinct S triplets, we pre-divide K by S here so the
+  // shader's S=1 math reproduces the same R_inf the preset's K,S would
+  // give. Without this scaling, low-S presets (ultramarine, phthalo)
+  // came out muted because their effective K was much smaller than the
+  // preset intended.
+  const K = strokeState.ks.K
+  const S = strokeState.ks.S
+  const rp = strokeState.resolvedParams
+  // Dilution models water-to-pigment ratio on the brush. At 0 the pigment
+  // is at full strength; at 1 it's effectively clear water — K → 0 so
+  // the deposit has no absorption and the substrate shows through.
+  // Linear scale on K; the shader already assumes S=1 (see ratio-
+  // scaling below) so modifying K alone captures the visible effect.
+  const dilutionScale = 1 - Math.max(0, Math.min(1, rp.dilution ?? 0))
+  // K/S ratio — see the preset-K/S comment elsewhere. Multiply by
+  // dilutionScale here so every downstream path (deposit, K-M) sees
+  // the same thinned K.
+  const Keff = {
+    r: (K.r / Math.max(S.r, 1e-3)) * dilutionScale,
+    g: (K.g / Math.max(S.g, 1e-3)) * dilutionScale,
+    b: (K.b / Math.max(S.b, 1e-3)) * dilutionScale,
+  }
+  // Deposit rate = fraction of brush mass transferred per stamp. Scales
+  // pigmentLoad downstream (shader multiplies mass = opacity·flow·load)
+  // so high depositRate = more pigment per stamp; low = "dry brush".
+  const depositScale = Math.max(0, Math.min(1, rp.depositRate ?? 1))
+  return stamps.map(s => ({
+    position: s.position,
+    size: s.size,
+    opacity: s.opacity,
+    rotation: s.rotation,
+    aspect: s.aspect,
+    flow: rp.flow,
+    pigmentLoad: rp.pigmentLoad * depositScale,
+    // kmColor carries per-stamp K triplet and coverage weight (alpha). The
+    // deposit shader multiplies by shape falloff and opacity/flow/pigmentLoad
+    // for the final additive mass. Color alpha from the stamp is folded into
+    // the mass so erasing stamps or low-opacity brushes deposit less.
+    kmColor: { r: Keff.r, g: Keff.g, b: Keff.b, a: s.color.a },
+    texStrokeSeed: s.texStrokeSeed,
+  }))
+}
+
+const drawStampsOrSplats = (
+  ctx: StrokeOpsContext,
+  managed: ManagedSession,
+  stamps: readonly StampCommand[],
+): void => {
+  if (stamps.length === 0) return
+  const id = managed.session.id
+  if (!wetStrokes.has(managed)) {
+    ctx.renderer.drawStamps(id, stamps)
+    return
+  }
+  const wet = getWetSimModule(ctx)
+  const state = wet?.getStrokeState(id)
+  if (!wet || !state) {
+    // Fallback if the module didn't register state for this stroke.
+    ctx.renderer.drawStamps(id, stamps)
+    return
+  }
+  const layerId = managed.session.config.targetLayerId
+  const splats = stampsToWetSplats(stamps, state)
+  ctx.renderer.depositWetSplat?.(layerId, splats, state.resolvedParams)
+}
 
 const nowMs = (): number => {
   const g = globalThis as unknown as { performance?: { now(): number } }
@@ -134,10 +242,30 @@ export const beginStrokeOp = (
   if (ctx.stateMachine.getState() === 'ready') {
     ctx.stateMachine.transition('begin_stroke')
   }
+  // Dispatch onStrokeBegin FIRST so the wet-simulation module populates its
+  // per-stroke state (pigment K/S, resolved params) before the first stamps
+  // arrive. Order matters: drawStampsOrSplats below reads from that state.
   ctx.modules.dispatch('onStrokeBegin', managed.session, ctx.buildModuleContext())
+  // Only mark the stroke as wet when the module has actually produced
+  // stroke state. isWetStroke() just checks brush family + tier + layer
+  // kind — it does NOT tell us whether the renderer supports wet sim on
+  // this device (e.g. no float-color-buffer extension) or whether the
+  // module registered state. If we marked the stroke wet without
+  // verifying state, drawStampsOrSplats would fall back to drawStamps
+  // (into the classic active-stroke surface) AND finalizeStrokeOp would
+  // take the wet finalize path — skipping compositeActiveStrokeIntoLayer
+  // — so those fallback stamps would never get flattened into the layer.
+  if (isWetStroke(ctx, managed)) {
+    const wet = getWetSimModule(ctx)
+    const state = wet?.getStrokeState(id)
+    if (state) {
+      wetStrokes.add(managed)
+      ctx.renderer.beginWetLayer?.(locked.value.targetLayerId, state.resolvedParams)
+    }
+  }
   const out = managed.generator.process([validatedBegin.value.sample])
   if (out.stamps.length > 0) {
-    ctx.renderer.drawStamps(id, out.stamps)
+    drawStampsOrSplats(ctx, managed, out.stamps)
     accumulateDirty(managed, out.stamps)
     ctx.scheduleRender()
     recordFirstStampLatency(ctx, validatedBegin.value.sample.timestamp)
@@ -178,7 +306,7 @@ export const appendInputOp = (
   if (samples.length === 0) return ok(undefined)
   const out = managed.generator.process(samples)
   if (out.stamps.length > 0) {
-    ctx.renderer.drawStamps(id, out.stamps)
+    drawStampsOrSplats(ctx, managed, out.stamps)
     accumulateDirty(managed, out.stamps)
     ctx.scheduleRender()
     const lastSample = samples[samples.length - 1]!
@@ -225,7 +353,7 @@ export const finalizeStrokeOp = (
   ctx.sessions.setPhase(id, 'finalizing')
   const out = managed.generator.process([validated.value.sample])
   if (out.stamps.length > 0) {
-    ctx.renderer.drawStamps(id, out.stamps)
+    drawStampsOrSplats(ctx, managed, out.stamps)
     accumulateDirty(managed, out.stamps)
   }
   if (out.stamps.length > 0 || out.processedPoints.length > 0) {
@@ -234,15 +362,59 @@ export const finalizeStrokeOp = (
   // Emit any final fallback stamp for single-tap strokes.
   const tail = managed.generator.finish()
   if (tail.stamps.length > 0) {
-    ctx.renderer.drawStamps(id, tail.stamps)
+    drawStampsOrSplats(ctx, managed, tail.stamps)
     accumulateDirty(managed, tail.stamps)
     ctx.emitDebug(toDebug(id, tail.processedPoints, tail.stamps))
   }
   const layerId = managed.session.config.targetLayerId
   const dirty = dirtyByStroke.get(managed)
   const snapshot = ctx.store.getSnapshot()
+  const isWet = wetStrokes.has(managed)
   let undoPayload, redoPayload, approxBytes = 0
-  if (dirty?.hasAny()) {
+  // Watercolor finalize: leave pigmentA accumulating so subsequent strokes mix
+  // via Kubelka–Munk (yellow + blue → green requires additive K accumulation
+  // across multiple strokes before a single composite pass — baking at the
+  // end of each stroke would freeze stroke 1 into sRGB and stroke 2 would
+  // only mix against that baked reflectance, collapsing the math back toward
+  // paint-over-paint). Tile-delta undo is a no-op for wet strokes in Phase 1;
+  // Phase 3 will replace it with wet-state keyframe undo.
+  if (isWet) {
+    // Post-stroke passes that need the stroke's resolved params (captured at
+    // begin-time). Edge-darken runs here so each stroke finalizes with its
+    // own rim amplification, rather than having all strokes on the layer
+    // share one darkening value. Pass the stroke's dirty rect so the pass
+    // only rewrites pixels touched by THIS stroke — without scissoring,
+    // every new stroke re-amplifies every earlier stroke's silhouettes on
+    // the layer, exponential K boosts, broken sweeps.
+    const wet = getWetSimModule(ctx)
+    const state = wet?.getStrokeState(id)
+    // Skip the edge-darken dispatch entirely when the stroke's darkening
+    // parameter is zero. The pass performs a full-surface pigmentA→pigmentB
+    // copy before the scissored draw, and float16 bilinear sampling on the
+    // blit was contributing sub-texel precision wobbles that read as
+    // cloudy mottling inside otherwise-uniform stroke interiors.
+    if (state && state.resolvedParams.edgeDarkening > 0) {
+      const bounds = dirty?.bounds()
+      if (bounds) {
+        // Pad outward so the gradient sample (±8 texels) at the silhouette
+        // has room to see empty neighbours and so the boosted-K rim has
+        // a few pixels of margin to bake against.
+        const pad = 12
+        ctx.renderer.applyWetEdgeDarken?.(layerId, state.resolvedParams, {
+          x: bounds.x - pad,
+          y: bounds.y - pad,
+          width: bounds.width + pad * 2,
+          height: bounds.height + pad * 2,
+        })
+      } else {
+        ctx.renderer.applyWetEdgeDarken?.(layerId, state.resolvedParams)
+      }
+    }
+    undoPayload = buildTileDelta(ctx.renderer, layerId, [])
+    redoPayload = buildTileDelta(ctx.renderer, layerId, [])
+    ctx.renderer.endWetLayer?.(layerId)
+    wetStrokes.delete(managed)
+  } else if (dirty?.hasAny()) {
     const bounds = dirty.bounds()!
     const tiles = tilesForRect(bounds, snapshot.size)
     undoPayload = buildTileDelta(ctx.renderer, layerId, tiles)
@@ -285,6 +457,13 @@ export const cancelStrokeOp = (ctx: StrokeOpsContext, id: StrokeId): EngineResul
   const managed = ctx.sessions.get(id)
   if (!managed) return err('missing_target', `stroke ${id} not active`)
   ctx.renderer.discardActiveStroke(id)
+  if (wetStrokes.has(managed)) {
+    // Discard accumulated wet deposits without baking so the layer returns
+    // to pre-stroke state.
+    ctx.renderer.discardWetLayer?.(managed.session.config.targetLayerId)
+    ctx.renderer.endWetLayer?.(managed.session.config.targetLayerId)
+    wetStrokes.delete(managed)
+  }
   ctx.sessions.setPhase(id, 'cancelled')
   ctx.modules.dispatch('onStrokeCancel', managed.session, ctx.buildModuleContext())
   ctx.sessions.cancel(id)

@@ -114,7 +114,12 @@ export type BrushDefinition = {
 
   readonly material?: {
     readonly family: 'none' | 'watercolor' | 'acrylic' | 'oil' | 'smudge'
-    readonly params?: Readonly<Record<string, unknown>>
+    /**
+     * Per-family params. Structurally typed at author time — presets may pass a
+     * `WatercolorParams` (or future `AcrylicParams`, etc.) and the wet-simulation
+     * module narrows at runtime. Generic callers may use a raw record.
+     */
+    readonly params?: import('./wet-sim.js').WatercolorParams | Readonly<Record<string, unknown>>
   }
 
   readonly effects?: {

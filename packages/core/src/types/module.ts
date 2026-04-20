@@ -63,6 +63,14 @@ export interface ModuleContext {
     warn(message: string, details?: Record<string, unknown>): void
     error(message: string, details?: Record<string, unknown>): void
   }
+  /**
+   * Request another render frame. Used by modules that need to pump
+   * continuous updates between user-driven events — e.g. the wet-simulation
+   * module decays wetness and diffuses pigment over time while a watercolor
+   * stroke is still drying. Modules call this from `onTick` to keep the
+   * scheduler firing frames until they quiesce.
+   */
+  readonly scheduleRender?: () => void
 }
 
 export type ProcessedStrokePoint = {
@@ -113,6 +121,15 @@ export interface OfficialEngineModule {
   onStrokeFinalize?(session: StrokeSession, ctx: ModuleContext): ModuleResult
   onStrokeCancel?(session: StrokeSession, ctx: ModuleContext): ModuleResult
 
+  /**
+   * Per-frame tick invoked by the engine's render scheduler after the
+   * renderer's presentScene. Modules with time-evolving state (wet-sim
+   * diffusion/evaporation, effects with animation) advance one step here.
+   * `dtMs` is the frame delta in milliseconds, clamped to a reasonable
+   * maximum upstream so long pauses don't explode the step size.
+   */
+  onTick?(dtMs: number, ctx: ModuleContext): ModuleResult
+
   // History payloads
   buildHistoryUndoPayload?(operation: ModuleOperation, ctx: ModuleContext): unknown
   buildHistoryRedoPayload?(operation: ModuleOperation, ctx: ModuleContext): unknown
@@ -129,3 +146,4 @@ export type ModuleHookName =
   | 'onDocumentOpen' | 'onDocumentClose'
   | 'onLayerCreate' | 'onLayerDestroy'
   | 'onStrokeBegin' | 'onStrokeInput' | 'onStrokeRender' | 'onStrokeFinalize' | 'onStrokeCancel'
+  | 'onTick'

@@ -58,6 +58,22 @@ export type {
   DrawingRenderer, StampCommand, RendererCapabilities, RendererMemoryStats, BrushTextureSource,
 } from './types/renderer.js'
 export type {
+  PigmentPresetId, WatercolorParams, WatercolorLayerParams, ResolvedWatercolorParams,
+  WetSplatCommand, WetKeyframe,
+} from './types/wet-sim.js'
+export {
+  srgbToLinear, linearToSrgb, srgbToLinearTriplet, linearToSrgbTriplet,
+  reflectanceInfinite, reflectanceOverSubstrate, ksFromReflectance, mixKS,
+} from './materials/kubelka-munk.js'
+export type { Triplet, KSPair } from './materials/kubelka-munk.js'
+export {
+  listPigmentPresets, getPigmentPreset, resolveCustomRgb,
+} from './materials/pigment-presets.js'
+export type { PigmentPreset } from './materials/pigment-presets.js'
+export {
+  resolveWatercolorParams, WATERCOLOR_DEFAULTS,
+} from './materials/watercolor-params.js'
+export type {
   DrawingEngine, CreateEngineOptions, CreateDocumentResult, AddLayerOptions, EngineEventName,
   StrokeDebugEvent,
   RichExportOptions, RichImportPlanContext, ImportPlanResult, RichImportOptions,
@@ -70,11 +86,12 @@ export { bridgeManifestToCurrent } from './document/format-bridge.js'
 export type { FormatBridgeResult } from './document/format-bridge.js'
 
 export {
-  createMaterialsModule, createEffectsModule,
+  createMaterialsModule, createEffectsModule, createWetSimulationModule,
 } from './modules/index.js'
 export type {
   MaterialsModule, MaterialsModuleOptions, MaterialState,
   EffectsModule, EffectsModuleOptions, EffectInstance, EffectSample,
+  WetSimulationModule, WetLayerState, WetStrokeState,
 } from './modules/index.js'
 
 export type { PerformanceTier } from './performance/index.js'

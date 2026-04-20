@@ -141,6 +141,27 @@ export class ModuleRegistry {
     return out
   }
 
+  /**
+   * Per-frame tick dispatch. The engine calls this once per scheduled
+   * render after `renderer.presentScene`; any module with an `onTick`
+   * hook receives the frame delta so time-evolving state (wet simulation,
+   * animated effects) can advance in sync with the render cadence.
+   */
+  dispatchTick(dtMs: number, ctx: ModuleContext): readonly ModuleHookResult[] {
+    const out: ModuleHookResult[] = []
+    for (const m of this.list()) {
+      if (m.isSupported && !m.isSupported(ctx)) continue
+      if (!m.onTick) continue
+      const result = safeInvoke(
+        m.id,
+        m.onTick as (...args: never[]) => ModuleResult,
+        [dtMs, ctx] as never,
+      )
+      if (result) out.push({ moduleId: m.id, result })
+    }
+    return out
+  }
+
   clear(): void {
     this.modules.clear()
     this.order.length = 0

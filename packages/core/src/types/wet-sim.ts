@@ -1,0 +1,112 @@
+import type { DocumentPoint, Rect } from './primitives.js'
+
+/**
+ * Wet-paint simulation — engine-visible types. The renderer owns all GPU
+ * textures; these types are the engine/renderer contract. See the
+ * `wet-simulation-module` for the state machine and lifecycle.
+ */
+
+/**
+ * Kubelka–Munk pigment preset id. The pure-math module
+ * `@/materials/pigment-presets` resolves each id to a `{ K, S }` triplet
+ * (absorption / scattering coefficients, sRGB linear-light). `generic` is a
+ * calibrated catch-all; `custom-rgb` is a runtime single-constant K-M derivation
+ * from the brush's resolved color.
+ */
+export type PigmentPresetId =
+  | 'generic'
+  | 'ultramarine'
+  | 'burnt-sienna'
+  | 'phthalo-blue'
+  | 'cadmium-red'
+  | 'hansa-yellow'
+  | 'ivory-black'
+  | 'titanium-white'
+  | 'custom-rgb'
+
+/**
+ * Per-brush watercolor parameters. Every field optional — the wet-simulation
+ * module supplies defaults, and the layer's `materialParams` can override any
+ * field at layer scope (brush wins unless the field is layer-exclusive; see
+ * `WatercolorLayerParams`).
+ */
+export type WatercolorParams = {
+  readonly flow?: number
+  readonly wetness?: number
+  readonly pigmentLoad?: number
+  readonly pigmentDensity?: number
+  readonly dilution?: number
+  readonly bleed?: number
+  readonly edgeDarkening?: number
+  readonly granulation?: number
+  readonly dryingRate?: number
+  readonly backrunStrength?: number
+  readonly rewetting?: number
+  readonly pickup?: number
+  readonly depositRate?: number
+  readonly paperGrainStrength?: number
+  readonly paperTooth?: number
+  readonly pigmentStaining?: number
+  readonly pigmentKS?: PigmentPresetId
+  readonly capillaryRadius?: number
+  readonly surfaceTension?: number
+}
+
+/**
+ * Per-layer watercolor parameters. These describe the *sheet*, not the brush,
+ * and are therefore not overridable by the brush at runtime.
+ */
+export type WatercolorLayerParams = {
+  readonly absorbency?: number
+  readonly paperId?: string
+  readonly paperScale?: number
+  readonly initialWetness?: number
+}
+
+/**
+ * Fully-resolved watercolor parameter set after merging family defaults, layer
+ * params, and brush params. No optional fields — this is what the renderer
+ * receives.
+ */
+export type ResolvedWatercolorParams = Required<WatercolorParams> & {
+  readonly absorbency: number
+  readonly paperId: string
+  readonly paperScale: number
+  readonly initialWetness: number
+}
+
+/**
+ * A single wet deposit — the watercolor analogue of a `StampCommand`. Issued
+ * by the engine stroke pipeline when the target layer's family is `watercolor`
+ * and consumed by the renderer's `depositWetSplat` entry point.
+ */
+export type WetSplatCommand = {
+  readonly position: DocumentPoint
+  readonly size: number
+  /** Stamp alpha modulation after pressure dynamics (0..1). */
+  readonly opacity: number
+  readonly rotation: number
+  readonly aspect: number
+  /** Water volume multiplier, folded in by the deposit shader. */
+  readonly flow: number
+  /** Pigment-load multiplier per stamp (pressure × brush pigmentLoad). */
+  readonly pigmentLoad: number
+  /** K-M linear-light pigment channels (R,G,B) and alpha (coverage). */
+  readonly kmColor: { readonly r: number; readonly g: number; readonly b: number; readonly a: number }
+  readonly texStrokeSeed: number
+}
+
+/**
+ * Compressed snapshot of a layer's wet-state (wetMap + pigmentA) over the
+ * stroke's dirty rect. Written by the renderer on stroke finalize so the
+ * wet-simulation module can attach it to the history entry for undo/redo.
+ * Phase 1 leaves this empty; real payloads ship in Phase 3.
+ */
+export type WetKeyframe = {
+  readonly layerId: string
+  readonly rect: Rect
+  /** Half-res tile coordinates covered by this keyframe. */
+  readonly tiles: readonly { readonly tx: number; readonly ty: number }[]
+  /** RLE-encoded float16 data blob (Phase 3). Empty in Phase 1. */
+  readonly data: Uint8Array
+}

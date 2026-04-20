@@ -1,10 +1,13 @@
 import {
   createDrawingEngine,
+  createMaterialsModule,
+  createWetSimulationModule,
   documentId,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { createWebInputAdapter, standardPolicy, noneRejection } from '@drawtopia/engine-web'
 import { buildNoiseTexture } from './brushes/noise-texture.js'
+import { DEFAULT_PAPER_ASSETS } from './brushes/paper-textures.js'
 import { createBrushWorkbench } from './brushes/workbench.js'
 import { allDemoPresets, defaultDemoBrushId } from './brushes/families.js'
 import { wireBrushToolbar } from './ui/brush-toolbar.js'
@@ -30,9 +33,23 @@ if (!cursor) throw new Error('missing #brush-cursor element')
 const renderer = createWebGLRenderer()
 renderer.initialize(stage)
 
+// `?deterministic=1` or `?deterministic=true` on the demo URL switches
+// the engine's tick loop to a fixed 16 ms delta, making wet-sim output
+// byte-identical across runs. Visual-test capture scripts enable it for
+// stable screenshot diffs; normal interactive use leaves it off so
+// drying speed tracks the user's actual frame cadence.
+const urlParams = new URLSearchParams(window.location.search)
+const deterministicTick =
+  urlParams.get('deterministic') === '1' || urlParams.get('deterministic') === 'true'
+
 const engine = createDrawingEngine({
   renderer,
   history: { maxBytes: 64 * 1024 * 1024 },
+  // Wet-sim module needs the renderer reference to drive its per-tick
+  // diffusion + evaporation passes from inside the engine's onTick
+  // dispatch.
+  modules: [createMaterialsModule(), createWetSimulationModule({ renderer })],
+  deterministicTick,
 })
 
 // All family presets + the eraser are registered up-front so the toolbar can
@@ -42,6 +59,13 @@ const workbench = createBrushWorkbench(engine, allDemoPresets, defaultDemoBrushI
 // Texture asset shared by any brush whose `texture.assetRef === 'demo-noise'`.
 engine.registerBrushTexture('demo-noise', buildNoiseTexture())
 
+// Paper height-map assets for the wet-sim pipeline. Looked up by paperId on
+// the watercolor layer's materialParams; the deposit shader samples these as
+// REPEAT-wrapped R-channel heights to modulate stamp coverage by paper grain.
+for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
+  engine.registerBrushTexture(ref, build())
+}
+
 const created = engine.createDocument({
   id: documentId('demo'),
   name: 'Demo',
@@ -50,7 +74,18 @@ const created = engine.createDocument({
 })
 if (!created.ok) throw new Error(created.error.message)
 
-const layerRes = engine.addLayer({ kind: 'paint_raster', name: 'Layer 1' })
+// The default layer is a watercolor material_raster so every brush family
+// "just works" without layer-switching. Watercolor brushes trigger the K-M
+// wet pipeline (pigment mixing, later phases add diffusion/drying); all
+// other brushes (pencil, marker, acrylic, eraser) render classic stamps
+// straight into the layer RGBA8 — stroke-ops branches on brush AND layer
+// family together, so a pencil on a watercolor layer behaves like a pencil.
+const layerRes = engine.addLayer({
+  kind: 'material_raster',
+  name: 'Layer 1',
+  materialFamily: 'watercolor',
+  materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
+})
 if (!layerRes.ok) throw new Error(layerRes.error.message)
 engine.setActiveLayer(layerRes.value.layerId)
 
