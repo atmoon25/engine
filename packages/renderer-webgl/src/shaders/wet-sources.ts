@@ -153,11 +153,20 @@ void main() {
   // Outside the silhouette: already gated by c.a check.
   float drop = max(c.a - avg, 0.0);
   float depression = drop / max(c.a, 1e-3);   // 0..1 normalised
-  float amount = smoothstep(0.15, 0.6, depression) * clamp(u_edgeDarkening, 0.0, 1.0);
-  // Up to 2× center mass at the strongest edges — enough to produce the
-  // signature dark rim without blowing out the K-M saturation curve.
-  amount = min(amount, 1.2);
-  fragColor = c + c * amount;
+  // Low threshold + wide upper end so the dark zone is several texels wide
+  // instead of a single-pixel ring — the visible silhouette rim needs
+  // enough area to register over the K-M compositor's alpha falloff.
+  float amount = smoothstep(0.02, 0.45, depression) * clamp(u_edgeDarkening, 0.0, 1.0);
+  amount = min(amount, 2.0);
+
+  // Boost K (rgb channels) DISPROPORTIONATELY to mass (alpha channel): K_eff
+  // at edges rises without mass running away. In the compositor,
+  // K_eff = rgb/mass, so a 3× rgb boost with unchanged mass triples K at
+  // the silhouette — darker color (Curtis' capillary deposition signature)
+  // even when the interior is already at R_inf. Without this the edge just
+  // accumulates more "paint" but at the same absorption strength, so the
+  // final color is identical to the interior once K-M saturates.
+  fragColor = vec4(c.rgb * (1.0 + amount * 3.0), c.a * (1.0 + amount * 0.3));
 }
 `
 
@@ -201,6 +210,12 @@ uniform int u_paperReady;
 uniform float u_paperScale;
 uniform float u_paperGrainStrength;
 uniform vec2 u_documentSize;
+// Pigment density scales K absorption — higher density means the same
+// pigment mass casts a stronger shadow over the substrate. The physical
+// correlate is concentrated vs. diluted paint: same drop on paper, different
+// K per unit mass. Also scales the thickness exponent slightly so dense
+// paint lays down more stain per pass.
+uniform float u_pigmentDensity;
 
 const float EPS = 1e-4;
 const float PAPER_PITCH_PX = 256.0;
@@ -251,6 +266,12 @@ void main() {
     return;
   }
   vec3 K = pig.rgb / max(mass, EPS);     // K_eff per channel
+  // Density scales K quadratically — same pigment mass absorbs more light
+  // per unit thickness at higher concentrations. At density 0.3 absorption
+  // drops ~10× vs. nominal (light wash reads transparent); at density 2.0
+  // it rises 4× (dense paint reads as thick opaque pigment).
+  float density = max(u_pigmentDensity, 0.01);
+  K *= density * density;
   float thickness = mass * u_thicknessScale;
 
   vec3 R = vec3(
@@ -267,14 +288,16 @@ void main() {
 
   // Paper-grain pass: modulate alpha by paper height so the grain reads
   // through even heavy washes (rough paper's peaks/valleys remain visible on
-  // a 100% load). Without this step the deposit-side modulation is swamped
-  // by interior stamp overlap. A grainStrength of 0 yields full alpha; at 1
-  // we scale alpha down to paper height (valleys → more transparency).
+  // a 100% load). We raise h to a power before mixing so the contrast
+  // between peaks and valleys is stronger than the paper texture's raw
+  // dynamic range — otherwise the difference between "peaks at 1.0" and
+  // "valleys at 0.6" on a hot-press sheet washes out at the compositor.
   if (u_paperReady == 1 && u_paperGrainStrength > 0.001) {
     float scale = max(u_paperScale, 0.01);
     vec2 puv = (v_uv * u_documentSize) * scale / PAPER_PITCH_PX;
     float h = texture(u_paperTexture, puv).r;
-    float paperMask = mix(1.0, h, clamp(u_paperGrainStrength, 0.0, 1.0));
+    float sharp = pow(h, 2.2);
+    float paperMask = mix(1.0, sharp, clamp(u_paperGrainStrength, 0.0, 1.0));
     outA *= paperMask;
   }
   fragColor = vec4(outRgb * outA, outA);

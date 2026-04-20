@@ -338,12 +338,27 @@ export const finalizeStrokeOp = (
     // Post-stroke passes that need the stroke's resolved params (captured at
     // begin-time). Edge-darken runs here so each stroke finalizes with its
     // own rim amplification, rather than having all strokes on the layer
-    // share one darkening value. The wet-simulation module hasn't cleared
-    // strokeState yet — it runs later in the onStrokeFinalize dispatch.
+    // share one darkening value. Pass the stroke's dirty rect so the pass
+    // only rewrites pixels touched by THIS stroke — without scissoring,
+    // every new stroke re-amplifies every earlier stroke's silhouettes on
+    // the layer, exponential K boosts, broken sweeps.
     const wet = getWetSimModule(ctx)
     const state = wet?.getStrokeState(id)
-    if (state && state.resolvedParams.edgeDarkening > 0) {
-      ctx.renderer.applyWetEdgeDarken?.(layerId, state.resolvedParams)
+    if (state) {
+      const bounds = dirty?.bounds()
+      if (bounds) {
+        // Pad outward so the gradient sample (±3 texels) at the silhouette
+        // has room to see empty neighbors.
+        const pad = 6
+        ctx.renderer.applyWetEdgeDarken?.(layerId, state.resolvedParams, {
+          x: bounds.x - pad,
+          y: bounds.y - pad,
+          width: bounds.width + pad * 2,
+          height: bounds.height + pad * 2,
+        })
+      } else {
+        ctx.renderer.applyWetEdgeDarken?.(layerId, state.resolvedParams)
+      }
     }
     undoPayload = buildTileDelta(ctx.renderer, layerId, [])
     redoPayload = buildTileDelta(ctx.renderer, layerId, [])

@@ -102,9 +102,15 @@ export interface DrawingRenderer {
   /**
    * Run post-stroke edge-darken pass. Called from the engine at stroke
    * finalize; samples pigmentA's mass gradient and amplifies pigment at the
-   * stroke's silhouette to produce the classic watercolor dark rim.
+   * stroke's silhouette to produce the classic watercolor dark rim. The
+   * optional `bounds` limits the effect to the stroke's dirty rectangle so
+   * previous strokes on the same layer aren't re-darkened on every finalize.
    */
-  applyWetEdgeDarken?(layerId: LayerId, params: ResolvedWatercolorParams): void
+  applyWetEdgeDarken?(
+    layerId: LayerId,
+    params: ResolvedWatercolorParams,
+    bounds?: { x: number; y: number; width: number; height: number },
+  ): void
   /** Bake the K-M display output back into the layer's RGBA8 texture on full dry. */
   bakeDryWetLayer?(layerId: LayerId): void
   /** Discard the wet-sim state for a layer without baking (stroke cancel). */

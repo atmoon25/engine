@@ -18,6 +18,7 @@ export type KmCompositeOptions = {
   readonly paperTexture?: Texture2D | null
   readonly paperScale?: number
   readonly paperGrainStrength?: number
+  readonly pigmentDensity?: number
   readonly documentSize?: { readonly width: number; readonly height: number }
 }
 
@@ -59,6 +60,7 @@ export const createKmCompositeProgram = (gl: WebGL2RenderingContext): KmComposit
       const p = options.paperRgba
       gl.uniform4f(program.uniform('u_paperRgba'), p.r, p.g, p.b, p.a)
       gl.uniform1f(program.uniform('u_thicknessScale'), options.thicknessScale ?? 1.0)
+      gl.uniform1f(program.uniform('u_pigmentDensity'), options.pigmentDensity ?? 1.0)
       // No blending — fullscreen overwrite.
       gl.disable(gl.BLEND)
       gl.drawArrays(gl.TRIANGLES, 0, 6)

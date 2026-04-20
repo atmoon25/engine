@@ -286,7 +286,12 @@ const ROWS: readonly Row[] = [
     stroke: 'scurve',
     override: compose(sized(28), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
-      withWatercolorParam('edgeDarkening', 0)),
+      withWatercolorParam('edgeDarkening', 0),
+      // Low load so the per-pixel K_eff boost from density reads as darker
+      // deposit rather than saturating instantly. At high load the K-M
+      // saturation curve collapses everything to the same R_inf color.
+      withWatercolorParam('pigmentLoad', 0.25),
+      withWatercolorParam('flow', 0.5)),
     tiles: [0.3, 0.7, 1.0, 1.5, 2.0].map(v => ({
       label: v.toFixed(2),
       strokeColors: [{ r: 0.15, g: 0.30, b: 0.75, a: 1 }],
@@ -300,7 +305,10 @@ const ROWS: readonly Row[] = [
     stroke: 'scurve',
     override: compose(sized(28), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
-      withWatercolorParam('edgeDarkening', 0)),
+      withWatercolorParam('edgeDarkening', 0),
+      // Low pigmentLoad so flow's per-stamp water contribution shows up as
+      // changing thickness rather than collapsing into saturated interior.
+      withWatercolorParam('pigmentLoad', 0.2)),
     tiles: [0.15, 0.35, 0.55, 0.75, 1.0].map(v => ({
       label: v.toFixed(2),
       strokeColors: [{ r: 0.90, g: 0.70, b: 0.10, a: 1 }],
@@ -333,6 +341,11 @@ const ROWS: readonly Row[] = [
     override: compose(sized(36), asWatercolor('custom-rgb'),
       withWatercolorParam('pigmentLoad', 0.35),
       withWatercolorParam('paperId', 'rough-300'),
+      // Finer paper tiles (paperScale > 1) so grain variation fits inside
+      // the 36px-wide stroke body. At scale=1 the pattern is too coarse and
+      // whole tiles might land inside or outside the stroke, washing the
+      // strength sweep out.
+      withWatercolorParam('paperScale', 2.5),
       withWatercolorParam('edgeDarkening', 0)),
     tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
       label: v.toFixed(2),
@@ -363,12 +376,18 @@ const ROWS: readonly Row[] = [
     section: 'Wet-Edge',
     name: 'edge darkening',
     stroke: 'scurve',
-    override: compose(sized(32), asWatercolor('custom-rgb'),
+    override: compose(sized(46), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
-      withWatercolorParam('pigmentLoad', 0.45)),
+      // Very low load so the interior is well below K-M's R_inf asymptote.
+      // In the saturated regime any further K-boost at the silhouette lands
+      // in the same dark R_inf as the interior and the rim washes out; in
+      // the thin-wash regime the boosted edge reflectance drops visibly
+      // below the diluted interior.
+      withWatercolorParam('pigmentLoad', 0.1),
+      withWatercolorParam('flow', 0.4)),
     tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
       label: v.toFixed(2),
-      strokeColors: [{ r: 0.25, g: 0.35, b: 0.65, a: 1 }],
+      strokeColors: [{ r: 0.20, g: 0.45, b: 0.85, a: 1 }],
       targetLayerKind: 'material_raster' as const,
       mutate: withWatercolorParam('edgeDarkening', v),
     })),

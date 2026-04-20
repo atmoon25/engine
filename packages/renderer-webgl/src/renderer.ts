@@ -391,21 +391,47 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       // Phase 1: no time evolution. Phase 3 runs advect/diffuse/capillary/evaporate.
     },
 
-    applyWetEdgeDarken(layerId: LayerId, params: ResolvedWatercolorParams) {
+    applyWetEdgeDarken(
+      layerId: LayerId,
+      params: ResolvedWatercolorParams,
+      bounds?: { x: number; y: number; width: number; height: number },
+    ) {
       if (!gl || !wetSim || !wetEdgeDarken) return
       const entry = wetSim.get(layerId)
       if (!entry) return
-      // Render into pigmentB reading pigmentA, then swap so the next read
-      // (K-M compositor / another edge-darken pass) samples the updated
-      // pigment texture. Keeps the pigmentA/pigmentB identities consistent
-      // with Phase 3's advect/diffuse ping-pong pattern.
+      // Ping-pong: render into pigmentB sampling pigmentA. Copy prior
+      // contents first — we need pigmentB to mirror pigmentA outside the
+      // stroke's dirty rect so the post-swap pigmentA keeps everything
+      // outside the stroke intact. Use the K-M compositor's blit? No, we
+      // need pigmentA→pigmentB as a float-to-float passthrough. Simpler:
+      // let the scissor rect gate the write, and prime pigmentB with a full
+      // blit of pigmentA first via the edge-darken shader with edge=0.
       entry.pigmentBFbo.bind()
       gl.viewport(0, 0, entry.size.width, entry.size.height)
+      gl.disable(gl.SCISSOR_TEST)
+      // Full-surface copy with edge=0 (the shader noops at 0).
       wetEdgeDarken.draw({
         pigmentA: entry.pigmentA,
         texelSize: { x: 1 / entry.size.width, y: 1 / entry.size.height },
-        edgeDarkening: params.edgeDarkening,
+        edgeDarkening: 0,
       })
+      // Now run the real edge-darken, scissored to the stroke's dirty rect
+      // so unrelated regions (previous strokes) aren't amplified cumulatively.
+      if (bounds && params.edgeDarkening > 0) {
+        // Doc-space is y-down but GL scissor is y-up; flip once here.
+        const x = Math.max(0, Math.floor(bounds.x))
+        const w = Math.max(1, Math.ceil(bounds.width))
+        const h = Math.max(1, Math.ceil(bounds.height))
+        const y = Math.max(0, entry.size.height - Math.ceil(bounds.y) - h)
+        gl.enable(gl.SCISSOR_TEST)
+        gl.scissor(x, y, w, h)
+        wetEdgeDarken.draw({
+          pigmentA: entry.pigmentA,
+          texelSize: { x: 1 / entry.size.width, y: 1 / entry.size.height },
+          edgeDarkening: params.edgeDarkening,
+        })
+        gl.disable(gl.SCISSOR_TEST)
+      }
       wetSim.swapPigment(layerId)
     },
 
@@ -598,6 +624,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           documentSize: snapshotRef.size,
           ...(wetParams?.paperScale !== undefined ? { paperScale: wetParams.paperScale } : {}),
           ...(wetParams?.paperGrainStrength !== undefined ? { paperGrainStrength: wetParams.paperGrainStrength } : {}),
+          ...(wetParams?.pigmentDensity !== undefined ? { pigmentDensity: wetParams.pigmentDensity } : {}),
         })
         // Restore caller's framebuffer before blit.
         glRef.bindFramebuffer(glRef.FRAMEBUFFER, prev)
