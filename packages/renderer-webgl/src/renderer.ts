@@ -17,6 +17,9 @@ import { createPresentProgram, type PresentProgram } from './programs/present-pr
 import { createWetDepositProgram, type WetDepositProgram } from './programs/wet-deposit-program.js'
 import { createKmCompositeProgram, type KmCompositeProgram } from './programs/km-composite-program.js'
 import { createWetEdgeDarkenProgram, type WetEdgeDarkenProgram } from './programs/wet-edge-darken-program.js'
+import { createWetSeedProgram, type WetSeedProgram } from './programs/wet-seed-program.js'
+import { createWetDiffuseProgram, type WetDiffuseProgram } from './programs/wet-diffuse-program.js'
+import { createWetEvaporateProgram, type WetEvaporateProgram } from './programs/wet-evaporate-program.js'
 import { exportFlat } from './export/flat-export.js'
 
 const texturesEnabledForTier = (tier: 'low' | 'medium' | 'high'): boolean => tier !== 'low'
@@ -95,6 +98,9 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   let wetDeposit: WetDepositProgram | null = null
   let kmComposite: KmCompositeProgram | null = null
   let wetEdgeDarken: WetEdgeDarkenProgram | null = null
+  let wetSeed: WetSeedProgram | null = null
+  let wetDiffuse: WetDiffuseProgram | null = null
+  let wetEvaporate: WetEvaporateProgram | null = null
   let loss: ContextLossHandlers | null = null
   let snapshot: DocumentSnapshot | null = null
   let activeConfig: LockedStrokeConfig | null = null
@@ -147,6 +153,9 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     wetDeposit = createWetDepositProgram(gl)
     kmComposite = createKmCompositeProgram(gl)
     wetEdgeDarken = createWetEdgeDarkenProgram(gl)
+    wetSeed = createWetSeedProgram(gl)
+    wetDiffuse = createWetDiffuseProgram(gl)
+    wetEvaporate = createWetEvaporateProgram(gl)
     capabilities = introspectCapabilities(gl)
     if (snapshot) {
       active.ensure(snapshot.size)
@@ -172,6 +181,9 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       wetDeposit = createWetDepositProgram(gl)
       kmComposite = createKmCompositeProgram(gl)
       wetEdgeDarken = createWetEdgeDarkenProgram(gl)
+      wetSeed = createWetSeedProgram(gl)
+      wetDiffuse = createWetDiffuseProgram(gl)
+      wetEvaporate = createWetEvaporateProgram(gl)
       capabilities = introspectCapabilities(gl)
       // Internal self-healing: mark all GPU-backed fields invalid on context
       // loss and rebuild them on restore. Runs BEFORE subscriber handlers so
@@ -184,6 +196,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         // some drivers.
         stamp = null; composite = null; present = null
         wetDeposit = null; kmComposite = null; wetEdgeDarken = null
+        wetSeed = null; wetDiffuse = null; wetEvaporate = null
         layers = null; active = null; scratch = null; brushTextures = null
         wetSim = null
         state = null; gl = null
@@ -201,6 +214,9 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       wetDeposit?.dispose(); wetDeposit = null
       kmComposite?.dispose(); kmComposite = null
       wetEdgeDarken?.dispose(); wetEdgeDarken = null
+      wetSeed?.dispose(); wetSeed = null
+      wetDiffuse?.dispose(); wetDiffuse = null
+      wetEvaporate?.dispose(); wetEvaporate = null
       layers?.disposeAll(); layers = null
       active?.dispose(); active = null
       scratch?.dispose(); scratch = null
@@ -386,10 +402,67 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         paperScale: params.paperScale,
         paperGrainStrength: params.paperGrainStrength,
       })
+      // Seed wetMap from the just-deposited pigment so diffusion has
+      // somewhere to spread from. The seed program uses a MAX blend so
+      // overlapping wet strokes accumulate wetness rather than fighting.
+      if (wetSeed) {
+        entry.wetMapFbo.bind()
+        gl.viewport(0, 0, entry.size.width, entry.size.height)
+        wetSeed.draw({
+          pigmentA: entry.pigmentA,
+          wetness: params.wetness,
+          flow: params.flow,
+        })
+      }
     },
 
-    tickWetSimulation(_layerId: LayerId, _dtMs: number, _params: ResolvedWatercolorParams) {
-      // Phase 1: no time evolution. Phase 3 runs advect/diffuse/capillary/evaporate.
+    tickWetSimulation(layerId: LayerId, dtMs: number, params: ResolvedWatercolorParams) {
+      if (!gl || !wetSim || !wetDiffuse || !wetEvaporate) return
+      const entry = wetSim.get(layerId)
+      if (!entry) return
+
+      // Diffusion: N Jacobi iterations per tick, ping-ponging pigmentA <-> B.
+      // Two iterations per frame keeps the spread visible without drowning
+      // the silhouette inside one frame; the tick loop builds up over time.
+      const iterations = 2
+      const texelSize = { x: 1 / entry.size.width, y: 1 / entry.size.height }
+      // Bleed param maps directly to per-iter mix factor (clamped in shader).
+      const diffuseRate = params.bleed
+      for (let i = 0; i < iterations; i++) {
+        entry.pigmentBFbo.bind()
+        gl.viewport(0, 0, entry.size.width, entry.size.height)
+        wetDiffuse.draw({
+          pigmentA: entry.pigmentA,
+          wetMap: entry.wetMap,
+          texelSize,
+          diffuseRate,
+          capillaryRadius: params.capillaryRadius,
+        })
+        wetSim.swapPigment(layerId)
+      }
+
+      // Evaporate: render into pigmentB as a same-format scratch (both are
+      // RGBA16F so no precision loss), then blit pigmentB → wetMap. We
+      // re-purpose pigmentB after diffusion finished — its contents from
+      // the last ping-pong are stale and the next deposit/diffuse pass
+      // overwrites it before reading.
+      entry.pigmentBFbo.bind()
+      gl.viewport(0, 0, entry.size.width, entry.size.height)
+      wetEvaporate.draw({
+        wetMap: entry.wetMap,
+        dryingRate: params.dryingRate,
+        dtMs,
+      })
+      // Same-format framebuffer blit: pigmentB (read) → wetMap (draw).
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, entry.pigmentBFbo.handle)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, entry.wetMapFbo.handle)
+      gl.blitFramebuffer(
+        0, 0, entry.size.width, entry.size.height,
+        0, 0, entry.size.width, entry.size.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      )
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
     },
 
     applyWetEdgeDarken(

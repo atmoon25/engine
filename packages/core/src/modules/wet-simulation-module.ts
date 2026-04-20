@@ -11,6 +11,15 @@ import { getPigmentPreset, resolveCustomRgb } from '../materials/pigment-presets
 import { srgbToLinearTriplet } from '../materials/kubelka-munk.js'
 import { STANDARD_CAPABILITIES } from '../types/document-package.js'
 import type { DocumentSnapshot } from '../types/document.js'
+import type { DrawingRenderer } from '../types/renderer.js'
+
+/**
+ * Quiescence threshold. The module estimates each layer's max wetness
+ * (no GPU readback required) and pumps the render loop while it remains
+ * above this floor. Below it, the simulation is considered dry and the
+ * onTick early-returns until the next stroke.
+ */
+const QUIESCENT_WETNESS = 0.01
 
 /**
  * Wet-paint simulation module. Engine-side state partner to the renderer's
@@ -64,7 +73,21 @@ const nowMs = (): number => {
   return g.performance?.now?.() ?? Date.now()
 }
 
-export const createWetSimulationModule = (): WetSimulationModule => {
+export type WetSimulationModuleOptions = {
+  /**
+   * Renderer used for the GPU simulation passes (diffuse, evaporate). Pass
+   * the same instance handed to `createDrawingEngine`. When omitted the
+   * module still tracks per-layer wet state and resolves params, but
+   * cannot pump simulation ticks — useful for headless engine tests that
+   * exercise stroke lifecycle without GPU.
+   */
+  readonly renderer?: DrawingRenderer
+}
+
+export const createWetSimulationModule = (
+  options: WetSimulationModuleOptions = {},
+): WetSimulationModule => {
+  const renderer = options.renderer ?? null
   const layerStates = new Map<LayerId, WetLayerState>()
   const strokeStates = new Map<StrokeId, WetStrokeState>()
 
@@ -175,12 +198,53 @@ export const createWetSimulationModule = (): WetSimulationModule => {
     },
 
     onStrokeFinalize(session: StrokeSession): ModuleResult {
+      const state = strokeStates.get(session.id)
       strokeStates.delete(session.id)
+      if (state) {
+        // The stroke just landed pigment + seeded wetness on the layer.
+        // Initialize the layer's wetnessMax to the stroke's resolved
+        // wetness so onTick keeps pumping frames until the layer dries.
+        const layerState = layerStates.get(state.layerId)
+        if (layerState) {
+          layerState.wetnessMax = Math.max(
+            layerState.wetnessMax,
+            state.resolvedParams.wetness,
+          )
+        }
+      }
       return moduleOk()
     },
 
     onStrokeCancel(session: StrokeSession): ModuleResult {
       strokeStates.delete(session.id)
+      return moduleOk()
+    },
+
+    /**
+     * Per-frame tick. Drives diffusion + evaporation for every layer that's
+     * still wet, and asks the engine to schedule another render frame so
+     * the loop continues until the layer dries below QUIESCENT_WETNESS.
+     * No GPU readback — wetnessMax is tracked CPU-side using the same
+     * decay constants the evaporate shader applies.
+     */
+    onTick(dtMs: number, ctx: ModuleContext): ModuleResult {
+      if (!renderer || !renderer.tickWetSimulation) return moduleOk()
+      let anyStillWet = false
+      for (const [layerId, layerState] of layerStates) {
+        if (layerState.wetnessMax < QUIESCENT_WETNESS) continue
+        const params = layerState.resolvedParams
+        renderer.tickWetSimulation(layerId, dtMs, params)
+        // Mirror the evaporate shader's wetness decay on the G channel
+        // (paper moisture, the slower-draining one). Constants match
+        // wet-evaporate-frag.glsl exactly so CPU-side quiescence
+        // detection stays in sync with what the GPU is actually doing.
+        const decay = Math.min(params.dryingRate * dtMs * 0.0015 * 0.5, layerState.wetnessMax)
+        layerState.wetnessMax = Math.max(0, layerState.wetnessMax - decay)
+        if (layerState.wetnessMax >= QUIESCENT_WETNESS) anyStillWet = true
+      }
+      // Pump another frame iff any layer is still wet. Otherwise the
+      // scheduler idles until the next stroke wakes us.
+      if (anyStillWet && ctx.scheduleRender) ctx.scheduleRender()
       return moduleOk()
     },
 

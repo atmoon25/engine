@@ -125,18 +125,27 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
   // trips degradation and silently strips `brush.texture` from every
   // subsequent stroke.
   const COLD_START_GAP_MS = 100
+  // Clamp the per-tick delta so a multi-second pause (tab hidden, debugger
+  // paused) doesn't feed a giant dt into modules that integrate time.
+  // Matches the perf manager's max-frame-ms window.
+  const TICK_MAX_DT_MS = 100
   const scheduler = new RenderScheduler(() => {
     if (!store) return
     const t = now()
     const gapSinceLastEnd = lastFrameEndTime > 0 ? t - lastFrameEndTime : 0
     const isColdStart = gapSinceLastEnd > COLD_START_GAP_MS
+    const rawDelta = lastFrameTime > 0 ? t - lastFrameTime : 16
     if (lastFrameTime > 0 && !isColdStart) {
-      const delta = t - lastFrameTime
-      performance.recordFrameTime(delta)
-      if (diagnostics.isEnabled()) diagnostics.recordFrame(delta)
+      performance.recordFrameTime(rawDelta)
+      if (diagnostics.isEnabled()) diagnostics.recordFrame(rawDelta)
     }
     lastFrameTime = t
     renderer.presentScene(controller.getTransform(), controller.getState())
+    // Modules get a per-frame tick AFTER the scene is presented, so they
+    // see the same pixels the user just saw. Cold-start frames use a
+    // synthetic 16ms delta — no wall-clock integration across pauses.
+    const dtMs = Math.min(isColdStart ? 16 : rawDelta, TICK_MAX_DT_MS)
+    modules.dispatchTick(dtMs, buildModuleContext())
     if (diagnostics.isEnabled()) updateMemorySnapshot()
     lastFrameEndTime = now()
   })
@@ -172,6 +181,9 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     engineState: stateMachine.getState(),
     documentSnapshot: store?.getSnapshot() ?? null,
     performanceTier: performance.getTier(),
+    // Lets modules pump the render loop when they need continuous updates
+    // (e.g. wet-sim diffusion/evaporation pumping frames until dry).
+    scheduleRender: () => scheduler.request(),
   })
 
   // Unified brush-asset registration: routes to the GPU store for immediate

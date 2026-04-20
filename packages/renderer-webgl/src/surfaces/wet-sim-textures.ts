@@ -19,13 +19,20 @@ export type WetSimEntry = {
   /**
    * Active pigment texture — read by the K-M compositor and written by the
    * deposit program. `pigmentB` is a ping-pong partner used by the
-   * edge-darken post-pass (and Phase 3's advect/diffuse passes). `swap()`
-   * exchanges the two so callers always write into a fresh surface.
+   * edge-darken post-pass and Phase 3's advect/diffuse passes.
    */
   pigmentA: Texture2D
   pigmentAFbo: GLFramebuffer
   pigmentB: Texture2D
   pigmentBFbo: GLFramebuffer
+  /**
+   * Wet-state texture. R channel = waterDepth (standing water, 0..1),
+   * G channel = wetness (paper moisture, 0..1). The diffusion pass reads
+   * wetness to modulate how far pigment spreads per tick, and the
+   * evaporate pass decays both channels over time until the layer quiesces.
+   */
+  wetMap: Texture2D
+  wetMapFbo: GLFramebuffer
   readonly displayRGBA: Texture2D
   readonly displayFbo: GLFramebuffer
 }
@@ -36,7 +43,12 @@ export type WetSimStats = {
 }
 
 const bytesPerEntry = (size: Size): number =>
-  size.width * size.height * (8 /* pigmentA f16 RGBA */ + 8 /* pigmentB f16 RGBA */ + 4 /* displayRGBA */)
+  size.width * size.height * (
+    8 /* pigmentA f16 RGBA */
+    + 8 /* pigmentB f16 RGBA */
+    + 8 /* wetMap f16 RGBA (only RG used but we allocate RGBA for MRT) */
+    + 4 /* displayRGBA */
+  )
 
 export class WetSimStore {
   private readonly entries = new Map<LayerId, WetSimEntry>()
@@ -91,6 +103,12 @@ export class WetSimStore {
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
 
+    const wetMap = createFloatTexture2D(gl, size.width, size.height)
+    const wetMapFbo = new GLFramebuffer(gl, wetMap)
+    wetMapFbo.bind()
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+
     const displayRGBA = createTexture2D(gl, size.width, size.height)
     const displayFbo = new GLFramebuffer(gl, displayRGBA)
     displayFbo.bind()
@@ -101,6 +119,7 @@ export class WetSimStore {
       layerId, size,
       pigmentA, pigmentAFbo,
       pigmentB, pigmentBFbo,
+      wetMap, wetMapFbo,
       displayRGBA, displayFbo,
     }
     this.entries.set(layerId, entry)
@@ -138,6 +157,8 @@ export class WetSimStore {
     disposeTexture(this.gl, entry.pigmentA)
     entry.pigmentBFbo.dispose()
     disposeTexture(this.gl, entry.pigmentB)
+    entry.wetMapFbo.dispose()
+    disposeTexture(this.gl, entry.wetMap)
     entry.displayFbo.dispose()
     disposeTexture(this.gl, entry.displayRGBA)
     this.entries.delete(layerId)
@@ -146,15 +167,15 @@ export class WetSimStore {
   clearEntry(layerId: LayerId): void {
     const entry = this.entries.get(layerId)
     if (!entry) return
-    entry.pigmentAFbo.bind()
-    this.gl.clearColor(0, 0, 0, 0)
-    this.gl.clear(this.gl.COLOR_BUFFER_BIT)
-    entry.pigmentBFbo.bind()
-    this.gl.clearColor(0, 0, 0, 0)
-    this.gl.clear(this.gl.COLOR_BUFFER_BIT)
-    entry.displayFbo.bind()
-    this.gl.clearColor(0, 0, 0, 0)
-    this.gl.clear(this.gl.COLOR_BUFFER_BIT)
+    const clear = (fbo: GLFramebuffer): void => {
+      fbo.bind()
+      this.gl.clearColor(0, 0, 0, 0)
+      this.gl.clear(this.gl.COLOR_BUFFER_BIT)
+    }
+    clear(entry.pigmentAFbo)
+    clear(entry.pigmentBFbo)
+    clear(entry.wetMapFbo)
+    clear(entry.displayFbo)
   }
 
   disposeAll(): void {

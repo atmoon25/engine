@@ -100,6 +100,148 @@ void main() {
 `
 
 /**
+ * Wetness seed pass. After a stroke batch deposits pigment into pigmentA,
+ * this fullscreen pass writes wetness into wetMap wherever pigment exists,
+ * using a MAX blend so existing wet regions aren't pulled down. The
+ * diffusion pass reads wetness to decide where pigment can spread; without
+ * this seed, diffusion would never fire (wetMap starts at 0) and strokes
+ * would look identical to Phase 2.
+ */
+export const WET_SEED_VERT = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 a_position;
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_position * 0.5 + 0.5;
+  gl_Position = vec4(a_position, 0.0, 1.0);
+}
+`
+
+export const WET_SEED_FRAG = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 outWet;
+
+uniform sampler2D u_pigmentA;
+uniform float u_wetness;   // brush wetness param (0..1)
+uniform float u_flow;      // brush flow — adds to standing water R channel
+
+void main() {
+  vec4 pig = texture(u_pigmentA, v_uv);
+  float hasMass = step(0.005, pig.a);
+  // R = standing water depth, scales with brush flow so a washy brush
+  // pools more. G = paper moisture, scales with brush wetness directly.
+  outWet = vec4(hasMass * u_flow, hasMass * u_wetness, 0.0, 1.0);
+}
+`
+
+/**
+ * Diffusion pass. One Jacobi iteration of a discrete Laplacian on the
+ * pigmentA texture, blended with the central sample by a mix factor that
+ * scales with the local wetness (wetMap.g). The physical model: wet
+ * regions let pigment spread readily (pigment and water are miscible);
+ * dry regions clamp it in place. Running this pass per tick N times
+ * produces the signature watercolor bleed — stroke edges soften, pigment
+ * drifts into neighbouring wet paper, and pools where wetness pooled.
+ *
+ * To keep the stroke silhouette from vanishing instantly, we use a small
+ * per-iteration mix (k ≈ 0.15 at full wetness) and rely on the tick loop
+ * running 2-4 iterations/frame over several frames for the cumulative
+ * spread.
+ */
+export const WET_DIFFUSE_VERT = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 a_position;
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_position * 0.5 + 0.5;
+  gl_Position = vec4(a_position, 0.0, 1.0);
+}
+`
+
+export const WET_DIFFUSE_FRAG = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_pigmentA;
+uniform sampler2D u_wetMap;
+uniform vec2 u_texelSize;
+uniform float u_diffuseRate;   // 0..1, scales with resolved bleed
+uniform float u_capillaryRadius; // kernel radius in texels
+
+void main() {
+  vec4 c = texture(u_pigmentA, v_uv);
+  float wetness = texture(u_wetMap, v_uv).g;
+  // Drying / dry regions don't diffuse. Below a small threshold the
+  // Jacobi step would smear pigment into paper-dry neighbourhoods
+  // (losing the silhouette) so we keep it off until water is present.
+  if (wetness < 0.01 || u_diffuseRate < 0.001) { fragColor = c; return; }
+
+  vec2 d = u_texelSize * max(u_capillaryRadius, 0.5);
+  vec4 l = texture(u_pigmentA, v_uv - vec2(d.x, 0.0));
+  vec4 r = texture(u_pigmentA, v_uv + vec2(d.x, 0.0));
+  vec4 u = texture(u_pigmentA, v_uv - vec2(0.0, d.y));
+  vec4 dn = texture(u_pigmentA, v_uv + vec2(0.0, d.y));
+  vec4 avg = (l + r + u + dn) * 0.25;
+
+  // Mix toward local neighbourhood average, weighted by wetness × rate.
+  float k = clamp(u_diffuseRate * wetness, 0.0, 0.5);
+  fragColor = mix(c, avg, k);
+}
+`
+
+/**
+ * Evaporation pass. Decays the wet-map's water and wetness channels toward
+ * zero, and biases pigment mass slightly downward so dried regions lose
+ * their "wetness indicator" over time. The decay constant scales with the
+ * brush's `dryingRate` param — fast at 1.0 (paper drinks the water),
+ * glacial at 0.05 (pooled water lingers for bleeding).
+ */
+export const WET_EVAPORATE_VERT = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 a_position;
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_position * 0.5 + 0.5;
+  gl_Position = vec4(a_position, 0.0, 1.0);
+}
+`
+
+export const WET_EVAPORATE_FRAG = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 outWet;
+
+uniform sampler2D u_wetMap;
+uniform float u_dryingRate;   // 0..1 brush param
+uniform float u_dtMs;         // frame delta in milliseconds
+
+void main() {
+  vec4 w = texture(u_wetMap, v_uv);
+  // Convert ms to a per-frame decay. The 0.0015 constant tunes the rate
+  // so dryingRate=0.3 dries an initial wetness of 1.0 over ~5 seconds
+  // at 60fps, matching a "mid-tick" watercolor feel.
+  float decay = clamp(u_dryingRate * u_dtMs * 0.0015, 0.0, 1.0);
+  float water = max(w.r - decay, 0.0);
+  // Paper-held moisture (G) drains more slowly than standing water (R)
+  // because paper fibres hold water longer — keeps the diffusion pass
+  // active through the late drying phase.
+  float wetness = max(w.g - decay * 0.5, 0.0);
+  outWet = vec4(water, wetness, 0.0, 1.0);
+}
+`
+
+/**
  * Edge-darken post-pass. Runs once per stroke finalize. Samples pigmentA,
  * computes the gradient magnitude of accumulated mass (5-tap), and adds a
  * fraction of the center sample's pigment back on top. The effect: strokes

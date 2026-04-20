@@ -3,6 +3,7 @@ import {
   createMaterialsModule,
   createWetSimulationModule,
   documentId,
+  WATERCOLOR_DEFAULTS,
   type BrushDefinition,
   type BrushDynamicsCurve,
   type BrushSmoothingMode,
@@ -52,6 +53,15 @@ type Tile = {
    * the K-M deposit + compositor pipeline runs.
    */
   readonly targetLayerKind?: 'paint_raster' | 'material_raster'
+  /**
+   * Wet-sim ticks to run after the tile's stroke finishes, before drawing
+   * the next tile. Each tick advances diffusion + evaporation by a fixed
+   * 16ms dt. After the ticks, the K-M output is baked into the layer
+   * RGBA8 and the wet-sim state is cleared so the next tile starts fresh.
+   * Used by the drying-over-time row to capture the same stroke at
+   * t=0, t=5, t=15, ... ticks side by side.
+   */
+  readonly tickCount?: number
 }
 
 type Row = {
@@ -409,6 +419,37 @@ const ROWS: readonly Row[] = [
       strokeColors: [{ r: 0.12, g: 0.30, b: 0.60, a: 1 }],
       targetLayerKind: 'material_raster' as const,
       mutate: withWatercolorParam('paperScale', v),
+    })),
+  },
+
+  // ----- Wet-Drying (Phase 3) ----------------------------------------------
+  // Same stroke captured at increasing tick counts. Each tile draws once and
+  // then the visual-tests panel pumps wet-sim ticks synchronously before
+  // baking. Across the row the stroke should visibly soften / spread as
+  // diffusion accumulates and wetness decays.
+  {
+    section: 'Wet-Drying',
+    name: 'spread over time',
+    stroke: 'straight',
+    override: compose(sized(28), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pigmentLoad', 0.5),
+      withWatercolorParam('flow', 0.8),
+      withWatercolorParam('wetness', 1.0),
+      withWatercolorParam('bleed', 0.9),
+      withWatercolorParam('capillaryRadius', 2.0),
+      // Slow drying so the spread has time to develop across the tick
+      // window — at default 0.3 the wetness drops below the diffusion
+      // threshold (0.01 in the shader) within ~5 ticks, killing the
+      // effect before it can build.
+      withWatercolorParam('dryingRate', 0.05)),
+    tiles: [0, 8, 24, 60, 120].map(t => ({
+      label: `${t} ticks`,
+      strokeColors: [{ r: 0.55, g: 0.20, b: 0.10, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: d => d,
+      tickCount: t,
     })),
   },
 
@@ -895,7 +936,7 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
   const renderer = createWebGLRenderer()
   const engine = createDrawingEngine({
     renderer,
-    modules: [createMaterialsModule(), createWetSimulationModule()],
+    modules: [createMaterialsModule(), createWetSimulationModule({ renderer })],
   })
   let layerId: LayerId | null = null
   let wetLayerId: LayerId | null = null
@@ -1097,6 +1138,39 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
             diag,
             tileTag: `${row.name}[${c}]${strokeCount > 1 ? `/${s}` : ''}`,
           })
+        }
+
+        // Drying-over-time tiles run a fixed number of wet-sim ticks
+        // synchronously after the stroke deposits, then bake the K-M
+        // composite into the layer RGBA8 so the next tile starts with
+        // a clean wet state. Each tick advances the simulation by 16 ms
+        // (one frame at 60 fps) — matches the engine's typical dt.
+        if (
+          tile.tickCount && tile.tickCount > 0
+          && tile.targetLayerKind === 'material_raster'
+          && wetLayerId
+          && renderer.tickWetSimulation
+          && renderer.bakeDryWetLayer
+        ) {
+          // Resolve wet params from the variant brush so dryingRate and
+          // bleed match what the user set per tile.
+          const matParams = (variant.material?.params ?? {}) as Record<string, unknown>
+          const num = (key: string, fb: number): number => {
+            const v = matParams[key]
+            return typeof v === 'number' && Number.isFinite(v) ? v : fb
+          }
+          const params = {
+            ...WATERCOLOR_DEFAULTS,
+            bleed: num('bleed', WATERCOLOR_DEFAULTS.bleed),
+            dryingRate: num('dryingRate', WATERCOLOR_DEFAULTS.dryingRate),
+            capillaryRadius: num('capillaryRadius', WATERCOLOR_DEFAULTS.capillaryRadius),
+            wetness: num('wetness', WATERCOLOR_DEFAULTS.wetness),
+            flow: num('flow', WATERCOLOR_DEFAULTS.flow),
+          }
+          for (let t = 0; t < tile.tickCount; t++) {
+            renderer.tickWetSimulation(wetLayerId, 16, params)
+          }
+          renderer.bakeDryWetLayer(wetLayerId)
         }
       }
       y += TILE_H + TILE_LABEL_H

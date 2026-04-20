@@ -36,7 +36,10 @@ renderer.initialize(stage)
 const engine = createDrawingEngine({
   renderer,
   history: { maxBytes: 64 * 1024 * 1024 },
-  modules: [createMaterialsModule(), createWetSimulationModule()],
+  // Wet-sim module needs the renderer reference to drive its per-tick
+  // diffusion + evaporation passes from inside the engine's onTick
+  // dispatch.
+  modules: [createMaterialsModule(), createWetSimulationModule({ renderer })],
 })
 
 // All family presets + the eraser are registered up-front so the toolbar can

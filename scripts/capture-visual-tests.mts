@@ -44,7 +44,7 @@ const main = async (): Promise<void> => {
   try {
     // The grid grows with new rows; size the viewport generously so all rows
     // are in-viewport and page.screenshot clips don't fall off the bottom.
-    const context = await browser.newContext({ viewport: { width: 1100, height: 4400 } })
+    const context = await browser.newContext({ viewport: { width: 1100, height: 4800 } })
     const page = await context.newPage()
 
     // Surface browser console errors so renderer issues don't hide silently.
@@ -56,7 +56,17 @@ const main = async (): Promise<void> => {
     })
 
     await page.goto(ORIGIN, { waitUntil: 'domcontentloaded' })
-    await page.click('#tab-tests')
+    // Phase 3's wet-sim tick loop schedules an rAF whenever any layer is
+    // still wet, which keeps the page subtly "in motion" and makes
+    // Playwright's actionability checks time out. Drive the tab switch
+    // directly via DOM since the click handler doesn't need a real
+    // pointer event to fire — visual-tests-panel listens for view
+    // changes via tab buttons calling click().
+    await page.evaluate(() => {
+      const btn = document.getElementById('tab-tests') as HTMLButtonElement | null
+      if (!btn) throw new Error('tab-tests not found')
+      btn.click()
+    })
 
     // Wait for the first render: the status strip switches from empty to
     // "ok=<N>" once renderGrid finishes the first pass.
