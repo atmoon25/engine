@@ -557,7 +557,12 @@ const ROWS: readonly Row[] = [
       // threshold (0.01 in the shader) within ~5 ticks, killing the
       // effect before it can build.
       withWatercolorParam('dryingRate', 0.05)),
-    tiles: [0, 8, 24, 60, 120].map(t => ({
+    // Tick budget capped at 75 (was 120). Past ~75 ticks the diffusion
+    // has already smoothed the stroke far past its initial silhouette —
+    // going to 120 doubled the render cost for a subtle increment in
+    // spread. The [0, 8, 24, 45, 75] progression still covers the full
+    // "sharp → blurry" arc.
+    tiles: [0, 8, 24, 45, 75].map(t => ({
       label: `${t} ticks`,
       strokeColors: [{ r: 0.55, g: 0.20, b: 0.10, a: 1 }],
       targetLayerKind: 'material_raster' as const,
@@ -1038,12 +1043,18 @@ const ROWS: readonly Row[] = [
           withWatercolorParam('bleed', 0.9),
           withWatercolorParam('backrunStrength', 1.0),
           withWatercolorParam('capillaryRadius', 2.8),
-          withWatercolorParam('dryingRate', 0.08),
+          withWatercolorParam('dryingRate', 0.15),
           withWatercolorParam('paperGrainStrength', 0.2),
           withWatercolorParam('edgeDarkening', 0.5),
           withWatercolorParam('pickup', 0.1),
         ),
-        tickCount: 60,
+        // 30 ticks at the 2.8 capillary radius produces a visible bloom
+        // without blowing the per-tile render budget. The interactive
+        // visual-tests panel was sitting at 60 here and contributed the
+        // largest single sync chunk in the grid (~300 shader passes) —
+        // cutting it in half roughly halves the worst-case wait while
+        // still letting the cauliflower form fully.
+        tickCount: 30,
       },
       // 3. Hard-edge wet-on-dry — dry substrate then a low-wetness /
       //    low-flow stroke on top. No bleed, no backrun, edgeDarkening on
@@ -1695,7 +1706,16 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     }
   }
 
-  const renderGrid = (): void => {
+  // Drives the async render loop. Bumped every refresh so mid-flight
+  // renders can notice a newer request and abort themselves instead of
+  // blocking the next one.
+  let renderGeneration = 0
+
+  const yieldToBrowser = (): Promise<void> =>
+    new Promise(resolve => requestAnimationFrame(() => resolve()))
+
+  const renderGrid = async (): Promise<void> => {
+    const myGen = ++renderGeneration
     initIfNeeded()
     resetLayer()
     diag = makeDiag()
@@ -1706,10 +1726,13 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     // something to composite against.
     const underlayColor = { r: 0.85, g: 0.45, b: 0.25, a: 1 }
 
+    statusEl.textContent = `rendering 0/${ROWS.length}…`
+
     let y = PADDING
     let lastSection = ''
     let rowIdx = 0
     for (const row of ROWS) {
+      if (myGen !== renderGeneration) return
       if (row.section !== lastSection) {
         y += SECTION_HEADING_H
         lastSection = row.section
@@ -1834,6 +1857,19 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
       }
       y += TILE_H + TILE_LABEL_H
       rowIdx++
+
+      // Yield every few rows so the browser can present partial progress
+      // and the tab stays responsive. Without this the synchronous render
+      // blocks the main thread for seconds on the heavy wet-sim rows (60+
+      // ticks per tile), leaving the canvas apparently blank until the
+      // whole grid finishes. Requesting a render before each yield lets
+      // presentScene paint the rows drawn so far.
+      if (rowIdx % 3 === 0) {
+        engine.requestRender()
+        statusEl.textContent = `rendering ${rowIdx}/${ROWS.length}…`
+        await yieldToBrowser()
+        if (myGen !== renderGeneration) return
+      }
     }
 
     engine.requestRender()
@@ -1842,7 +1878,10 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
 
   const refresh = (): void => {
     buildLabels()
-    renderGrid()
+    // Fire-and-forget. The async renderGrid uses renderGeneration to bail
+    // out if a newer refresh starts mid-flight (e.g. user spams the
+    // replay button or toggles base preset).
+    void renderGrid()
   }
 
   basePresetSelect.addEventListener('change', () => {
