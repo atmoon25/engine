@@ -228,37 +228,67 @@ const ROWS: readonly Row[] = [
     section: 'Watercolor K-M',
     name: 'mix-pairs',
     stroke: 'straight',
+    // Lower-saturation test colors so the custom-rgb K-M back-solve
+    // (K = (1-R)^2 / 2R) doesn't collapse the absorbed channels to
+    // near-infinity. At pure-primary saturation the mixed K is
+    // dominated by the highest values and the result trends to black —
+    // muting orange (Y+R) and violet (B+R) into red and dark-blue/black.
+    // Keeping each primary at ~0.7 instead of 0.95 lets all three
+    // mixes read as warm/orange and cool/purple.
     override: compose(sized(32), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
-      withWatercolorParam('edgeDarkening', 0)),
+      withWatercolorParam('edgeDarkening', 0),
+      withWatercolorParam('pigmentLoad', 0.5)),
     tiles: [
       {
         label: 'Y+B → green',
-        strokeColors: [YELLOW, BLUE],
+        strokeColors: [
+          { r: 0.85, g: 0.75, b: 0.18, a: 1 },
+          { r: 0.18, g: 0.30, b: 0.70, a: 1 },
+        ],
         targetLayerKind: 'material_raster',
         mutate: d => d,
       },
       {
         label: 'Y+R → orange',
-        strokeColors: [YELLOW, RED],
+        strokeColors: [
+          { r: 0.85, g: 0.75, b: 0.18, a: 1 },
+          { r: 0.78, g: 0.25, b: 0.18, a: 1 },
+        ],
         targetLayerKind: 'material_raster',
         mutate: d => d,
       },
       {
         label: 'B+R → violet',
-        strokeColors: [BLUE, RED],
+        // Even softer primaries here — at moderate saturation the
+        // single-constant K-M back-solve gives K values where mixed K
+        // sits in the R_inf collapse zone for both R and B channels,
+        // killing the violet hue. Using lighter blue + lighter red
+        // keeps mixed K in the transition regime where the result
+        // reads as actual purple rather than dark grey.
+        strokeColors: [
+          { r: 0.42, g: 0.48, b: 0.78, a: 1 },
+          { r: 0.78, g: 0.42, b: 0.48, a: 1 },
+        ],
         targetLayerKind: 'material_raster',
         mutate: d => d,
       },
       {
         label: 'Y+B+R (muddy)',
-        strokeColors: [YELLOW, BLUE, RED],
+        strokeColors: [
+          { r: 0.85, g: 0.75, b: 0.18, a: 1 },
+          { r: 0.18, g: 0.30, b: 0.70, a: 1 },
+          { r: 0.78, g: 0.25, b: 0.18, a: 1 },
+        ],
         targetLayerKind: 'material_raster',
         mutate: d => d,
       },
       {
         label: 'Y+B alpha ref',
-        strokeColors: [YELLOW, BLUE],
+        strokeColors: [
+          { r: 0.85, g: 0.75, b: 0.18, a: 1 },
+          { r: 0.18, g: 0.30, b: 0.70, a: 1 },
+        ],
         targetLayerKind: 'paint_raster',
         mutate: d => d,
       },
@@ -268,6 +298,10 @@ const ROWS: readonly Row[] = [
     section: 'Watercolor K-M',
     name: 'pigment-presets',
     stroke: 'straight',
+    // Higher load + higher density so the calibrated K/S triplets can
+    // express their actual hue rather than fading to a wash. The
+    // pigment-presets row is meant to show what each named pigment
+    // looks like when laid down with confident weight.
     override: sized(32),
     tiles: [
       {
@@ -276,7 +310,9 @@ const ROWS: readonly Row[] = [
         targetLayerKind: 'material_raster',
         mutate: compose(asWatercolor('ultramarine'),
           withWatercolorParam('paperGrainStrength', 0),
-          withWatercolorParam('edgeDarkening', 0)),
+          withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('pigmentLoad', 0.95),
+          withWatercolorParam('pigmentDensity', 1.6)),
       },
       {
         label: 'burnt-sienna',
@@ -284,7 +320,9 @@ const ROWS: readonly Row[] = [
         targetLayerKind: 'material_raster',
         mutate: compose(asWatercolor('burnt-sienna'),
           withWatercolorParam('paperGrainStrength', 0),
-          withWatercolorParam('edgeDarkening', 0)),
+          withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('pigmentLoad', 0.95),
+          withWatercolorParam('pigmentDensity', 1.6)),
       },
       {
         label: 'phthalo-blue',
@@ -292,7 +330,9 @@ const ROWS: readonly Row[] = [
         targetLayerKind: 'material_raster',
         mutate: compose(asWatercolor('phthalo-blue'),
           withWatercolorParam('paperGrainStrength', 0),
-          withWatercolorParam('edgeDarkening', 0)),
+          withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('pigmentLoad', 0.95),
+          withWatercolorParam('pigmentDensity', 1.6)),
       },
       {
         label: 'hansa-yellow',
@@ -300,7 +340,9 @@ const ROWS: readonly Row[] = [
         targetLayerKind: 'material_raster',
         mutate: compose(asWatercolor('hansa-yellow'),
           withWatercolorParam('paperGrainStrength', 0),
-          withWatercolorParam('edgeDarkening', 0)),
+          withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('pigmentLoad', 0.95),
+          withWatercolorParam('pigmentDensity', 1.6)),
       },
       {
         label: 'cadmium-red',
@@ -308,7 +350,9 @@ const ROWS: readonly Row[] = [
         targetLayerKind: 'material_raster',
         mutate: compose(asWatercolor('cadmium-red'),
           withWatercolorParam('paperGrainStrength', 0),
-          withWatercolorParam('edgeDarkening', 0)),
+          withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('pigmentLoad', 0.95),
+          withWatercolorParam('pigmentDensity', 1.6)),
       },
     ],
   },
@@ -335,17 +379,19 @@ const ROWS: readonly Row[] = [
     section: 'Wet-Pigment',
     name: 'pigment density',
     stroke: 'straight',
+    // Density scales K². To make a sweep visible the mass × K product
+    // must stay below K-M's R_inf asymptote — at high mass, every K
+    // value converges to the same dark color and density looks flat.
+    // Moderate load + flow keeps thickness in the transition regime
+    // where density's K multiplier shifts the visible reflectance.
     override: compose(sized(28), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
       withWatercolorParam('edgeDarkening', 0),
-      // Low load so the per-pixel K_eff boost from density reads as darker
-      // deposit rather than saturating instantly. At high load the K-M
-      // saturation curve collapses everything to the same R_inf color.
-      withWatercolorParam('pigmentLoad', 0.25),
-      withWatercolorParam('flow', 0.5)),
+      withWatercolorParam('pigmentLoad', 0.22),
+      withWatercolorParam('flow', 0.45)),
     tiles: [0.3, 0.7, 1.0, 1.5, 2.0].map(v => ({
       label: v.toFixed(2),
-      strokeColors: [{ r: 0.15, g: 0.30, b: 0.75, a: 1 }],
+      strokeColors: [{ r: 0.20, g: 0.40, b: 0.75, a: 1 }],
       targetLayerKind: 'material_raster' as const,
       mutate: withWatercolorParam('pigmentDensity', v),
     })),
@@ -458,18 +504,21 @@ const ROWS: readonly Row[] = [
     section: 'Wet-Edge',
     name: 'edge darkening',
     stroke: 'straight',
+    // Edge darkening multiplies K at the silhouette. To make the rim
+    // visible against the interior, the interior K-M output must NOT
+    // be at R_inf — otherwise the boosted edge K converges to the same
+    // dark color and the rim disappears. Moderate load keeps interior
+    // in the partial-saturation regime; the new outA exp(-mass·0.7)
+    // curve plus K-M math leaves room for the edge boost to land
+    // visibly darker. Bigger stamp size widens the rim so a few pixels
+    // of darker edge read against the rounded silhouette.
     override: compose(sized(46), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
-      // Very low load so the interior is well below K-M's R_inf asymptote.
-      // In the saturated regime any further K-boost at the silhouette lands
-      // in the same dark R_inf as the interior and the rim washes out; in
-      // the thin-wash regime the boosted edge reflectance drops visibly
-      // below the diluted interior.
-      withWatercolorParam('pigmentLoad', 0.1),
-      withWatercolorParam('flow', 0.4)),
+      withWatercolorParam('pigmentLoad', 0.3),
+      withWatercolorParam('flow', 0.5)),
     tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
       label: v.toFixed(2),
-      strokeColors: [{ r: 0.20, g: 0.45, b: 0.85, a: 1 }],
+      strokeColors: [{ r: 0.30, g: 0.45, b: 0.75, a: 1 }],
       targetLayerKind: 'material_raster' as const,
       mutate: withWatercolorParam('edgeDarkening', v),
     })),
@@ -1140,20 +1189,26 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
           })
         }
 
-        // Drying-over-time tiles run a fixed number of wet-sim ticks
-        // synchronously after the stroke deposits, then bake the K-M
-        // composite into the layer RGBA8 so the next tile starts with
-        // a clean wet state. Each tick advances the simulation by 16 ms
-        // (one frame at 60 fps) — matches the engine's typical dt.
+        // After every watercolor tile, run any requested ticks then bake
+        // the wet-sim composite into the layer's RGBA8 and clear the wet
+        // state. Two reasons:
+        //   1. Without baking, the wet layer accumulates pigment + wetness
+        //      from every tile in the row. The async wet-sim tick fires
+        //      between tile renders (presentScene → dispatchTick →
+        //      onTick → diffusion if wet → scheduleRender → repeat), and
+        //      diffusion blurs each tile's grain/edge into uniform mass.
+        //      Tiles look identical because they all sample a smeared
+        //      shared state.
+        //   2. Each tile in a sweep is meant to capture one parameter
+        //      value's effect in isolation. Baking turns each tile into
+        //      a self-contained snapshot rather than a slice of an
+        //      ongoing simulation.
         if (
-          tile.tickCount && tile.tickCount > 0
-          && tile.targetLayerKind === 'material_raster'
+          tile.targetLayerKind === 'material_raster'
           && wetLayerId
           && renderer.tickWetSimulation
           && renderer.bakeDryWetLayer
         ) {
-          // Resolve wet params from the variant brush so dryingRate and
-          // bleed match what the user set per tile.
           const matParams = (variant.material?.params ?? {}) as Record<string, unknown>
           const num = (key: string, fb: number): number => {
             const v = matParams[key]
@@ -1167,7 +1222,7 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
             wetness: num('wetness', WATERCOLOR_DEFAULTS.wetness),
             flow: num('flow', WATERCOLOR_DEFAULTS.flow),
           }
-          for (let t = 0; t < tile.tickCount; t++) {
+          for (let t = 0; t < (tile.tickCount ?? 0); t++) {
             renderer.tickWetSimulation(wetLayerId, 16, params)
           }
           renderer.bakeDryWetLayer(wetLayerId)

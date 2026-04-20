@@ -112,7 +112,21 @@ const stampsToWetSplats = (
   stamps: readonly StampCommand[],
   strokeState: NonNullable<ReturnType<WetSimulationModule['getStrokeState']>>,
 ): readonly WetSplatCommand[] => {
+  // K-M reflectance depends on the ratio K/S, not on K and S separately.
+  // The deposit shader stores only one value per channel and assumes S=1
+  // (single-constant K-M); to honour calibrated pigment presets that
+  // declare distinct S triplets, we pre-divide K by S here so the
+  // shader's S=1 math reproduces the same R_inf the preset's K,S would
+  // give. Without this scaling, low-S presets (ultramarine, phthalo)
+  // came out muted because their effective K was much smaller than the
+  // preset intended.
   const K = strokeState.ks.K
+  const S = strokeState.ks.S
+  const Keff = {
+    r: K.r / Math.max(S.r, 1e-3),
+    g: K.g / Math.max(S.g, 1e-3),
+    b: K.b / Math.max(S.b, 1e-3),
+  }
   const rp = strokeState.resolvedParams
   return stamps.map(s => ({
     position: s.position,
@@ -126,7 +140,7 @@ const stampsToWetSplats = (
     // deposit shader multiplies by shape falloff and opacity/flow/pigmentLoad
     // for the final additive mass. Color alpha from the stamp is folded into
     // the mass so erasing stamps or low-opacity brushes deposit less.
-    kmColor: { r: K.r, g: K.g, b: K.b, a: s.color.a },
+    kmColor: { r: Keff.r, g: Keff.g, b: Keff.b, a: s.color.a },
     texStrokeSeed: s.texStrokeSeed,
   }))
 }
@@ -352,9 +366,10 @@ export const finalizeStrokeOp = (
     if (state && state.resolvedParams.edgeDarkening > 0) {
       const bounds = dirty?.bounds()
       if (bounds) {
-        // Pad outward so the gradient sample (±3 texels) at the silhouette
-        // has room to see empty neighbors.
-        const pad = 6
+        // Pad outward so the gradient sample (±8 texels) at the silhouette
+        // has room to see empty neighbours and so the boosted-K rim has
+        // a few pixels of margin to bake against.
+        const pad = 12
         ctx.renderer.applyWetEdgeDarken?.(layerId, state.resolvedParams, {
           x: bounds.x - pad,
           y: bounds.y - pad,

@@ -279,11 +279,13 @@ void main() {
   if (u_edgeDarkening < 0.001) { fragColor = c; return; }
   if (c.a < 1e-4) { fragColor = c; return; }
 
-  // Sample at a wider radius (≈3 texels) so the transition zone between
-  // stroke interior and paper registers even for broad strokes. A 1-texel
-  // sample saw microscopic gradients across mass ~= 5 interiors; at 3-texel
-  // offset the drop-to-zero at the silhouette shows up clearly.
-  vec2 d3 = u_texelSize * 3.0;
+  // Sample at a wide radius (≈8 texels) so the dark rim covers enough
+  // pixels to read at typical stroke scales. A 3-texel sample produced
+  // a single-pixel ring that vanished in row-crop screenshots; at 8-
+  // texel offset the depression catches the outer transition band of
+  // a 30-50px stroke and the K boost lays down a band wide enough to
+  // see without scaling.
+  vec2 d3 = u_texelSize * 8.0;
   float lm = texture(u_pigmentA, v_uv - vec2(d3.x, 0.0)).a;
   float rm = texture(u_pigmentA, v_uv + vec2(d3.x, 0.0)).a;
   float um = texture(u_pigmentA, v_uv - vec2(0.0, d3.y)).a;
@@ -433,11 +435,14 @@ void main() {
     kmOverSubstrate(K.b, subLinearRgb.b, thickness)
   );
   vec3 outRgb = srgbRgb(R);
-  // Thickness-driven coverage: thin deposits (paper valleys, stroke edges,
-  // low pigment load) let the substrate show through. We use 1 - exp(-k·m)
-  // rather than smoothstep so alpha keeps growing toward 1 without saturating
-  // mid-wash — heavy strokes still reveal subtle gradient at edges.
-  float outA = 1.0 - exp(-mass * 3.0);
+  // Thickness-driven coverage: thin deposits (paper valleys, stroke
+  // edges, low pigment load) let the substrate show through. We use
+  // 1 - exp(-k·m) so alpha keeps growing toward 1 without hard
+  // saturation. A gentler k (0.7 vs the previous 3.0) keeps the
+  // pigment-load and density sweeps visibly monotonic across the
+  // tile's mass range — at k=3 the curve hit alpha≈1 by mass=2 and
+  // every tile beyond pigmentLoad=0.5 looked identical.
+  float outA = 1.0 - exp(-mass * 0.7);
 
   // Paper-grain pass: modulate alpha by paper height so the grain reads
   // through even heavy washes (rough paper's peaks/valleys remain visible on

@@ -515,12 +515,19 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       if (!wetEntry) return
       const layerEntry = layers.get(layerId)
       if (!layerEntry) return
-      // Phase 1: render K-M output against the current layer substrate, then
-      // blit the result into the layer's RGBA8 so standard history (tile
-      // deltas), export, and compositor paths treat it like a normal stroke.
-      // This collapses wet-on-wet within a stroke but discards wet behavior
-      // between strokes. Phase 3 will preserve wet state across strokes via
-      // keyframe-based undo. Paper alpha 0 keeps unpainted pixels transparent.
+      // Bake the K-M output into the layer's RGBA8 so the standard
+      // tile-delta history, export, and compositor paths treat it like a
+      // normal stroke. Critically, the K-M call here MUST use the same
+      // resolved per-layer wet params that the per-frame compositor uses
+      // — passing nothing here meant density / paper grain / paper scale
+      // all silently fell back to defaults at bake time, so visual-test
+      // sweeps for those settings looked identical no matter what the
+      // tile selected. Pull from the per-layer cache populated by
+      // depositWetSplat / beginWetLayer.
+      const wetParams = wetLayerParams.get(layerId) ?? null
+      const paperTex = wetParams?.paperId && brushTextures
+        ? brushTextures.get(wetParams.paperId)
+        : null
       const paperRgba = { r: 1, g: 1, b: 1, a: 0 }
       wetEntry.displayFbo.bind()
       gl.viewport(0, 0, wetEntry.size.width, wetEntry.size.height)
@@ -528,14 +535,28 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         pigmentA: wetEntry.pigmentA,
         substrate: layerEntry.texture,
         paperRgba,
+        paperTexture: paperTex,
+        documentSize: wetEntry.size,
+        ...(wetParams?.paperScale !== undefined ? { paperScale: wetParams.paperScale } : {}),
+        ...(wetParams?.paperGrainStrength !== undefined ? { paperGrainStrength: wetParams.paperGrainStrength } : {}),
+        ...(wetParams?.pigmentDensity !== undefined ? { pigmentDensity: wetParams.pigmentDensity } : {}),
       })
-      // Blit displayRGBA → layer texture. Use the composite program with a
-      // source-overwrite blend equation so the layer texture is replaced by
-      // the K-M output (no alpha mixing against paper).
-      if (!layers.bindFramebufferFor(layerId)) return
-      gl.viewport(0, 0, layerEntry.texture.width, layerEntry.texture.height)
-      gl.disable(gl.BLEND)
-      composite.blit(wetEntry.displayRGBA, 1, 'normal')
+      // Same-format pure copy of displayRGBA → layer texture via
+      // blitFramebuffer. composite.blit re-enables premul 'over' blending
+      // in setBlendForMode, which over-brightens already-present layer
+      // pixels (a passthrough K-M output of (col, 0.5) blitted over
+      // (col, 0.5) gave col·1.5 instead of col, so paper-grain valleys
+      // got lifted back to opaque). blitFramebuffer skips the shader
+      // entirely and copies bytes 1:1.
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, wetEntry.displayFbo.handle)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, layerEntry.framebuffer.handle)
+      gl.blitFramebuffer(
+        0, 0, wetEntry.size.width, wetEntry.size.height,
+        0, 0, layerEntry.texture.width, layerEntry.texture.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      )
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
       wetSim.clearEntry(layerId)
     },
 
