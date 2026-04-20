@@ -144,7 +144,12 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     // Modules get a per-frame tick AFTER the scene is presented, so they
     // see the same pixels the user just saw. Cold-start frames use a
     // synthetic 16ms delta — no wall-clock integration across pauses.
-    const dtMs = Math.min(isColdStart ? 16 : rawDelta, TICK_MAX_DT_MS)
+    // Deterministic mode: always feed 16ms regardless of wall-clock gap,
+    // so wet-sim diffusion/drying produces byte-identical output across
+    // capture runs.
+    const dtMs = options.deterministicTick
+      ? 16
+      : Math.min(isColdStart ? 16 : rawDelta, TICK_MAX_DT_MS)
     modules.dispatchTick(dtMs, buildModuleContext())
     if (diagnostics.isEnabled()) updateMemorySnapshot()
     lastFrameEndTime = now()

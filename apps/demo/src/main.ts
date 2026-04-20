@@ -33,6 +33,15 @@ if (!cursor) throw new Error('missing #brush-cursor element')
 const renderer = createWebGLRenderer()
 renderer.initialize(stage)
 
+// `?deterministic=1` or `?deterministic=true` on the demo URL switches
+// the engine's tick loop to a fixed 16 ms delta, making wet-sim output
+// byte-identical across runs. Visual-test capture scripts enable it for
+// stable screenshot diffs; normal interactive use leaves it off so
+// drying speed tracks the user's actual frame cadence.
+const urlParams = new URLSearchParams(window.location.search)
+const deterministicTick =
+  urlParams.get('deterministic') === '1' || urlParams.get('deterministic') === 'true'
+
 const engine = createDrawingEngine({
   renderer,
   history: { maxBytes: 64 * 1024 * 1024 },
@@ -40,6 +49,7 @@ const engine = createDrawingEngine({
   // diffusion + evaporation passes from inside the engine's onTick
   // dispatch.
   modules: [createMaterialsModule(), createWetSimulationModule({ renderer })],
+  deterministicTick,
 })
 
 // All family presets + the eraser are registered up-front so the toolbar can

@@ -99,6 +99,14 @@ const getWetSimModule = (ctx: StrokeOpsContext): WetSimulationModule | null => {
  */
 const isWetStroke = (ctx: StrokeOpsContext, managed: ManagedSession): boolean => {
   const cfg = managed.session.config
+  // Low-tier devices bypass the wet-sim pipeline entirely. The float
+  // textures (pigmentA/B, wetMap, velocityA/B) are ~40 B/pixel per wet
+  // layer, and running capillary/advect/diffuse/evaporate per tick costs
+  // several draw passes every frame while wet — both too much for phones
+  // and integrated GPUs that the perf manager already classifies as low.
+  // Watercolor brushes still draw; they just go through the classic stamp
+  // path, which looks less authentic but keeps the canvas responsive.
+  if (cfg.performanceTier === 'low') return false
   if (cfg.brush.material?.family !== 'watercolor') return false
   if (!ctx.store) return false
   const snapshot = ctx.store.getSnapshot()

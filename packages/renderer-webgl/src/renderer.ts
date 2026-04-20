@@ -252,6 +252,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       const activeStats = active?.stats() ?? { hasTexture: false, bytes: 0 }
       const scratchStats = scratch?.stats() ?? { slotCount: 0, totalBytes: 0 }
       const brushStats = brushTextures?.stats() ?? { count: 0, totalBytes: 0 }
+      const wetStats = wetSim?.stats() ?? { count: 0, totalBytes: 0 }
       return {
         layerTextureBytes: layerStats.totalBytes,
         layerCount: layerStats.count,
@@ -260,6 +261,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         scratchSlotCount: scratchStats.slotCount,
         brushTextureBytes: brushStats.totalBytes,
         brushTextureCount: brushStats.count,
+        wetSimBytes: wetStats.totalBytes,
+        wetSimLayerCount: wetStats.count,
       }
     },
 

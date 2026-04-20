@@ -39,6 +39,15 @@ export type RendererMemoryStats = {
   readonly scratchSlotCount: number
   readonly brushTextureBytes: number
   readonly brushTextureCount: number
+  /**
+   * Wet-paint simulation float textures. Each active watercolor layer
+   * holds pigmentA/B (RGBA16F), wetMap (RGBA16F), velocityA/B (RGBA16F),
+   * and displayRGBA (RGBA8) — roughly 40 bytes per texel per layer.
+   * Zero when no watercolor stroke has been drawn yet or when the
+   * renderer is running in a tier that disables wet-sim.
+   */
+  readonly wetSimBytes: number
+  readonly wetSimLayerCount: number
 }
 
 /**
