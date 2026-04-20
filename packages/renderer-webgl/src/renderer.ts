@@ -746,7 +746,16 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           }
           if (child.kind === 'group') {
             const slot = scratchRef.acquire(snapshotRef.size)
+            // Update currentBoundFramebuffer before recursion so any wet
+            // layer encountered inside this nested group's children
+            // restores to THIS scratch slot, not the parent. Without this
+            // swap, renderWetLayerIfAny captures the outer FBO via
+            // currentBoundFramebuffer and returns to it after its K-M
+            // pass, draining all subsequent nested-group children into
+            // the wrong buffer.
+            const prevBound: WebGLFramebuffer | null = currentBoundFramebuffer
             slot.framebuffer.bind()
+            currentBoundFramebuffer = slot.framebuffer.handle
             glRef.viewport(0, 0, snapshotRef.size.width, snapshotRef.size.height)
             glRef.disable(glRef.BLEND)
             glRef.clearColor(0, 0, 0, 0)
@@ -755,7 +764,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
             // Return to the outer framebuffer that called us. Since we were
             // bound to a parent scratch (or the top-level scratch), rebind it
             // after the recursive pass.
-            glRef.bindFramebuffer(glRef.FRAMEBUFFER, currentBoundFramebuffer)
+            glRef.bindFramebuffer(glRef.FRAMEBUFFER, prevBound)
+            currentBoundFramebuffer = prevBound
             glRef.viewport(0, 0, snapshotRef.size.width, snapshotRef.size.height)
             compositeRef.blit(slot.texture, child.opacity, child.blendMode)
             slot.release()

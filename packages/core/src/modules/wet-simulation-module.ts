@@ -39,6 +39,21 @@ const QUIESCENT_WETNESS = 0.01
 
 export type WetLayerState = {
   readonly layerId: LayerId
+  /**
+   * Raw layer-scope params as authored on the layer (paperId, paperScale,
+   * absorbency, initialWetness, plus any brush-field layer defaults).
+   * Never mutated across strokes — this is the immutable layer-side input
+   * handed to `resolveWatercolorParams` at each `onStrokeBegin` so
+   * per-brush overrides from the previous stroke don't leak into the next
+   * one when the new brush omits those fields.
+   */
+  readonly layerParams: Readonly<Record<string, unknown>> | undefined
+  /**
+   * Resolved params from the most recent stroke on this layer (brush ∘
+   * layer ∘ defaults). `onTick` reads these to drive diffusion /
+   * evaporation with the correct physical knobs — whoever painted last
+   * owns the tick-time behaviour.
+   */
   resolvedParams: ResolvedWatercolorParams
   /** Last monotonic timestamp a stamp deposited here (ms). */
   lastDepositTimeMs: number
@@ -107,6 +122,7 @@ export const createWetSimulationModule = (
     if (!s) {
       s = {
         layerId: layer.id,
+        layerParams: layer.materialParams,
         resolvedParams: resolveWatercolorParams(undefined, layer.materialParams),
         lastDepositTimeMs: 0,
         wetnessMax: 0,
@@ -170,7 +186,13 @@ export const createWetSimulationModule = (
       if (!layerState) return moduleOk()
 
       const brushParams = material.params
-      const resolved = resolveWatercolorParams(brushParams, layerState.resolvedParams)
+      // Resolve against the IMMUTABLE raw layer params, not the previously
+      // resolved (brush-contaminated) bag. Prior bug: using
+      // layerState.resolvedParams as the layer input meant a stroke with
+      // pigmentLoad=0.9 would leak into the NEXT stroke's resolution even
+      // when that next brush's params omitted pigmentLoad, silently
+      // overriding the defaults the schema meant to provide.
+      const resolved = resolveWatercolorParams(brushParams, layerState.layerParams)
       layerState.resolvedParams = resolved
 
       // Resolve pigment K,S once per stroke.
@@ -274,6 +296,11 @@ export const createWetSimulationModule = (
         ?? resolveWatercolorParams(undefined, layer.materialParams)
       layerStates.set(layer.id, {
         layerId: layer.id,
+        // Always seed layerParams from the restored layer itself — the
+        // serialized payload may carry a brush-contaminated resolved bag
+        // but the layer's authored material params are the source of
+        // truth for future stroke resolutions.
+        layerParams: layer.materialParams,
         resolvedParams: resolved,
         lastDepositTimeMs: 0,
         wetnessMax: typeof p.wetnessMax === 'number' ? p.wetnessMax : 0,

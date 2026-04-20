@@ -246,11 +246,20 @@ export const beginStrokeOp = (
   // per-stroke state (pigment K/S, resolved params) before the first stamps
   // arrive. Order matters: drawStampsOrSplats below reads from that state.
   ctx.modules.dispatch('onStrokeBegin', managed.session, ctx.buildModuleContext())
+  // Only mark the stroke as wet when the module has actually produced
+  // stroke state. isWetStroke() just checks brush family + tier + layer
+  // kind — it does NOT tell us whether the renderer supports wet sim on
+  // this device (e.g. no float-color-buffer extension) or whether the
+  // module registered state. If we marked the stroke wet without
+  // verifying state, drawStampsOrSplats would fall back to drawStamps
+  // (into the classic active-stroke surface) AND finalizeStrokeOp would
+  // take the wet finalize path — skipping compositeActiveStrokeIntoLayer
+  // — so those fallback stamps would never get flattened into the layer.
   if (isWetStroke(ctx, managed)) {
-    wetStrokes.add(managed)
     const wet = getWetSimModule(ctx)
     const state = wet?.getStrokeState(id)
     if (state) {
+      wetStrokes.add(managed)
       ctx.renderer.beginWetLayer?.(locked.value.targetLayerId, state.resolvedParams)
     }
   }
