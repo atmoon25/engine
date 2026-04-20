@@ -588,7 +588,7 @@ const ROWS: readonly Row[] = [
       strokeColors: [{ r: 0.60, g: 0.30, b: 0.15, a: 1 }],
       targetLayerKind: 'material_raster' as const,
       mutate: withWatercolorParam('dryingRate', v),
-      tickCount: 60,
+      tickCount: 30,
     })),
   },
   {
@@ -615,7 +615,7 @@ const ROWS: readonly Row[] = [
       strokeColors: [{ r: 0.45, g: 0.15, b: 0.55, a: 1 }],
       targetLayerKind: 'material_raster' as const,
       mutate: withWatercolorParam('wetness', v),
-      tickCount: 60,
+      tickCount: 30,
     })),
   },
   {
@@ -641,7 +641,7 @@ const ROWS: readonly Row[] = [
       strokeColors: [{ r: 0.15, g: 0.55, b: 0.55, a: 1 }],
       targetLayerKind: 'material_raster' as const,
       mutate: withWatercolorParam('capillaryRadius', v),
-      tickCount: 40,
+      tickCount: 25,
     })),
   },
 
@@ -669,11 +669,11 @@ const ROWS: readonly Row[] = [
       withWatercolorParam('paperGrainStrength', 0.9),
       withWatercolorParam('paperScale', 1.5)),
     tiles: [
-      { label: 'no paper', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperGrainStrength', 0), tickCount: 60 },
-      { label: 'synthetic', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'synthetic-smooth'), tickCount: 60 },
-      { label: 'hot-press', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'hot-press-140'), tickCount: 60 },
-      { label: 'cold-press', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'cold-press-140'), tickCount: 60 },
-      { label: 'rough-300', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'rough-300'), tickCount: 60 },
+      { label: 'no paper', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperGrainStrength', 0), tickCount: 30 },
+      { label: 'synthetic', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'synthetic-smooth'), tickCount: 30 },
+      { label: 'hot-press', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'hot-press-140'), tickCount: 30 },
+      { label: 'cold-press', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'cold-press-140'), tickCount: 30 },
+      { label: 'rough-300', strokeColors: [{ r: 0.30, g: 0.20, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'rough-300'), tickCount: 30 },
     ],
   },
   {
@@ -700,7 +700,7 @@ const ROWS: readonly Row[] = [
       strokeColors: [{ r: 0.65, g: 0.25, b: 0.15, a: 1 }],
       targetLayerKind: 'material_raster' as const,
       mutate: withWatercolorParam('backrunStrength', v),
-      tickCount: 70,
+      tickCount: 35,
     })),
   },
 

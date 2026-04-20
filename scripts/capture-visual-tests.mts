@@ -75,11 +75,24 @@ const main = async (): Promise<void> => {
       { timeout: 30_000 },
     )
 
-    const presetIds = await page.$$eval(
+    const allPresetIds = await page.$$eval(
       '#vt-base-preset option',
       opts => opts.map(o => (o as HTMLOptionElement).value),
     )
-    console.log(`Found ${presetIds.length} presets: ${presetIds.join(', ')}`)
+    // Default to capturing ONLY the first preset. The visual-test rows apply
+    // their own row-level overrides (asWatercolor, paper params, etc.) so the
+    // base preset rarely affects what gets tested — every watercolor row
+    // renders identically across presets. Walking all 9 on swiftshader costs
+    // 30+ minutes of CPU time for effectively redundant screenshots. Pass
+    // ALL_PRESETS=1 when a genuine preset-level regression check is needed
+    // (e.g. after changing stamp / path / shape rows that DO read the base
+    // preset's fields).
+    const runAll = process.env.ALL_PRESETS === '1' || process.env.ALL_PRESETS === 'true'
+    const presetIds = runAll ? allPresetIds : allPresetIds.slice(0, 1)
+    console.log(
+      `Found ${allPresetIds.length} presets total; capturing ${presetIds.length} `
+      + `(${runAll ? 'all' : 'first only — set ALL_PRESETS=1 for full sweep'}).`,
+    )
 
     for (const presetId of presetIds) {
       await capturePreset(page, presetId)
