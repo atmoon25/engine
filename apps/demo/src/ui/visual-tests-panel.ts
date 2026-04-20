@@ -13,6 +13,7 @@ import {
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { buildNoiseTexture } from '../brushes/noise-texture.js'
+import { DEFAULT_PAPER_ASSETS } from '../brushes/paper-textures.js'
 import { buildStarShape } from '../brushes/star-shape.js'
 import type { BrushWorkbench } from '../brushes/workbench.js'
 
@@ -133,6 +134,20 @@ const asWatercolor = (pigmentKS: string) => (d: BrushDefinition): BrushDefinitio
   },
 })
 
+// Row-level mutator that pokes one watercolor param key on top of an existing
+// `asWatercolor` base. Used to sweep single settings (edgeDarkening,
+// paperGrainStrength, …) across a row of tiles.
+const withWatercolorParam = (key: string, value: number | string) => (d: BrushDefinition): BrushDefinition => {
+  const current = (d.material?.params as Record<string, unknown> | undefined) ?? {}
+  return {
+    ...d,
+    material: {
+      family: 'watercolor',
+      params: { ...current, [key]: value },
+    },
+  }
+}
+
 // Stroke colors — sRGB. Chosen so yellow + blue K-M mix lands on a green
 // clearly distinct from alpha-blend mud (which trends gray/olive).
 const YELLOW: ColorRGBA = { r: 0.95, g: 0.82, b: 0.08, a: 1 }
@@ -244,6 +259,134 @@ const ROWS: readonly Row[] = [
         targetLayerKind: 'material_raster',
         mutate: asWatercolor('cadmium-red'),
       },
+    ],
+  },
+
+  // ----- Wet-Pigment (Phase 2 sweeps) ---------------------------------------
+  // All tiles are watercolor strokes into the wet layer. Base color stays the
+  // same across a row so the only variable visible is the swept parameter —
+  // not the pigment hue or K/S (which can swamp subtler effects).
+  {
+    section: 'Wet-Pigment',
+    name: 'pigment load',
+    stroke: 'scurve',
+    override: compose(sized(28), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0)),
+    tiles: [0.1, 0.3, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      strokeColors: [{ r: 0.55, g: 0.18, b: 0.10, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('pigmentLoad', v),
+    })),
+  },
+  {
+    section: 'Wet-Pigment',
+    name: 'pigment density',
+    stroke: 'scurve',
+    override: compose(sized(28), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0)),
+    tiles: [0.3, 0.7, 1.0, 1.5, 2.0].map(v => ({
+      label: v.toFixed(2),
+      strokeColors: [{ r: 0.15, g: 0.30, b: 0.75, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('pigmentDensity', v),
+    })),
+  },
+  {
+    section: 'Wet-Pigment',
+    name: 'flow',
+    stroke: 'scurve',
+    override: compose(sized(28), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0)),
+    tiles: [0.15, 0.35, 0.55, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      strokeColors: [{ r: 0.90, g: 0.70, b: 0.10, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('flow', v),
+    })),
+  },
+
+  // ----- Wet-Paper (Phase 2) ------------------------------------------------
+  {
+    section: 'Wet-Paper',
+    name: 'paper id',
+    stroke: 'scurve',
+    override: compose(sized(36), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0.85),
+      withWatercolorParam('pigmentLoad', 0.35),
+      withWatercolorParam('edgeDarkening', 0)),
+    tiles: [
+      { label: 'no paper', strokeColors: [{ r: 0.12, g: 0.22, b: 0.55, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperGrainStrength', 0) },
+      { label: 'synthetic', strokeColors: [{ r: 0.12, g: 0.22, b: 0.55, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'synthetic-smooth') },
+      { label: 'hot-press', strokeColors: [{ r: 0.12, g: 0.22, b: 0.55, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'hot-press-140') },
+      { label: 'cold-press', strokeColors: [{ r: 0.12, g: 0.22, b: 0.55, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'cold-press-140') },
+      { label: 'rough-300', strokeColors: [{ r: 0.12, g: 0.22, b: 0.55, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('paperId', 'rough-300') },
+    ],
+  },
+  {
+    section: 'Wet-Paper',
+    name: 'grain strength',
+    stroke: 'scurve',
+    override: compose(sized(36), asWatercolor('custom-rgb'),
+      withWatercolorParam('pigmentLoad', 0.35),
+      withWatercolorParam('paperId', 'rough-300'),
+      withWatercolorParam('edgeDarkening', 0)),
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      strokeColors: [{ r: 0.55, g: 0.25, b: 0.10, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('paperGrainStrength', v),
+    })),
+  },
+  {
+    section: 'Wet-Paper',
+    name: 'paper scale',
+    stroke: 'scurve',
+    override: compose(sized(36), asWatercolor('custom-rgb'),
+      withWatercolorParam('pigmentLoad', 0.35),
+      withWatercolorParam('paperId', 'cold-press-140'),
+      withWatercolorParam('paperGrainStrength', 0.85),
+      withWatercolorParam('edgeDarkening', 0)),
+    tiles: [0.5, 1.0, 2.0, 3.0, 4.0].map(v => ({
+      label: v.toFixed(2),
+      strokeColors: [{ r: 0.12, g: 0.30, b: 0.60, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('paperScale', v),
+    })),
+  },
+
+  // ----- Wet-Edge (Phase 2) -------------------------------------------------
+  {
+    section: 'Wet-Edge',
+    name: 'edge darkening',
+    stroke: 'scurve',
+    override: compose(sized(32), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('pigmentLoad', 0.45)),
+    tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
+      label: v.toFixed(2),
+      strokeColors: [{ r: 0.25, g: 0.35, b: 0.65, a: 1 }],
+      targetLayerKind: 'material_raster' as const,
+      mutate: withWatercolorParam('edgeDarkening', v),
+    })),
+  },
+  {
+    section: 'Wet-Edge',
+    name: 'edge × paper',
+    stroke: 'scurve',
+    override: compose(sized(36), asWatercolor('custom-rgb'),
+      withWatercolorParam('pigmentLoad', 0.45),
+      withWatercolorParam('paperGrainStrength', 0.6),
+      withWatercolorParam('paperId', 'cold-press-140')),
+    tiles: [
+      { label: 'edge 0 · no paper', strokeColors: [{ r: 0.25, g: 0.35, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: compose(withWatercolorParam('edgeDarkening', 0), withWatercolorParam('paperGrainStrength', 0)) },
+      { label: 'edge 0 · paper', strokeColors: [{ r: 0.25, g: 0.35, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('edgeDarkening', 0) },
+      { label: 'edge 0.5 · no paper', strokeColors: [{ r: 0.25, g: 0.35, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: compose(withWatercolorParam('edgeDarkening', 0.5), withWatercolorParam('paperGrainStrength', 0)) },
+      { label: 'edge 0.5 · paper', strokeColors: [{ r: 0.25, g: 0.35, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('edgeDarkening', 0.5) },
+      { label: 'edge 1.0 · paper', strokeColors: [{ r: 0.25, g: 0.35, b: 0.65, a: 1 }], targetLayerKind: 'material_raster', mutate: withWatercolorParam('edgeDarkening', 1.0) },
     ],
   },
 
@@ -745,6 +888,10 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     wetLayerId = wetLayer.value.layerId
     engine.registerBrushAsset({ ref: 'demo-noise', kind: 'texture', source: buildNoiseTexture() })
     engine.registerBrushAsset({ ref: 'demo-star', kind: 'shape', source: buildStarShape() })
+    // Paper height-map assets — looked up by paperId in the wet-deposit shader.
+    for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
+      engine.registerBrushAsset({ ref, kind: 'texture', source: build() })
+    }
 
     engine.setViewportSize({ width: gridDims.width, height: gridDims.height }, 1)
     engine.applyCameraIntent({ kind: 'zoom_to_fit' })

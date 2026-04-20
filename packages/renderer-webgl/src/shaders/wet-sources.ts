@@ -29,6 +29,7 @@ in vec4 a_km;      // (Kr, Kg, Kb, concentration) pre-multiplied per stamp
 uniform vec2 u_documentSize;
 
 out vec2 v_uv;
+out vec2 v_docPos;
 out vec4 v_km;
 
 void main() {
@@ -43,17 +44,32 @@ void main() {
   ndc.y = -ndc.y;
   gl_Position = vec4(ndc, 0.0, 1.0);
   v_uv = a_corner;
+  v_docPos = doc;
   v_km = a_km;
 }
 `
+
+// Doc-space pitch (pixels per paper-texture tile) shared with km-composite
+// when it later samples paper for granulation. Matches the rolling-texture
+// pitch in the classic stamp shader so paper tiles at a consistent scale.
+const PAPER_PITCH_SOURCE = `const float PAPER_PITCH_PX = 256.0;`
 
 export const WET_DEPOSIT_FRAG = /* glsl */`#version 300 es
 precision highp float;
 
 in vec2 v_uv;
+in vec2 v_docPos;
 in vec4 v_km;
 
 uniform float u_hardness;
+// Paper height-map. Sampled in doc-space with REPEAT wrap so the grain sits
+// on the canvas rather than following each stamp. Only .r is used.
+uniform sampler2D u_paperTexture;
+uniform int u_paperReady;       // 0 = no paper bound, 1 = sample u_paperTexture
+uniform float u_paperScale;     // frequency multiplier (layer materialParams)
+uniform float u_paperGrainStrength; // 0 = no grain, 1 = full paper modulation
+
+${PAPER_PITCH_SOURCE}
 
 out vec4 fragColor;
 
@@ -63,10 +79,85 @@ void main() {
   float inner = clamp(u_hardness, 0.0, 1.0);
   float coverage = 1.0 - smoothstep(inner, 1.0, d);
   if (coverage < 0.001) discard;
-  // v_km carries (Kr, Kg, Kb, mass). Multiply the whole tuple by coverage so
-  // shader output per fragment is (c·coverage·K, c·coverage). Additive blend
-  // then sums to (sum c·K, sum c). Compositor reconstructs K_eff = rgb / a.
-  fragColor = v_km * coverage;
+
+  // Paper modulation — mix(1, paperHeight, grainStrength) scales coverage so
+  // light washes reveal the paper's grain and heavy loads drown it out.
+  // Peaks (h≈1) keep full coverage; valleys (h→0) drop coverage, so pigment
+  // builds up on the raised fibres rather than the recessed cells.
+  float paper = 1.0;
+  if (u_paperReady == 1) {
+    float scale = max(u_paperScale, 0.01);
+    vec2 puv = v_docPos * scale / PAPER_PITCH_PX;
+    float h = texture(u_paperTexture, puv).r;
+    paper = mix(1.0, h, clamp(u_paperGrainStrength, 0.0, 1.0));
+  }
+
+  // v_km carries (Kr, Kg, Kb, mass). Multiply the whole tuple by coverage ×
+  // paper factor so shader output per fragment is (c·K·paper, c·paper).
+  // Additive blend sums across stamps → compositor reconstructs K_eff = rgb/a.
+  fragColor = v_km * (coverage * paper);
+}
+`
+
+/**
+ * Edge-darken post-pass. Runs once per stroke finalize. Samples pigmentA,
+ * computes the gradient magnitude of accumulated mass (5-tap), and adds a
+ * fraction of the center sample's pigment back on top. The effect: strokes
+ * that drop from "fully loaded" interior to "empty" at the silhouette gain
+ * a dark rim — the classic watercolor edge-darkening signature that Curtis
+ * 1997's shallow-water solver produces via capillary deposition at the
+ * wetness-gradient boundary. We approximate it statelessly in Phase 2 using
+ * mass gradient as a proxy for wetness gradient; Phase 3 wires the real
+ * wetness channel and this pass becomes a continuous update.
+ */
+export const WET_EDGE_DARKEN_VERT = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 a_position;
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_position * 0.5 + 0.5;
+  gl_Position = vec4(a_position, 0.0, 1.0);
+}
+`
+
+export const WET_EDGE_DARKEN_FRAG = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_pigmentA;
+uniform vec2 u_texelSize;
+uniform float u_edgeDarkening; // 0 = off, 1 = full
+
+void main() {
+  vec4 c = texture(u_pigmentA, v_uv);
+  if (u_edgeDarkening < 0.001) { fragColor = c; return; }
+  if (c.a < 1e-4) { fragColor = c; return; }
+
+  // Sample at a wider radius (≈3 texels) so the transition zone between
+  // stroke interior and paper registers even for broad strokes. A 1-texel
+  // sample saw microscopic gradients across mass ~= 5 interiors; at 3-texel
+  // offset the drop-to-zero at the silhouette shows up clearly.
+  vec2 d3 = u_texelSize * 3.0;
+  float lm = texture(u_pigmentA, v_uv - vec2(d3.x, 0.0)).a;
+  float rm = texture(u_pigmentA, v_uv + vec2(d3.x, 0.0)).a;
+  float um = texture(u_pigmentA, v_uv - vec2(0.0, d3.y)).a;
+  float dm = texture(u_pigmentA, v_uv + vec2(0.0, d3.y)).a;
+
+  float avg = (lm + rm + um + dm) * 0.25;
+  // Inside the falling edge, center > outer neighbours: drop is big.
+  // Deep interior: center == neighbours: drop ~ 0.
+  // Outside the silhouette: already gated by c.a check.
+  float drop = max(c.a - avg, 0.0);
+  float depression = drop / max(c.a, 1e-3);   // 0..1 normalised
+  float amount = smoothstep(0.15, 0.6, depression) * clamp(u_edgeDarkening, 0.0, 1.0);
+  // Up to 2× center mass at the strongest edges — enough to produce the
+  // signature dark rim without blowing out the K-M saturation curve.
+  amount = min(amount, 1.2);
+  fragColor = c + c * amount;
 }
 `
 
@@ -101,8 +192,18 @@ uniform sampler2D u_pigmentA;   // (Kr·c, Kg·c, Kb·c, c)
 uniform sampler2D u_substrate;  // dry layer RGBA8 (sRGB, premultiplied alpha)
 uniform vec4 u_paperRgba;       // paper tint shown through transparent substrate
 uniform float u_thicknessScale; // maps accumulated mass to visual thickness
+// Paper modulates the FINAL alpha so grain reads through heavy washes too,
+// not just thin deposits. The deposit shader already throttles per-stamp
+// mass by paper height; this second pass is the "grain still visible at
+// saturation" signature that rough watercolor paper imparts.
+uniform sampler2D u_paperTexture;
+uniform int u_paperReady;
+uniform float u_paperScale;
+uniform float u_paperGrainStrength;
+uniform vec2 u_documentSize;
 
 const float EPS = 1e-4;
+const float PAPER_PITCH_PX = 256.0;
 
 float srgbToLinear(float c) {
   return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
@@ -158,7 +259,24 @@ void main() {
     kmOverSubstrate(K.b, subLinearRgb.b, thickness)
   );
   vec3 outRgb = srgbRgb(R);
-  float outA = 1.0;  // wet paint fully covers paper where mass > 0
+  // Thickness-driven coverage: thin deposits (paper valleys, stroke edges,
+  // low pigment load) let the substrate show through. We use 1 - exp(-k·m)
+  // rather than smoothstep so alpha keeps growing toward 1 without saturating
+  // mid-wash — heavy strokes still reveal subtle gradient at edges.
+  float outA = 1.0 - exp(-mass * 3.0);
+
+  // Paper-grain pass: modulate alpha by paper height so the grain reads
+  // through even heavy washes (rough paper's peaks/valleys remain visible on
+  // a 100% load). Without this step the deposit-side modulation is swamped
+  // by interior stamp overlap. A grainStrength of 0 yields full alpha; at 1
+  // we scale alpha down to paper height (valleys → more transparency).
+  if (u_paperReady == 1 && u_paperGrainStrength > 0.001) {
+    float scale = max(u_paperScale, 0.01);
+    vec2 puv = (v_uv * u_documentSize) * scale / PAPER_PITCH_PX;
+    float h = texture(u_paperTexture, puv).r;
+    float paperMask = mix(1.0, h, clamp(u_paperGrainStrength, 0.0, 1.0));
+    outA *= paperMask;
+  }
   fragColor = vec4(outRgb * outA, outA);
 }
 `

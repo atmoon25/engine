@@ -16,6 +16,7 @@ import { createCompositeProgram, type CompositeProgram } from './programs/compos
 import { createPresentProgram, type PresentProgram } from './programs/present-program.js'
 import { createWetDepositProgram, type WetDepositProgram } from './programs/wet-deposit-program.js'
 import { createKmCompositeProgram, type KmCompositeProgram } from './programs/km-composite-program.js'
+import { createWetEdgeDarkenProgram, type WetEdgeDarkenProgram } from './programs/wet-edge-darken-program.js'
 import { exportFlat } from './export/flat-export.js'
 
 const texturesEnabledForTier = (tier: 'low' | 'medium' | 'high'): boolean => tier !== 'low'
@@ -93,6 +94,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   let wetSim: WetSimStore | null = null
   let wetDeposit: WetDepositProgram | null = null
   let kmComposite: KmCompositeProgram | null = null
+  let wetEdgeDarken: WetEdgeDarkenProgram | null = null
   let loss: ContextLossHandlers | null = null
   let snapshot: DocumentSnapshot | null = null
   let activeConfig: LockedStrokeConfig | null = null
@@ -112,6 +114,11 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   // persistent textures without requiring the engine to re-send attachDocument.
   const trackedLayers: Layer[] = []
   let contextLost = false
+
+  // Cache of per-layer wet params — the K-M compositor runs on every frame
+  // a wet layer is visible, but the engine only hands params in during
+  // depositWetSplat/beginWetLayer. Stashing them here avoids a round-trip.
+  const wetLayerParams = new Map<LayerId, ResolvedWatercolorParams>()
 
   const rememberLayer = (layer: Layer): void => {
     const idx = trackedLayers.findIndex(l => l.id === layer.id)
@@ -139,6 +146,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     present = createPresentProgram(gl)
     wetDeposit = createWetDepositProgram(gl)
     kmComposite = createKmCompositeProgram(gl)
+    wetEdgeDarken = createWetEdgeDarkenProgram(gl)
     capabilities = introspectCapabilities(gl)
     if (snapshot) {
       active.ensure(snapshot.size)
@@ -163,6 +171,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       present = createPresentProgram(gl)
       wetDeposit = createWetDepositProgram(gl)
       kmComposite = createKmCompositeProgram(gl)
+      wetEdgeDarken = createWetEdgeDarkenProgram(gl)
       capabilities = introspectCapabilities(gl)
       // Internal self-healing: mark all GPU-backed fields invalid on context
       // loss and rebuild them on restore. Runs BEFORE subscriber handlers so
@@ -174,7 +183,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         // the lost context silently ignores them and could surface errors on
         // some drivers.
         stamp = null; composite = null; present = null
-        wetDeposit = null; kmComposite = null
+        wetDeposit = null; kmComposite = null; wetEdgeDarken = null
         layers = null; active = null; scratch = null; brushTextures = null
         wetSim = null
         state = null; gl = null
@@ -191,6 +200,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       present?.dispose(); present = null
       wetDeposit?.dispose(); wetDeposit = null
       kmComposite?.dispose(); kmComposite = null
+      wetEdgeDarken?.dispose(); wetEdgeDarken = null
       layers?.disposeAll(); layers = null
       active?.dispose(); active = null
       scratch?.dispose(); scratch = null
@@ -263,6 +273,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     releaseLayerTexture(id: LayerId) {
       layers?.release(id)
       wetSim?.release(id)
+      wetLayerParams.delete(id)
       forgetLayer(id)
     },
 
@@ -339,31 +350,63 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       activeTextureRef = null
     },
 
-    beginWetLayer(layerId: LayerId, _params: ResolvedWatercolorParams) {
+    beginWetLayer(layerId: LayerId, params: ResolvedWatercolorParams) {
       if (!gl || !wetSim || !snapshot) return
       if (!wetSim.isSupported()) return
       wetSim.ensure(layerId, snapshot.size)
+      wetLayerParams.set(layerId, params)
     },
 
     endWetLayer(_layerId: LayerId) {
       // Phase 1: nothing to do. Phase 3 will flush any pending sim tick state.
     },
 
-    depositWetSplat(layerId: LayerId, splats: readonly WetSplatCommand[], _params: ResolvedWatercolorParams) {
+    depositWetSplat(layerId: LayerId, splats: readonly WetSplatCommand[], params: ResolvedWatercolorParams) {
       if (splats.length === 0) return
       if (!gl || !wetSim || !wetDeposit || !snapshot) return
       const entry = wetSim.ensure(layerId, snapshot.size)
       if (!entry) return
+      // Remember the most recent resolved params per layer so the K-M
+      // compositor can paper-mask on every frame. Also used by subsequent
+      // deposit calls that forget to re-pass them.
+      wetLayerParams.set(layerId, params)
+      // Look up the paper height-map asset by id. When absent the deposit
+      // shader falls back to no grain modulation — presets with
+      // paperGrainStrength=0 work identically to the Phase 1 path.
+      const paperTexture = params.paperId && brushTextures
+        ? brushTextures.get(params.paperId)
+        : null
       entry.pigmentAFbo.bind()
       gl.viewport(0, 0, entry.size.width, entry.size.height)
       wetDeposit.draw(splats, {
         documentSize: snapshot.size,
         hardness: 0.55,
+        paperTexture: paperTexture ?? null,
+        paperScale: params.paperScale,
+        paperGrainStrength: params.paperGrainStrength,
       })
     },
 
     tickWetSimulation(_layerId: LayerId, _dtMs: number, _params: ResolvedWatercolorParams) {
       // Phase 1: no time evolution. Phase 3 runs advect/diffuse/capillary/evaporate.
+    },
+
+    applyWetEdgeDarken(layerId: LayerId, params: ResolvedWatercolorParams) {
+      if (!gl || !wetSim || !wetEdgeDarken) return
+      const entry = wetSim.get(layerId)
+      if (!entry) return
+      // Render into pigmentB reading pigmentA, then swap so the next read
+      // (K-M compositor / another edge-darken pass) samples the updated
+      // pigment texture. Keeps the pigmentA/pigmentB identities consistent
+      // with Phase 3's advect/diffuse ping-pong pattern.
+      entry.pigmentBFbo.bind()
+      gl.viewport(0, 0, entry.size.width, entry.size.height)
+      wetEdgeDarken.draw({
+        pigmentA: entry.pigmentA,
+        texelSize: { x: 1 / entry.size.width, y: 1 / entry.size.height },
+        edgeDarkening: params.edgeDarkening,
+      })
+      wetSim.swapPigment(layerId)
     },
 
     bakeDryWetLayer(layerId: LayerId) {
@@ -523,6 +566,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       let currentBoundFramebuffer: WebGLFramebuffer | null = null as WebGLFramebuffer | null
       const wetSimRef = wetSim
       const kmRef = kmComposite
+      const brushTexturesRef = brushTextures
       // Paper alpha = 0 so the wet layer's display texture is transparent
       // where no pigment has been deposited — the document background (or
       // lower layers) shows through. Stacking respects the declared layer
@@ -535,6 +579,13 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         if (!wetSimRef || !kmRef) return null
         const wetEntry = wetSimRef.get(layerId)
         if (!wetEntry) return null
+        // Look up layer-scope wet params — we persist them on the wet-sim
+        // entry so presentScene can paper-mask without a round-trip through
+        // the engine. Phase 2 stores them on the entry via depositWetSplat.
+        const wetParams = wetLayerParams.get(layerId) ?? null
+        const paperTex = wetParams && wetParams.paperId && brushTexturesRef
+          ? brushTexturesRef.get(wetParams.paperId)
+          : null
         // Render K-M compositor output into the layer's display texture.
         const prev: WebGLFramebuffer | null = currentBoundFramebuffer
         wetEntry.displayFbo.bind()
@@ -543,6 +594,10 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           pigmentA: wetEntry.pigmentA,
           substrate,
           paperRgba,
+          paperTexture: paperTex,
+          documentSize: snapshotRef.size,
+          ...(wetParams?.paperScale !== undefined ? { paperScale: wetParams.paperScale } : {}),
+          ...(wetParams?.paperGrainStrength !== undefined ? { paperGrainStrength: wetParams.paperGrainStrength } : {}),
         })
         // Restore caller's framebuffer before blit.
         glRef.bindFramebuffer(glRef.FRAMEBUFFER, prev)

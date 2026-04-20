@@ -326,7 +326,7 @@ export const wireBrushSettingsPanel = (deps: {
 
   /** Reset a single section back to the saved preset for that section only. */
   const resetSection = (
-    section: 'stamp' | 'path' | 'shape' | 'dynamics' | 'texture' | 'composite',
+    section: 'stamp' | 'path' | 'shape' | 'dynamics' | 'texture' | 'composite' | 'material',
   ): void => {
     if (!workingDef || !activeBrushId) return
     const original = workbench.getOriginal(activeBrushId)
@@ -345,11 +345,16 @@ export const wireBrushSettingsPanel = (deps: {
     controls.appendChild(dynamicsGroup())
     controls.appendChild(textureGroup())
     controls.appendChild(compositeGroup())
+    // Material group only shows for paint families the engine actually
+    // simulates. Phase 2 supports watercolor; acrylic/oil/smudge land later.
+    if (workingDef.material?.family === 'watercolor') {
+      controls.appendChild(materialGroup())
+    }
   }
 
   const sectionGroup = (
     title: string,
-    section: 'stamp' | 'path' | 'shape' | 'dynamics' | 'texture' | 'composite',
+    section: 'stamp' | 'path' | 'shape' | 'dynamics' | 'texture' | 'composite' | 'material',
   ): HTMLElement => {
     const wrap = document.createElement('div')
     wrap.className = 'control-group'
@@ -721,6 +726,109 @@ export const wireBrushSettingsPanel = (deps: {
     return g
   }
 
+  // ---- Material (watercolor) controls ------------------------------------
+  // Reads numeric fields out of the brush's `material.params` dict
+  // (open-ended Record<string, unknown>). Phase 1 defaults supplied by the
+  // wet-simulation module; presets may override any subset.
+  const matParam = (key: string, fallback: number): number => {
+    const params = workingDef?.material?.params as Record<string, unknown> | undefined
+    const v = params?.[key]
+    return typeof v === 'number' && Number.isFinite(v) ? v : fallback
+  }
+  const matString = (key: string, fallback: string): string => {
+    const params = workingDef?.material?.params as Record<string, unknown> | undefined
+    const v = params?.[key]
+    return typeof v === 'string' && v.length > 0 ? v : fallback
+  }
+
+  const setMatParam = (key: string, value: number | string) => (d: BrushDefinition): BrushDefinition => {
+    const prev = (d.material?.params as Record<string, unknown> | undefined) ?? {}
+    return {
+      ...d,
+      material: {
+        family: d.material?.family ?? 'watercolor',
+        params: { ...prev, [key]: value },
+      },
+    }
+  }
+
+  const materialGroup = (): HTMLElement => {
+    const g = sectionGroup('Material', 'material')
+
+    // Pigment subgroup — how dense and how much K-M mass per stamp.
+    const pigmentHeader = document.createElement('h4')
+    pigmentHeader.className = 'subgroup-heading'
+    pigmentHeader.textContent = 'Pigment'
+    g.appendChild(pigmentHeader)
+
+    g.appendChild(sliderRow(
+      'Pigment load', matParam('pigmentLoad', 0.6), 0, 1, 0.01,
+      v => mutate(setMatParam('pigmentLoad', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Pigment density', matParam('pigmentDensity', 1.0), 0.2, 3, 0.05,
+      v => mutate(setMatParam('pigmentDensity', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Deposit rate', matParam('depositRate', 0.6), 0, 1, 0.01,
+      v => mutate(setMatParam('depositRate', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Flow (water per stamp)', matParam('flow', 0.7), 0, 1, 0.01,
+      v => mutate(setMatParam('flow', v)),
+    ))
+    g.appendChild(selectRow(
+      'Pigment preset', matString('pigmentKS', 'custom-rgb'),
+      [
+        { value: 'custom-rgb', label: 'Custom (from color picker)' },
+        { value: 'generic', label: 'Generic' },
+        { value: 'ultramarine', label: 'Ultramarine' },
+        { value: 'burnt-sienna', label: 'Burnt Sienna' },
+        { value: 'phthalo-blue', label: 'Phthalo Blue' },
+        { value: 'cadmium-red', label: 'Cadmium Red' },
+        { value: 'hansa-yellow', label: 'Hansa Yellow' },
+        { value: 'ivory-black', label: 'Ivory Black' },
+        { value: 'titanium-white', label: 'Titanium White' },
+      ],
+      v => mutate(setMatParam('pigmentKS', v)),
+    ))
+
+    // Paper subgroup — the sheet's height field and how strongly it modulates
+    // stamp coverage / pigment settlement.
+    const paperHeader = document.createElement('h4')
+    paperHeader.className = 'subgroup-heading'
+    paperHeader.textContent = 'Paper'
+    g.appendChild(paperHeader)
+
+    g.appendChild(sliderRow(
+      'Paper grain strength', matParam('paperGrainStrength', 0.5), 0, 1, 0.01,
+      v => mutate(setMatParam('paperGrainStrength', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Paper tooth', matParam('paperTooth', 0.4), 0, 1, 0.01,
+      v => mutate(setMatParam('paperTooth', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Edge darkening', matParam('edgeDarkening', 0.6), 0, 1, 0.01,
+      v => mutate(setMatParam('edgeDarkening', v)),
+    ))
+    // Phase 3 settings surfaced now so their UI exists — they noop in Phase 2
+    // but presets that set them will be forward-compatible.
+    g.appendChild(sliderRow(
+      'Granulation', matParam('granulation', 0.3), 0, 1, 0.01,
+      v => mutate(setMatParam('granulation', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Drying rate', matParam('dryingRate', 0.3), 0, 1, 0.01,
+      v => mutate(setMatParam('dryingRate', v)),
+    ))
+    g.appendChild(sliderRow(
+      'Bleed', matParam('bleed', 0.5), 0, 1, 0.01,
+      v => mutate(setMatParam('bleed', v)),
+    ))
+    return g
+  }
+
   const curveEnabled = (source: BrushDynamicsSource, target: BrushDynamicsTarget): boolean => {
     return !!workingDef?.dynamics?.curves?.some(c => c.source === source && c.target === target)
   }
@@ -786,7 +894,7 @@ const defaultCurveFor = (source: BrushDynamicsSource, target: BrushDynamicsTarge
 const applySectionFromOriginal = (
   current: BrushDefinition,
   original: BrushDefinition,
-  section: 'stamp' | 'path' | 'shape' | 'dynamics' | 'texture' | 'composite',
+  section: 'stamp' | 'path' | 'shape' | 'dynamics' | 'texture' | 'composite' | 'material',
 ): BrushDefinition => {
   switch (section) {
     case 'stamp':
@@ -811,6 +919,12 @@ const applySectionFromOriginal = (
       const next = { ...current }
       if (original.composite) next.composite = original.composite
       else delete (next as { composite?: unknown }).composite
+      return next
+    }
+    case 'material': {
+      const next = { ...current }
+      if (original.material) next.material = original.material
+      else delete (next as { material?: unknown }).material
       return next
     }
   }

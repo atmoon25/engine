@@ -16,8 +16,16 @@ import { GLFramebuffer } from '../gl/framebuffer.js'
 export type WetSimEntry = {
   readonly layerId: LayerId
   readonly size: Size
-  readonly pigmentA: Texture2D
-  readonly pigmentAFbo: GLFramebuffer
+  /**
+   * Active pigment texture — read by the K-M compositor and written by the
+   * deposit program. `pigmentB` is a ping-pong partner used by the
+   * edge-darken post-pass (and Phase 3's advect/diffuse passes). `swap()`
+   * exchanges the two so callers always write into a fresh surface.
+   */
+  pigmentA: Texture2D
+  pigmentAFbo: GLFramebuffer
+  pigmentB: Texture2D
+  pigmentBFbo: GLFramebuffer
   readonly displayRGBA: Texture2D
   readonly displayFbo: GLFramebuffer
 }
@@ -28,7 +36,7 @@ export type WetSimStats = {
 }
 
 const bytesPerEntry = (size: Size): number =>
-  size.width * size.height * (8 /* pigmentA f16 RGBA */ + 4 /* displayRGBA */)
+  size.width * size.height * (8 /* pigmentA f16 RGBA */ + 8 /* pigmentB f16 RGBA */ + 4 /* displayRGBA */)
 
 export class WetSimStore {
   private readonly entries = new Map<LayerId, WetSimEntry>()
@@ -77,15 +85,42 @@ export class WetSimStore {
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
 
+    const pigmentB = createFloatTexture2D(gl, size.width, size.height)
+    const pigmentBFbo = new GLFramebuffer(gl, pigmentB)
+    pigmentBFbo.bind()
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+
     const displayRGBA = createTexture2D(gl, size.width, size.height)
     const displayFbo = new GLFramebuffer(gl, displayRGBA)
     displayFbo.bind()
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
 
-    const entry: WetSimEntry = { layerId, size, pigmentA, pigmentAFbo, displayRGBA, displayFbo }
+    const entry: WetSimEntry = {
+      layerId, size,
+      pigmentA, pigmentAFbo,
+      pigmentB, pigmentBFbo,
+      displayRGBA, displayFbo,
+    }
     this.entries.set(layerId, entry)
     return entry
+  }
+
+  /**
+   * Ping-pong swap: pigmentA ↔ pigmentB. Used by post-stamp passes
+   * (edge-darken, Phase 3 advect/diffuse) that render into pigmentB reading
+   * pigmentA, then swap so the next read samples the updated texture.
+   */
+  swapPigment(layerId: LayerId): void {
+    const entry = this.entries.get(layerId)
+    if (!entry) return
+    const texA = entry.pigmentA
+    const fboA = entry.pigmentAFbo
+    entry.pigmentA = entry.pigmentB
+    entry.pigmentAFbo = entry.pigmentBFbo
+    entry.pigmentB = texA
+    entry.pigmentBFbo = fboA
   }
 
   get(layerId: LayerId): WetSimEntry | null {
@@ -101,6 +136,8 @@ export class WetSimStore {
     if (!entry) return
     entry.pigmentAFbo.dispose()
     disposeTexture(this.gl, entry.pigmentA)
+    entry.pigmentBFbo.dispose()
+    disposeTexture(this.gl, entry.pigmentB)
     entry.displayFbo.dispose()
     disposeTexture(this.gl, entry.displayRGBA)
     this.entries.delete(layerId)
@@ -110,6 +147,9 @@ export class WetSimStore {
     const entry = this.entries.get(layerId)
     if (!entry) return
     entry.pigmentAFbo.bind()
+    this.gl.clearColor(0, 0, 0, 0)
+    this.gl.clear(this.gl.COLOR_BUFFER_BIT)
+    entry.pigmentBFbo.bind()
     this.gl.clearColor(0, 0, 0, 0)
     this.gl.clear(this.gl.COLOR_BUFFER_BIT)
     entry.displayFbo.bind()

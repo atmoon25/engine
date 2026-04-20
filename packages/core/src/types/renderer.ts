@@ -99,6 +99,12 @@ export interface DrawingRenderer {
   depositWetSplat?(layerId: LayerId, splats: readonly WetSplatCommand[], params: ResolvedWatercolorParams): void
   /** Advance the simulation state by `dtMs` for `layerId`. Phase 1 noop. */
   tickWetSimulation?(layerId: LayerId, dtMs: number, params: ResolvedWatercolorParams): void
+  /**
+   * Run post-stroke edge-darken pass. Called from the engine at stroke
+   * finalize; samples pigmentA's mass gradient and amplifies pigment at the
+   * stroke's silhouette to produce the classic watercolor dark rim.
+   */
+  applyWetEdgeDarken?(layerId: LayerId, params: ResolvedWatercolorParams): void
   /** Bake the K-M display output back into the layer's RGBA8 texture on full dry. */
   bakeDryWetLayer?(layerId: LayerId): void
   /** Discard the wet-sim state for a layer without baking (stroke cancel). */

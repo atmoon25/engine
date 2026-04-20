@@ -14,6 +14,11 @@ export type KmCompositeOptions = {
   readonly paperRgba: { readonly r: number; readonly g: number; readonly b: number; readonly a: number }
   /** Maps accumulated pigment mass to visual thickness. Default 1.0. */
   readonly thicknessScale?: number
+  /** Paper height-map sampled as a final alpha mask so grain reads through heavy loads. */
+  readonly paperTexture?: Texture2D | null
+  readonly paperScale?: number
+  readonly paperGrainStrength?: number
+  readonly documentSize?: { readonly width: number; readonly height: number }
 }
 
 export type KmCompositeProgram = {
@@ -43,6 +48,14 @@ export const createKmCompositeProgram = (gl: WebGL2RenderingContext): KmComposit
       gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, options.substrate.handle)
       gl.uniform1i(program.uniform('u_substrate'), 1)
+      gl.activeTexture(gl.TEXTURE2)
+      gl.bindTexture(gl.TEXTURE_2D, options.paperTexture ? options.paperTexture.handle : null)
+      gl.uniform1i(program.uniform('u_paperTexture'), 2)
+      gl.uniform1i(program.uniform('u_paperReady'), options.paperTexture ? 1 : 0)
+      gl.uniform1f(program.uniform('u_paperScale'), options.paperScale ?? 1.0)
+      gl.uniform1f(program.uniform('u_paperGrainStrength'), options.paperGrainStrength ?? 0.0)
+      const size = options.documentSize ?? { width: 1, height: 1 }
+      gl.uniform2f(program.uniform('u_documentSize'), size.width, size.height)
       const p = options.paperRgba
       gl.uniform4f(program.uniform('u_paperRgba'), p.r, p.g, p.b, p.a)
       gl.uniform1f(program.uniform('u_thicknessScale'), options.thicknessScale ?? 1.0)

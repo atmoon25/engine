@@ -7,6 +7,7 @@ import {
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { createWebInputAdapter, standardPolicy, noneRejection } from '@drawtopia/engine-web'
 import { buildNoiseTexture } from './brushes/noise-texture.js'
+import { DEFAULT_PAPER_ASSETS } from './brushes/paper-textures.js'
 import { createBrushWorkbench } from './brushes/workbench.js'
 import { allDemoPresets, defaultDemoBrushId } from './brushes/families.js'
 import { wireBrushToolbar } from './ui/brush-toolbar.js'
@@ -44,6 +45,13 @@ const workbench = createBrushWorkbench(engine, allDemoPresets, defaultDemoBrushI
 
 // Texture asset shared by any brush whose `texture.assetRef === 'demo-noise'`.
 engine.registerBrushTexture('demo-noise', buildNoiseTexture())
+
+// Paper height-map assets for the wet-sim pipeline. Looked up by paperId on
+// the watercolor layer's materialParams; the deposit shader samples these as
+// REPEAT-wrapped R-channel heights to modulate stamp coverage by paper grain.
+for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
+  engine.registerBrushTexture(ref, build())
+}
 
 const created = engine.createDocument({
   id: documentId('demo'),

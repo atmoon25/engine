@@ -335,6 +335,16 @@ export const finalizeStrokeOp = (
   // paint-over-paint). Tile-delta undo is a no-op for wet strokes in Phase 1;
   // Phase 3 will replace it with wet-state keyframe undo.
   if (isWet) {
+    // Post-stroke passes that need the stroke's resolved params (captured at
+    // begin-time). Edge-darken runs here so each stroke finalizes with its
+    // own rim amplification, rather than having all strokes on the layer
+    // share one darkening value. The wet-simulation module hasn't cleared
+    // strokeState yet — it runs later in the onStrokeFinalize dispatch.
+    const wet = getWetSimModule(ctx)
+    const state = wet?.getStrokeState(id)
+    if (state && state.resolvedParams.edgeDarkening > 0) {
+      ctx.renderer.applyWetEdgeDarken?.(layerId, state.resolvedParams)
+    }
     undoPayload = buildTileDelta(ctx.renderer, layerId, [])
     redoPayload = buildTileDelta(ctx.renderer, layerId, [])
     ctx.renderer.endWetLayer?.(layerId)

@@ -18,6 +18,9 @@ const FLOATS_PER_INSTANCE = 9
 export type WetDepositOptions = {
   readonly documentSize: { width: number; height: number }
   readonly hardness: number
+  readonly paperTexture?: import('../gl/texture.js').Texture2D | null
+  readonly paperScale?: number
+  readonly paperGrainStrength?: number
 }
 
 export type WetDepositProgram = {
@@ -104,6 +107,13 @@ export const createWetDepositProgram = (gl: WebGL2RenderingContext): WetDepositP
       uploadBuffer(gl, instanceBuf, data)
       gl.uniform2f(program.uniform('u_documentSize'), options.documentSize.width, options.documentSize.height)
       gl.uniform1f(program.uniform('u_hardness'), options.hardness)
+      // Bind the paper texture if available. Unbound == no grain modulation.
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, options.paperTexture ? options.paperTexture.handle : null)
+      gl.uniform1i(program.uniform('u_paperTexture'), 0)
+      gl.uniform1i(program.uniform('u_paperReady'), options.paperTexture ? 1 : 0)
+      gl.uniform1f(program.uniform('u_paperScale'), options.paperScale ?? 1.0)
+      gl.uniform1f(program.uniform('u_paperGrainStrength'), options.paperGrainStrength ?? 0.0)
       // Additive blending so overlapping stamps accumulate pigment mass + K·mass.
       gl.enable(gl.BLEND)
       gl.blendEquation(gl.FUNC_ADD)
