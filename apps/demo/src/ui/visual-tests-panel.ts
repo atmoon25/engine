@@ -116,10 +116,29 @@ const compose = (
 // sRGB color so per-stroke colors still read visually distinct.
 const asWatercolor = (pigmentKS: string) => (d: BrushDefinition): BrushDefinition => ({
   ...d,
-  // Soften the shape so overlapping strokes blend their K/S rather than show
-  // hard-edged boundaries — the K-M math is the interesting part.
-  shape: { ...d.shape, hardness: 0.35 },
+  // Firmer-than-soft stamp edge. 0.7 keeps an antialiased silhouette the
+  // edge-darken pass can read while keeping interior overlap uniform.
+  shape: { ...d.shape, hardness: 0.7 },
+  // Tight stamp spacing so the additive wet-sim pipeline's interior
+  // accumulates enough mass to sit past K-M's thickness-sensitive
+  // regime (below ~mass 3, K-M's B channel varies visibly with small
+  // thickness changes, which the per-stamp sub-pixel offsets turn into
+  // visible interior mottling). 0.03 gives ~33 stamps/size and smooths
+  // the overlap integral. Phase 3's diffusion pass will relax this
+  // constraint by blurring mass naturally.
+  path: {
+    ...d.path,
+    spacing: { ...d.path.spacing, base: 0.03 },
+  },
   composite: { ...(d.composite ?? {}), strokeOpacity: 1 },
+  // Zero out pressure dynamics so the scurve/straight stroke's pressure
+  // doesn't translate to mass variation along the stroke. The Watercolor
+  // K-M and Wet-Pigment rows prove pigment behaviour, not pressure
+  // response.
+  dynamics: {
+    ...(d.dynamics ?? {}),
+    pressure: { sizeInfluence: 0, opacityInfluence: 0 },
+  },
   material: {
     family: 'watercolor',
     params: {
@@ -163,8 +182,18 @@ const ROWS: readonly Row[] = [
   {
     section: 'Watercolor K-M',
     name: 'single-pigment',
-    stroke: 'scurve',
-    override: compose(sized(32), asWatercolor('custom-rgb')),
+    // Straight strokes: the scurve's varying tangent direction puts stamps
+    // at irregular sub-pixel phase along the path, and additive wet-sim
+    // blending accumulates that into coherent mottling that reads as a
+    // "cloudy" interior. Straight strokes keep stamp spacing phase-
+    // uniform so color proof stays clean.
+    stroke: 'straight',
+    // Zero paper grain and edge darkening so these tiles only vary the
+    // pigment-mixing math — paper's mottling would otherwise overlay the
+    // color-mixing proof with a cloudy texture and confuse interpretation.
+    override: compose(sized(32), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0)),
     tiles: [
       { label: 'yellow', strokeColors: [YELLOW], targetLayerKind: 'material_raster', mutate: d => d },
       { label: 'blue', strokeColors: [BLUE], targetLayerKind: 'material_raster', mutate: d => d },
@@ -188,8 +217,10 @@ const ROWS: readonly Row[] = [
   {
     section: 'Watercolor K-M',
     name: 'mix-pairs',
-    stroke: 'scurve',
-    override: compose(sized(32), asWatercolor('custom-rgb')),
+    stroke: 'straight',
+    override: compose(sized(32), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('edgeDarkening', 0)),
     tiles: [
       {
         label: 'Y+B → green',
@@ -226,38 +257,48 @@ const ROWS: readonly Row[] = [
   {
     section: 'Watercolor K-M',
     name: 'pigment-presets',
-    stroke: 'scurve',
+    stroke: 'straight',
     override: sized(32),
     tiles: [
       {
         label: 'ultramarine',
         strokeColors: [{ r: 0.15, g: 0.2, b: 0.6, a: 1 }],
         targetLayerKind: 'material_raster',
-        mutate: asWatercolor('ultramarine'),
+        mutate: compose(asWatercolor('ultramarine'),
+          withWatercolorParam('paperGrainStrength', 0),
+          withWatercolorParam('edgeDarkening', 0)),
       },
       {
         label: 'burnt-sienna',
         strokeColors: [{ r: 0.55, g: 0.25, b: 0.10, a: 1 }],
         targetLayerKind: 'material_raster',
-        mutate: asWatercolor('burnt-sienna'),
+        mutate: compose(asWatercolor('burnt-sienna'),
+          withWatercolorParam('paperGrainStrength', 0),
+          withWatercolorParam('edgeDarkening', 0)),
       },
       {
         label: 'phthalo-blue',
         strokeColors: [{ r: 0.03, g: 0.2, b: 0.48, a: 1 }],
         targetLayerKind: 'material_raster',
-        mutate: asWatercolor('phthalo-blue'),
+        mutate: compose(asWatercolor('phthalo-blue'),
+          withWatercolorParam('paperGrainStrength', 0),
+          withWatercolorParam('edgeDarkening', 0)),
       },
       {
         label: 'hansa-yellow',
         strokeColors: [{ r: 0.95, g: 0.78, b: 0.08, a: 1 }],
         targetLayerKind: 'material_raster',
-        mutate: asWatercolor('hansa-yellow'),
+        mutate: compose(asWatercolor('hansa-yellow'),
+          withWatercolorParam('paperGrainStrength', 0),
+          withWatercolorParam('edgeDarkening', 0)),
       },
       {
         label: 'cadmium-red',
         strokeColors: [{ r: 0.72, g: 0.08, b: 0.06, a: 1 }],
         targetLayerKind: 'material_raster',
-        mutate: asWatercolor('cadmium-red'),
+        mutate: compose(asWatercolor('cadmium-red'),
+          withWatercolorParam('paperGrainStrength', 0),
+          withWatercolorParam('edgeDarkening', 0)),
       },
     ],
   },
@@ -269,7 +310,7 @@ const ROWS: readonly Row[] = [
   {
     section: 'Wet-Pigment',
     name: 'pigment load',
-    stroke: 'scurve',
+    stroke: 'straight',
     override: compose(sized(28), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
       withWatercolorParam('edgeDarkening', 0)),
@@ -283,7 +324,7 @@ const ROWS: readonly Row[] = [
   {
     section: 'Wet-Pigment',
     name: 'pigment density',
-    stroke: 'scurve',
+    stroke: 'straight',
     override: compose(sized(28), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
       withWatercolorParam('edgeDarkening', 0),
@@ -302,7 +343,7 @@ const ROWS: readonly Row[] = [
   {
     section: 'Wet-Pigment',
     name: 'flow',
-    stroke: 'scurve',
+    stroke: 'straight',
     override: compose(sized(28), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
       withWatercolorParam('edgeDarkening', 0),
@@ -321,7 +362,7 @@ const ROWS: readonly Row[] = [
   {
     section: 'Wet-Paper',
     name: 'paper id',
-    stroke: 'scurve',
+    stroke: 'straight',
     override: compose(sized(36), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0.85),
       withWatercolorParam('pigmentLoad', 0.35),
@@ -337,7 +378,7 @@ const ROWS: readonly Row[] = [
   {
     section: 'Wet-Paper',
     name: 'grain strength',
-    stroke: 'scurve',
+    stroke: 'straight',
     override: compose(sized(36), asWatercolor('custom-rgb'),
       withWatercolorParam('pigmentLoad', 0.35),
       withWatercolorParam('paperId', 'rough-300'),
@@ -357,7 +398,7 @@ const ROWS: readonly Row[] = [
   {
     section: 'Wet-Paper',
     name: 'paper scale',
-    stroke: 'scurve',
+    stroke: 'straight',
     override: compose(sized(36), asWatercolor('custom-rgb'),
       withWatercolorParam('pigmentLoad', 0.35),
       withWatercolorParam('paperId', 'cold-press-140'),
@@ -375,7 +416,7 @@ const ROWS: readonly Row[] = [
   {
     section: 'Wet-Edge',
     name: 'edge darkening',
-    stroke: 'scurve',
+    stroke: 'straight',
     override: compose(sized(46), asWatercolor('custom-rgb'),
       withWatercolorParam('paperGrainStrength', 0),
       // Very low load so the interior is well below K-M's R_inf asymptote.
@@ -395,7 +436,7 @@ const ROWS: readonly Row[] = [
   {
     section: 'Wet-Edge',
     name: 'edge × paper',
-    stroke: 'scurve',
+    stroke: 'straight',
     override: compose(sized(36), asWatercolor('custom-rgb'),
       withWatercolorParam('pigmentLoad', 0.45),
       withWatercolorParam('paperGrainStrength', 0.6),

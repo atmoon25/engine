@@ -80,12 +80,12 @@ void main() {
   float coverage = 1.0 - smoothstep(inner, 1.0, d);
   if (coverage < 0.001) discard;
 
-  // Paper modulation — mix(1, paperHeight, grainStrength) scales coverage so
-  // light washes reveal the paper's grain and heavy loads drown it out.
-  // Peaks (h≈1) keep full coverage; valleys (h→0) drop coverage, so pigment
-  // builds up on the raised fibres rather than the recessed cells.
+  // Paper modulation: mix paperHeight in by grainStrength. Gate the whole
+  // block on grainStrength greater than 0 so the texture is not sampled at
+  // all when the effect is off, dodging sampler-related floating-point
+  // noise that some drivers can leak through mix(1, h, 0).
   float paper = 1.0;
-  if (u_paperReady == 1) {
+  if (u_paperReady == 1 && u_paperGrainStrength > 0.001) {
     float scale = max(u_paperScale, 0.01);
     vec2 puv = v_docPos * scale / PAPER_PITCH_PX;
     float h = texture(u_paperTexture, puv).r;

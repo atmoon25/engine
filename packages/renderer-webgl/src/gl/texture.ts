@@ -88,8 +88,15 @@ export const createFloatTexture2D = (
   if (!handle) throw new Error('createTexture (float) failed')
   gl.bindTexture(gl.TEXTURE_2D, handle)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  // NEAREST filter on the wet-sim float textures: the K-M compositor reads
+  // these at the same 1:1 resolution as they were rendered, and LINEAR
+  // bilinear sampling at exact texel centers still touched float16
+  // precision on some drivers, introducing micro-noise that read as
+  // cloudy interior mottling on otherwise uniform strokes. Phase 3's
+  // advect pass re-opens the question (semi-Lagrangian needs LINEAR); at
+  // that point we'll filter-per-pass rather than per-texture.
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
   return { handle, width, height }

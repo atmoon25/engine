@@ -366,21 +366,22 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       if (!gl || !wetSim || !wetDeposit || !snapshot) return
       const entry = wetSim.ensure(layerId, snapshot.size)
       if (!entry) return
-      // Remember the most recent resolved params per layer so the K-M
-      // compositor can paper-mask on every frame. Also used by subsequent
-      // deposit calls that forget to re-pass them.
       wetLayerParams.set(layerId, params)
-      // Look up the paper height-map asset by id. When absent the deposit
-      // shader falls back to no grain modulation — presets with
-      // paperGrainStrength=0 work identically to the Phase 1 path.
       const paperTexture = params.paperId && brushTextures
         ? brushTextures.get(params.paperId)
         : null
+      // Read the real stamp hardness from the active stroke's locked config.
+      // Previous versions hardcoded 0.55 here, which made every watercolor
+      // stroke land with a soft edge no matter what the brush declared —
+      // and because soft stamps at tight spacing overlap with partial-
+      // coverage transition zones, the K-M compositor's alpha curve
+      // amplified the per-stamp pattern into visible interior mottling.
+      const hardness = activeConfig?.brush.shape.hardness ?? 0.55
       entry.pigmentAFbo.bind()
       gl.viewport(0, 0, entry.size.width, entry.size.height)
       wetDeposit.draw(splats, {
         documentSize: snapshot.size,
-        hardness: 0.55,
+        hardness,
         paperTexture: paperTexture ?? null,
         paperScale: params.paperScale,
         paperGrainStrength: params.paperGrainStrength,

@@ -344,7 +344,12 @@ export const finalizeStrokeOp = (
     // the layer, exponential K boosts, broken sweeps.
     const wet = getWetSimModule(ctx)
     const state = wet?.getStrokeState(id)
-    if (state) {
+    // Skip the edge-darken dispatch entirely when the stroke's darkening
+    // parameter is zero. The pass performs a full-surface pigmentA→pigmentB
+    // copy before the scissored draw, and float16 bilinear sampling on the
+    // blit was contributing sub-texel precision wobbles that read as
+    // cloudy mottling inside otherwise-uniform stroke interiors.
+    if (state && state.resolvedParams.edgeDarkening > 0) {
       const bounds = dirty?.bounds()
       if (bounds) {
         // Pad outward so the gradient sample (±3 texels) at the silhouette
