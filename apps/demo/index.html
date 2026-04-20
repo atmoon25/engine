@@ -474,6 +474,20 @@
         line-height: 1.4;
         font-style: italic;
       }
+      /* Every slider/select/checkbox is wrapped in .control-row-wrap when
+         it has an explanatory description. The description sits on its
+         own line below the row, muted, so it doesn't fight the label for
+         horizontal space — crucial on mobile where the label column is
+         narrow anyway. */
+      .control-row-wrap { padding: 4px 0; }
+      .control-row-wrap .control-row { padding: 2px 0; }
+      .control-desc {
+        margin-top: 2px;
+        padding-left: 142px;  /* aligns under the slider on desktop (130px label + 12px gap) */
+        color: var(--text-muted);
+        font-size: 11px;
+        line-height: 1.4;
+      }
       .panel-preview {
         display: flex;
         flex-direction: column;
@@ -627,6 +641,7 @@
         .panel-controls > .control-group { padding: 14px 16px; }
         .panel-tabs { padding: 8px 10px 0 10px; }
         .panel-tab { padding: 10px 10px; font-size: 13px; }
+        .control-desc { padding-left: 0; font-size: 12px; margin-top: 4px; }
       }
 
       .control-row select {

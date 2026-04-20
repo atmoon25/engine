@@ -1,6 +1,9 @@
 import {
   createDrawingEngine,
+  createMaterialsModule,
+  createWetSimulationModule,
   documentId,
+  WATERCOLOR_DEFAULTS,
   type BrushDefinition,
   type BrushDynamicsCurve,
   type BrushDynamicsSource,
@@ -15,6 +18,7 @@ import {
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import type { BrushWorkbench } from '../brushes/workbench.js'
 import { buildNoiseTexture } from '../brushes/noise-texture.js'
+import { DEFAULT_PAPER_ASSETS } from '../brushes/paper-textures.js'
 
 /**
  * Near-fullscreen brush settings panel exercising every BrushDefinition
@@ -122,9 +126,19 @@ export const wireBrushSettingsPanel = (deps: {
 
   // Dedicated preview engine on its own WebGL context — the host document
   // stays clean and the preview can be reset cheaply between renders.
+  // Installs materials + wet-sim modules so watercolor brushes render
+  // through the real K-M pipeline (not the classic-stamp fallback).
   const previewRenderer = createWebGLRenderer()
-  const previewEngine = createDrawingEngine({ renderer: previewRenderer })
-  let previewLayerId: LayerId | null = null
+  const previewWetSim = createWetSimulationModule({ renderer: previewRenderer })
+  const previewEngine = createDrawingEngine({
+    renderer: previewRenderer,
+    modules: [createMaterialsModule(), previewWetSim],
+    // Fixed-dt so repeatedly redrawing the same preview stroke produces
+    // identical pixels — each slider tweak re-renders deterministically.
+    deterministicTick: true,
+  })
+  let previewPaintLayerId: LayerId | null = null
+  let previewWetLayerId: LayerId | null = null
   let previewInitialized = false
   const PREVIEW_DOC_W = 600
   const PREVIEW_DOC_H = 220
@@ -139,11 +153,30 @@ export const wireBrushSettingsPanel = (deps: {
       background: { r: 1, g: 1, b: 1, a: 1 },
     })
     if (!created.ok) throw new Error(created.error.message)
-    const layer = previewEngine.addLayer({ kind: 'paint_raster', name: 'preview' })
-    if (!layer.ok) throw new Error(layer.error.message)
-    previewLayerId = layer.value.layerId
-    previewEngine.setActiveLayer(previewLayerId)
+    const paintLayer = previewEngine.addLayer({ kind: 'paint_raster', name: 'preview-paint' })
+    if (!paintLayer.ok) throw new Error(paintLayer.error.message)
+    previewPaintLayerId = paintLayer.value.layerId
+    // Watercolor layer for K-M-family brushes. Paper id/scale/absorbency
+    // are layer-level params and can't be set from the brush panel, so
+    // we use the cold-press-140 default the canvas also uses. The user
+    // can still feel every brush-level watercolor knob (edge darkening,
+    // bleed, pigment load, etc.) against that paper.
+    const wetLayer = previewEngine.addLayer({
+      kind: 'material_raster',
+      name: 'preview-wet',
+      materialFamily: 'watercolor',
+      materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
+    })
+    if (!wetLayer.ok) throw new Error(wetLayer.error.message)
+    previewWetLayerId = wetLayer.value.layerId
+    previewEngine.setActiveLayer(previewPaintLayerId)
     previewEngine.registerBrushTexture('demo-noise', buildNoiseTexture())
+    // Paper height-maps — the wet-deposit shader looks these up by paperId.
+    // Without these, paperGrainStrength / paperTooth / granulation all
+    // silently fall back to flat paper and the sliders do nothing.
+    for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
+      previewEngine.registerBrushAsset({ ref, kind: 'texture', source: build() })
+    }
     previewEngine.applyCameraIntent({ kind: 'zoom_to_fit' })
     previewInitialized = true
     sizePreviewCanvas()
@@ -169,35 +202,47 @@ export const wireBrushSettingsPanel = (deps: {
     })
   }
 
+  // Wipes BOTH layers so a fresh preview runs cleanly — switching between a
+  // watercolor and a non-watercolor brush changes the target layer, and
+  // leftover pixels on the other layer would show through.
   const clearPreview = (): void => {
-    if (!previewLayerId) return
-    const snap = previewEngine.getSnapshot()
-    if (!snap || !snap.activeLayerId) return
+    if (!previewPaintLayerId || !previewWetLayerId) return
     const tx = previewEngine.beginTransaction('preview-clear')
     if (!tx.ok) return
-    previewEngine.removeLayer(snap.activeLayerId)
-    const re = previewEngine.addLayer({ kind: 'paint_raster', name: 'preview' })
-    if (re.ok) {
-      previewLayerId = re.value.layerId
-      previewEngine.setActiveLayer(previewLayerId)
-    }
+    previewEngine.removeLayer(previewPaintLayerId)
+    previewEngine.removeLayer(previewWetLayerId)
+    const paint = previewEngine.addLayer({ kind: 'paint_raster', name: 'preview-paint' })
+    if (paint.ok) previewPaintLayerId = paint.value.layerId
+    const wet = previewEngine.addLayer({
+      kind: 'material_raster',
+      name: 'preview-wet',
+      materialFamily: 'watercolor',
+      materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
+    })
+    if (wet.ok) previewWetLayerId = wet.value.layerId
     previewEngine.commitTransaction(tx.value.transactionId)
     previewEngine.requestRender()
   }
 
   const runPreviewStroke = (): void => {
-    if (!workingDef || !previewLayerId) return
+    if (!workingDef || !previewPaintLayerId || !previewWetLayerId) return
     initPreviewIfNeeded()
     sizePreviewCanvas()
     const reg = previewEngine.registerBrush(workingDef)
     if (!reg.ok) return
     clearPreview()
+    // Watercolor brushes need the material_raster layer to trip the
+    // wet-sim path — on paint_raster they fall back to classic stamps
+    // and every watercolor knob silently does nothing.
+    const isWatercolor = workingDef.material?.family === 'watercolor'
+    const targetLayerId = isWatercolor ? previewWetLayerId : previewPaintLayerId
+    previewEngine.setActiveLayer(targetLayerId)
     const samples = sampleStroke()
     const r = previewEngine.beginStroke({
       brushId: workingDef.id,
       color: { r: 0.13, g: 0.13, b: 0.13, a: 1 },
       toolMode: workingDef.id === 'preset-eraser' ? 'erase' : 'draw',
-      layerId: previewLayerId,
+      layerId: targetLayerId,
     }, { kind: 'begin', sample: samples[0]! })
     if (!r.ok) return
     const sid = r.value.strokeId
@@ -208,6 +253,34 @@ export const wireBrushSettingsPanel = (deps: {
     }
     const last = samples[samples.length - 1]!
     previewEngine.finalizeStroke(sid, { kind: 'end', sample: last })
+
+    // Synchronous post-stroke wet-sim ticks + bake so the preview shows
+    // the same diffused / dried result the visual-tests panel shows for
+    // watercolor rows. Without ticks the user only sees the raw K-M
+    // deposit and time-dependent knobs (dryingRate, capillaryRadius,
+    // backrunStrength, bleed, wetness) all look static.
+    if (isWatercolor && previewRenderer.tickWetSimulation && previewRenderer.bakeDryWetLayer) {
+      const bag = (workingDef.material?.params ?? {}) as Record<string, unknown>
+      const num = (k: string, fb: number): number => {
+        const v = bag[k]
+        return typeof v === 'number' && Number.isFinite(v) ? v : fb
+      }
+      const params = {
+        ...WATERCOLOR_DEFAULTS,
+        bleed: num('bleed', WATERCOLOR_DEFAULTS.bleed),
+        dryingRate: num('dryingRate', WATERCOLOR_DEFAULTS.dryingRate),
+        capillaryRadius: num('capillaryRadius', WATERCOLOR_DEFAULTS.capillaryRadius),
+        wetness: num('wetness', WATERCOLOR_DEFAULTS.wetness),
+        flow: num('flow', WATERCOLOR_DEFAULTS.flow),
+      }
+      // 20 ticks is enough to show backrun / diffusion character without
+      // pushing the per-edit latency past ~100 ms on typical hardware.
+      for (let t = 0; t < 20; t++) {
+        previewRenderer.tickWetSimulation(previewWetLayerId, 16, params)
+      }
+      previewRenderer.bakeDryWetLayer(previewWetLayerId)
+      previewWetSim.notifyLayerBaked(previewWetLayerId)
+    }
     previewEngine.requestRender()
   }
 
@@ -421,6 +494,22 @@ export const wireBrushSettingsPanel = (deps: {
     return wrap
   }
 
+  // Wraps a control row with an optional plain-language description. The
+  // description sits on its own line below the control so it doesn't
+  // compete with the slider for horizontal space on mobile. Muted styling
+  // keeps it out of the way once the reader knows what each knob does.
+  const wrapWithDescription = (row: HTMLElement, description: string | undefined): HTMLElement => {
+    if (!description) return row
+    const wrap = document.createElement('div')
+    wrap.className = 'control-row-wrap'
+    wrap.appendChild(row)
+    const desc = document.createElement('div')
+    desc.className = 'control-desc'
+    desc.textContent = description
+    wrap.appendChild(desc)
+    return wrap
+  }
+
   const sliderRow = (
     label: string,
     value: number,
@@ -429,6 +518,7 @@ export const wireBrushSettingsPanel = (deps: {
     step: number,
     onChange: (v: number) => void,
     formatter: (v: number) => string = v => v.toFixed(2),
+    description?: string,
   ): HTMLElement => {
     const row = document.createElement('div')
     row.className = 'control-row'
@@ -451,10 +541,15 @@ export const wireBrushSettingsPanel = (deps: {
     row.appendChild(lbl)
     row.appendChild(inp)
     row.appendChild(out)
-    return row
+    return wrapWithDescription(row, description)
   }
 
-  const checkboxRow = (label: string, checked: boolean, onChange: (v: boolean) => void): HTMLElement => {
+  const checkboxRow = (
+    label: string,
+    checked: boolean,
+    onChange: (v: boolean) => void,
+    description?: string,
+  ): HTMLElement => {
     const row = document.createElement('div')
     row.className = 'control-row toggle-row'
     const lbl = document.createElement('label')
@@ -466,7 +561,7 @@ export const wireBrushSettingsPanel = (deps: {
     row.appendChild(lbl)
     row.appendChild(inp)
     row.appendChild(document.createElement('span'))
-    return row
+    return wrapWithDescription(row, description)
   }
 
   // "Upload PNG" action row. Shows the current assetRef (if set) so users can
@@ -511,6 +606,7 @@ export const wireBrushSettingsPanel = (deps: {
     value: string,
     options: readonly { value: string; label: string }[],
     onChange: (v: string) => void,
+    description?: string,
   ): HTMLElement => {
     const row = document.createElement('div')
     row.className = 'control-row'
@@ -528,7 +624,7 @@ export const wireBrushSettingsPanel = (deps: {
     row.appendChild(lbl)
     row.appendChild(sel)
     row.appendChild(document.createElement('span'))
-    return row
+    return wrapWithDescription(row, description)
   }
 
   const stampGroup = (): HTMLElement => {
@@ -537,11 +633,13 @@ export const wireBrushSettingsPanel = (deps: {
       'Size', workingDef!.stamp.size, 1, 100, 1,
       v => mutate(d => ({ ...d, stamp: { ...d.stamp, size: v } })),
       v => `${Math.round(v)}px`,
+      'Diameter of each stamp in pixels. The master "how thick is the stroke" knob.',
     ))
     g.appendChild(sliderRow(
       'Opacity', workingDef!.stamp.opacity, 0.05, 1, 0.01,
       v => mutate(d => ({ ...d, stamp: { ...d.stamp, opacity: v } })),
       v => `${Math.round(v * 100)}%`,
+      'Alpha multiplier applied to every stamp before compositing. Lower = more translucent.',
     ))
     return g
   }
@@ -556,6 +654,7 @@ export const wireBrushSettingsPanel = (deps: {
         ...d,
         path: { ...d.path, smoothing: { ...d.path.smoothing, mode: v as BrushSmoothingMode } },
       })),
+      'Algorithm for smoothing the input path. None = raw pointer; EMA = simple lag; Catmull/Bezier = curve-fitted; Hybrid = blended.',
     ))
     g.appendChild(sliderRow(
       'Smoothing amount', workingDef!.path.smoothing.amount ?? 0, 0, 0.95, 0.01,
@@ -563,6 +662,8 @@ export const wireBrushSettingsPanel = (deps: {
         ...d,
         path: { ...d.path, smoothing: { ...d.path.smoothing, amount: v } },
       })),
+      v => v.toFixed(2),
+      'How aggressively the path is smoothed. 0 = raw shaky input, 0.95 = heavy lag.',
     ))
     g.appendChild(sliderRow(
       'Spacing', workingDef!.path.spacing.base, 0.04, 0.5, 0.01,
@@ -570,6 +671,8 @@ export const wireBrushSettingsPanel = (deps: {
         ...d,
         path: { ...d.path, spacing: { ...d.path.spacing, base: v } },
       })),
+      v => v.toFixed(2),
+      'Stamp spacing as a fraction of stamp size. Low = solid ribbon, high = visibly dotted line.',
     ))
     g.appendChild(sliderRow(
       'Min distance', workingDef!.path.spacing.minDistance, 0, 5, 0.1,
@@ -578,6 +681,7 @@ export const wireBrushSettingsPanel = (deps: {
         path: { ...d.path, spacing: { ...d.path.spacing, minDistance: v } },
       })),
       v => `${v.toFixed(1)}px`,
+      'Hard floor on pixel distance between stamps. Prevents over-dense overlap for slow pointer moves.',
     ))
     g.appendChild(checkboxRow(
       'Dynamic spacing',
@@ -592,6 +696,7 @@ export const wireBrushSettingsPanel = (deps: {
           },
         },
       })),
+      'When on, spacing tightens under pressure so hard presses lay down denser strokes.',
     ))
     return g
   }
@@ -612,6 +717,7 @@ export const wireBrushSettingsPanel = (deps: {
         ...d,
         shape: { ...d.shape, kind: v as BrushDefinition['shape']['kind'] },
       })),
+      'Stamp outline. Soft/hard circle, rectangle, ring, or your own PNG mask.',
     ))
     g.appendChild(uploadRow(
       'Upload shape PNG',
@@ -621,11 +727,14 @@ export const wireBrushSettingsPanel = (deps: {
     g.appendChild(sliderRow(
       'Hardness', workingDef!.shape.hardness ?? 0.5, 0, 1, 0.01,
       v => mutate(d => ({ ...d, shape: { ...d.shape, hardness: v } })),
+      v => v.toFixed(2),
+      'Edge falloff for soft-circle shapes. 0 = fully blurred halo, 1 = sharp disc.',
     ))
     g.appendChild(sliderRow(
       'Roundness', workingDef!.shape.aspectRatio ?? 1, 0.1, 1, 0.01,
       v => mutate(d => ({ ...d, shape: { ...d.shape, aspectRatio: v } })),
       v => `${(v * 100).toFixed(0)}%`,
+      'Width : height ratio. 100% = circle. Lower = flattened stamp (calligraphy nib).',
     ))
     g.appendChild(sliderRow(
       'Angle',
@@ -633,6 +742,7 @@ export const wireBrushSettingsPanel = (deps: {
       -180, 180, 1,
       v => mutate(d => ({ ...d, shape: { ...d.shape, rotation: (v * Math.PI) / 180 } })),
       v => `${Math.round(v)}°`,
+      'Stamp rotation. Most visible when roundness is below 100% (otherwise a circle looks the same rotated).',
     ))
     g.appendChild(sliderRow(
       'Scatter (jitter X/Y)', workingDef!.dynamics?.jitter?.position ?? 0, 0, 2, 0.05,
@@ -640,8 +750,19 @@ export const wireBrushSettingsPanel = (deps: {
         ...d,
         dynamics: { ...(d.dynamics ?? {}), jitter: { ...(d.dynamics?.jitter ?? {}), position: v } },
       })),
+      v => v.toFixed(2),
+      'Random per-stamp position offset in stamp-size units. 0 = on-path. 2 = wide scatter.',
     ))
     return g
+  }
+
+  const DYNAMICS_DESCRIPTIONS: Readonly<Record<string, string>> = {
+    'pressure → size': 'Harder presses make stamps larger.',
+    'pressure → opacity': 'Harder presses make stamps darker.',
+    'speed → size': 'Faster pointer moves make stamps larger (or smaller, via curve).',
+    'speed → opacity': 'Faster pointer moves change stamp opacity.',
+    'direction → rotation': 'Stamps rotate to follow stroke direction.',
+    'tilt-x → scatter': 'Pen tilt (left/right) scatters stamps perpendicular to the stroke.',
   }
 
   const dynamicsGroup = (): HTMLElement => {
@@ -650,14 +771,16 @@ export const wireBrushSettingsPanel = (deps: {
     note.style.color = 'var(--text-muted)'
     note.style.fontSize = '11px'
     note.style.margin = '0 0 8px 0'
-    note.textContent = 'Toggle source→target curves. Default ramps below; replay to compare.'
+    note.textContent = 'Toggle source→target curves. Each maps a pointer input to a stamp property.'
     g.appendChild(note)
     for (const row of DYNAMICS_ROWS) {
       const enabled = curveEnabled(row.source, row.target)
+      const key = `${row.source} → ${row.target}`
       g.appendChild(checkboxRow(
-        `${row.source} → ${row.target}`,
+        key,
         enabled,
         v => mutate(d => toggleCurve(d, row.source, row.target, v)),
+        DYNAMICS_DESCRIPTIONS[key],
       ))
     }
     g.appendChild(sliderRow(
@@ -666,6 +789,8 @@ export const wireBrushSettingsPanel = (deps: {
         ...d,
         dynamics: { ...(d.dynamics ?? {}), jitter: { ...(d.dynamics?.jitter ?? {}), size: v } },
       })),
+      v => v.toFixed(2),
+      'Random size variation per stamp. 0 = uniform. 1 = chaotic size spread.',
     ))
     g.appendChild(sliderRow(
       'Opacity jitter', workingDef!.dynamics?.jitter?.opacity ?? 0, 0, 1, 0.01,
@@ -673,6 +798,8 @@ export const wireBrushSettingsPanel = (deps: {
         ...d,
         dynamics: { ...(d.dynamics ?? {}), jitter: { ...(d.dynamics?.jitter ?? {}), opacity: v } },
       })),
+      v => v.toFixed(2),
+      'Random alpha variation per stamp. Produces a speckled / flickering look.',
     ))
     g.appendChild(sliderRow(
       'Rotation jitter', workingDef!.dynamics?.jitter?.rotation ?? 0, 0, Math.PI, 0.01,
@@ -680,6 +807,8 @@ export const wireBrushSettingsPanel = (deps: {
         ...d,
         dynamics: { ...(d.dynamics ?? {}), jitter: { ...(d.dynamics?.jitter ?? {}), rotation: v } },
       })),
+      v => `${((v * 180) / Math.PI).toFixed(0)}°`,
+      'Random rotation per stamp (radians). Most visible with flat/non-circle shapes.',
     ))
     return g
   }
@@ -687,23 +816,28 @@ export const wireBrushSettingsPanel = (deps: {
   const textureGroup = (): HTMLElement => {
     const g = sectionGroup('Texture', 'texture')
     const enabled = !!workingDef!.texture && workingDef!.texture.kind !== 'none'
-    g.appendChild(checkboxRow('Enabled', enabled, v => {
-      if (v) {
-        mutate(d => ({
-          ...d,
-          texture: d.texture && d.texture.kind !== 'none'
-            ? d.texture
-            : { kind: 'grain', mapping: 'rolling', scale: 1 },
-        }))
-      } else {
-        mutate(d => {
-          const { texture: _omit, ...rest } = d
-          void _omit
-          return rest
-        })
-      }
-      renderControls()
-    }))
+    g.appendChild(checkboxRow(
+      'Enabled',
+      enabled,
+      v => {
+        if (v) {
+          mutate(d => ({
+            ...d,
+            texture: d.texture && d.texture.kind !== 'none'
+              ? d.texture
+              : { kind: 'grain', mapping: 'rolling', scale: 1 },
+          }))
+        } else {
+          mutate(d => {
+            const { texture: _omit, ...rest } = d
+            void _omit
+            return rest
+          })
+        }
+        renderControls()
+      },
+      'Multiplies each stamp\'s alpha by a tiling texture. Gives strokes a grainy / patterned feel.',
+    ))
     if (enabled) {
       const t = workingDef!.texture!
       g.appendChild(selectRow(
@@ -719,6 +853,7 @@ export const wireBrushSettingsPanel = (deps: {
             ...(v === 'custom' ? { assetRef: 'demo-noise' } : {}),
           },
         })),
+        'Built-in pattern (grain / weave / dots) or a custom uploaded PNG.',
       ))
       g.appendChild(selectRow(
         'Mapping',
@@ -732,6 +867,7 @@ export const wireBrushSettingsPanel = (deps: {
             kind: d.texture?.kind ?? 'grain',
           },
         })),
+        'How texture UVs bind. Rolling = moves with brush; per-stamp = resets each stamp; per-stroke = same within a stroke.',
       ))
       g.appendChild(sliderRow(
         'Scale', t.scale ?? 1, 0.25, 4, 0.05,
@@ -742,6 +878,8 @@ export const wireBrushSettingsPanel = (deps: {
             scale: v,
           },
         })),
+        v => v.toFixed(2),
+        'Texture frequency. Low = large pattern. High = tight / fine repeat.',
       ))
       g.appendChild(uploadRow(
         'Upload texture PNG',
@@ -761,6 +899,7 @@ export const wireBrushSettingsPanel = (deps: {
         composite: { ...(d.composite ?? {}), strokeOpacity: v },
       })),
       v => `${Math.round(v * 100)}%`,
+      'Whole-stroke alpha applied when the active stroke flattens into the layer. Lets soft strokes build up gradually.',
     ))
     g.appendChild(selectRow(
       'Blend mode',
@@ -770,6 +909,7 @@ export const wireBrushSettingsPanel = (deps: {
         ...d,
         composite: { ...(d.composite ?? {}), blendMode: v },
       })),
+      'How the stroke combines with layers below. Normal = standard paint. Multiply = darkens. Screen = lightens. Destination-out = erase.',
     ))
     return g
   }
@@ -811,24 +951,27 @@ export const wireBrushSettingsPanel = (deps: {
     const g = sectionGroup('Watercolor', 'material')
 
     // ---- Water -----------------------------------------------------------
-    // How wet is the brush: water volume per stamp (seeds the standing-water
-    // channel), paper moisture (gates diffusion), and water-to-pigment ratio.
     g.appendChild(subHeader('Water'))
     g.appendChild(sliderRow(
       'Flow (water per stamp)', matParam('flow', 0.7), 0, 1, 0.01,
       v => mutate(setMatParam('flow', v)),
+      v => v.toFixed(2),
+      'How much water each stamp drops on the paper. Low = dry-brush, fast dry. High = pooling, wider bleed halo.',
     ))
     g.appendChild(sliderRow(
       'Wetness (paper moisture)', matParam('wetness', 0.8), 0, 1, 0.01,
       v => mutate(setMatParam('wetness', v)),
+      v => v.toFixed(2),
+      'How saturated the paper fibers get. Low = sharp stroke, no feathering. High = paper soaked, pigment keeps spreading.',
     ))
     g.appendChild(sliderRow(
       'Dilution', matParam('dilution', 0.3), 0, 1, 0.01,
       v => mutate(setMatParam('dilution', v)),
+      v => v.toFixed(2),
+      'Water-to-pigment ratio. Low = creamy saturated paint. High = watery wash, pale color.',
     ))
 
     // ---- Pigment ---------------------------------------------------------
-    // How much color, how strongly it stains, and which preset K/S pair.
     g.appendChild(subHeader('Pigment'))
     g.appendChild(selectRow(
       'Pigment preset', matString('pigmentKS', 'custom-rgb'),
@@ -844,89 +987,109 @@ export const wireBrushSettingsPanel = (deps: {
         { value: 'titanium-white', label: 'Titanium White' },
       ],
       v => mutate(setMatParam('pigmentKS', v)),
+      'Which real pigment to simulate. "Custom" uses your picked color. Named presets (ultramarine, phthalo, etc.) OVERRIDE the picker with that pigment\'s hand-tuned K/S.',
     ))
     g.appendChild(sliderRow(
       'Pigment load', matParam('pigmentLoad', 0.6), 0, 1, 0.01,
       v => mutate(setMatParam('pigmentLoad', v)),
+      v => v.toFixed(2),
+      'How much color each stamp lays down. The main "amount of paint" knob. Low = pale tint. High = dense saturated stroke.',
     ))
     g.appendChild(sliderRow(
       'Pigment density', matParam('pigmentDensity', 1.0), 0.2, 3, 0.05,
       v => mutate(setMatParam('pigmentDensity', v)),
+      v => v.toFixed(2),
+      'How opaque / stain-like the pigment is. Low = translucent (glazes beautifully). High = chalky, punchy.',
     ))
     g.appendChild(sliderRow(
       'Deposit rate', matParam('depositRate', 0.6), 0, 1, 0.01,
       v => mutate(setMatParam('depositRate', v)),
+      v => v.toFixed(2),
+      'Fraction of the brush\'s pigment that actually transfers per stamp. Low = skims / skates. High = dumps all its paint.',
     ))
     g.appendChild(sliderRow(
       'Pickup (from wet layer)', matParam('pickup', 0.2), 0, 1, 0.01,
       v => mutate(setMatParam('pickup', v)),
+      v => v.toFixed(2),
+      'How much of the existing wet pigment under each stamp the brush absorbs. 0 = clean overpaint. 1 = muddies into underlayer color.',
     ))
     g.appendChild(sliderRow(
       'Staining (resists lift)', matParam('pigmentStaining', 0.4), 0, 1, 0.01,
       v => mutate(setMatParam('pigmentStaining', v)),
+      v => v.toFixed(2),
+      'How strongly dried pigment resists being lifted by a wet brush. 0 = cobalt-like, lifts easily. 1 = phthalo-like, permanent stain.',
     ))
 
     // ---- Paper -----------------------------------------------------------
-    // Sheet-level knobs (paperId/paperScale/absorbency/initialWetness) live
-    // on the LAYER, not the brush — brush values for those are ignored at
-    // resolve time. Only per-brush paper interaction lives here.
     g.appendChild(subHeader('Paper'))
     g.appendChild(sliderRow(
       'Paper grain strength', matParam('paperGrainStrength', 0.5), 0, 1, 0.01,
       v => mutate(setMatParam('paperGrainStrength', v)),
+      v => v.toFixed(2),
+      'How strongly paper peaks / valleys modulate stamp coverage. 0 = paper invisible. 1 = paper tooth dominates the stroke.',
     ))
     g.appendChild(sliderRow(
       'Paper tooth', matParam('paperTooth', 0.4), 0, 1, 0.01,
       v => mutate(setMatParam('paperTooth', v)),
+      v => v.toFixed(2),
+      'Bias for pigment settling into paper valleys. Works with grain strength to give the grainy rough-paper look. (Partially wired — full valley settlement lands in Phase 7.)',
     ))
 
     // ---- Movement --------------------------------------------------------
-    // How pigment flows after deposit: advection speed, diffusion reach, and
-    // backrun force for blooms.
     g.appendChild(subHeader('Movement'))
     g.appendChild(sliderRow(
       'Bleed (advection)', matParam('bleed', 0.5), 0, 1, 0.01,
       v => mutate(setMatParam('bleed', v)),
+      v => v.toFixed(2),
+      'How fast pigment travels through standing water per sim tick. Low = pigment stays put. High = visibly drifts across the stroke.',
     ))
     g.appendChild(sliderRow(
       'Capillary radius', matParam('capillaryRadius', 1.5), 0.5, 4, 0.05,
       v => mutate(setMatParam('capillaryRadius', v)),
       v => `${v.toFixed(2)}px`,
+      'Diffusion kernel reach in pixels — the "feather width" of the soft edge. Low = tight feather. High = broad fuzzy halo.',
     ))
     g.appendChild(sliderRow(
       'Backrun strength', matParam('backrunStrength', 0.4), 0, 1, 0.01,
       v => mutate(setMatParam('backrunStrength', v)),
+      v => v.toFixed(2),
+      'How hard water gets pushed back into drying areas, creating "cauliflower" blooms. Pair with slow drying for dramatic blooms.',
     ))
 
     // ---- Drying & Edges --------------------------------------------------
-    // Time dynamics (evaporation rate), stroke silhouette (edge-darken),
-    // sedimentation (granulation), and wet-on-dry interaction (rewetting).
     g.appendChild(subHeader('Drying & edges'))
     g.appendChild(sliderRow(
       'Drying rate', matParam('dryingRate', 0.3), 0, 1, 0.01,
       v => mutate(setMatParam('dryingRate', v)),
+      v => v.toFixed(2),
+      'How fast water evaporates. Low = painterly, long time for spread/blooms. High = instant dry, stroke stays sharp.',
     ))
     g.appendChild(sliderRow(
       'Edge darkening', matParam('edgeDarkening', 0.6), 0, 1, 0.01,
       v => mutate(setMatParam('edgeDarkening', v)),
+      v => v.toFixed(2),
+      'Amplifies pigment at the stroke silhouette — the classic watercolor dark rim. 0 = flat interior. 1 = dramatic outline.',
     ))
     g.appendChild(sliderRow(
       'Granulation', matParam('granulation', 0.3), 0, 1, 0.01,
       v => mutate(setMatParam('granulation', v)),
+      v => v.toFixed(2),
+      'How much pigment settles into paper troughs as water evaporates. Low = even wash. High = speckled, sedimented (ultramarine / cerulean look).',
     ))
     g.appendChild(sliderRow(
       'Rewetting (lift dry layer)', matParam('rewetting', 0.5), 0, 1, 0.01,
       v => mutate(setMatParam('rewetting', v)),
+      v => v.toFixed(2),
+      'How much the wet brush lifts dry pigment off the layer back into the sim. 0 = ignores dry pigment. 1 = fully lifts and remixes.',
     ))
 
     // ---- Advanced --------------------------------------------------------
-    // surfaceTension is declared in the param schema but not yet wired into
-    // any shader pass. Surfaced here so authoring presets can set it and
-    // become richer automatically when Phase 7 wires it in.
     g.appendChild(subHeader('Advanced (forward-compat)'))
     g.appendChild(sliderRow(
       'Surface tension', matParam('surfaceTension', 0.7), 0, 1, 0.01,
       v => mutate(setMatParam('surfaceTension', v)),
+      v => v.toFixed(2),
+      'Declared in the param schema but NOT yet wired into any shader. Changing it does nothing visible today. Phase 7 will wire it as a wet-edge cohesion term.',
     ))
     const note = document.createElement('p')
     note.className = 'subgroup-note'
