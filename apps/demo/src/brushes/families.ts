@@ -211,13 +211,18 @@ const watercolorBloom: BrushDefinition = {
   material: {
     family: 'watercolor',
     params: {
+      // Tuned to match the Wet-Reference 'soft bloom' swatch character:
+      // backrun at maximum so the capillary pass dominates, and a larger
+      // diffusion kernel (2.5 vs the default 1.5) so pushed-back water
+      // travels far enough to produce visible cauliflowers rather than a
+      // tight halo around the stroke.
       flow: 0.95, wetness: 0.95, pigmentLoad: 0.55, pigmentDensity: 1.0,
-      dilution: 0.45, bleed: 0.85, edgeDarkening: 0.55, granulation: 0.4,
-      dryingRate: 0.12, backrunStrength: 0.9, rewetting: 0.7,
+      dilution: 0.45, bleed: 0.85, edgeDarkening: 0.5, granulation: 0.4,
+      dryingRate: 0.1, backrunStrength: 1.0, rewetting: 0.7,
       pickup: 0.25, depositRate: 0.5,
-      paperGrainStrength: 0.55, paperTooth: 0.45, pigmentStaining: 0.35,
+      paperGrainStrength: 0.5, paperTooth: 0.45, pigmentStaining: 0.35,
       pigmentKS: 'custom-rgb',
-      capillaryRadius: 2.0, surfaceTension: 0.55,
+      capillaryRadius: 2.5, surfaceTension: 0.55,
     },
   },
 }

@@ -67,6 +67,8 @@ export class MockRenderer implements DrawingRenderer {
       scratchSlotCount: 0,
       brushTextureBytes: this.brushTextureCount * 256 * 256 * 4,
       brushTextureCount: this.brushTextureCount,
+      wetSimBytes: 0,
+      wetSimLayerCount: 0,
     }
   }
   beginActiveStroke(id: StrokeId, config: LockedStrokeConfig): void {

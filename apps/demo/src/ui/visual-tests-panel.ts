@@ -980,6 +980,148 @@ const ROWS: readonly Row[] = [
     ],
   },
 
+  // ----- Wet-Reference (Phase 6 parity swatches) ----------------------------
+  // Five canonical Fresco-parity signatures, one per tile. These aren't
+  // parameter sweeps — each tile is a complete watercolor behaviour tuned
+  // against the plan's golden swatch list (Curtis 1997 supplementary plates).
+  // If any of these regress, watercolor authenticity is broken regardless
+  // of what the numerical diffs say.
+  //
+  // Reference documentation: docs/watercolor-parity.md describes expected
+  // appearance per tile.
+  {
+    section: 'Wet-Reference',
+    name: 'parity swatches',
+    stroke: 'straight',
+    // Big stamp — these are demonstration swatches, so the reader can see
+    // texture + edge + mass behaviour without squinting.
+    override: compose(sized(50), asWatercolor('custom-rgb')),
+    tiles: [
+      // 1. Granulating wash — ultramarine on rough paper with grain and
+      //    granulation high. Canonical "sedimenting pigment settling into
+      //    paper troughs" Fresco signature. Reads as uneven / speckled
+      //    interior, not a flat wash.
+      {
+        label: 'granulating wash',
+        strokeColors: [{ r: 0.15, g: 0.22, b: 0.58, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: compose(
+          asWatercolor('ultramarine'),
+          withWatercolorParam('pigmentLoad', 0.7),
+          withWatercolorParam('pigmentDensity', 1.3),
+          withWatercolorParam('flow', 0.75),
+          withWatercolorParam('paperId', 'rough-300'),
+          withWatercolorParam('paperScale', 2.5),
+          withWatercolorParam('paperGrainStrength', 0.95),
+          withWatercolorParam('paperTooth', 0.8),
+          withWatercolorParam('granulation', 0.7),
+          withWatercolorParam('edgeDarkening', 0.35),
+          withWatercolorParam('pickup', 0),
+        ),
+        tickCount: 25,
+      },
+      // 2. Soft bloom — wet pigment with high backrunStrength and slow
+      //    drying. The capillary pass pushes water back into drying areas
+      //    creating the "cauliflower" cloud. Pale second stroke adds fresh
+      //    water near the stroke tail, bloom spreads outward as sim ticks.
+      {
+        label: 'soft bloom',
+        strokeColors: [
+          { r: 0.55, g: 0.25, b: 0.12, a: 1 },
+          { r: 0.90, g: 0.90, b: 0.95, a: 1 },
+        ],
+        targetLayerKind: 'material_raster',
+        mutate: compose(
+          withWatercolorParam('flow', 0.95),
+          withWatercolorParam('wetness', 1.0),
+          withWatercolorParam('pigmentLoad', 0.5),
+          withWatercolorParam('bleed', 0.9),
+          withWatercolorParam('backrunStrength', 1.0),
+          withWatercolorParam('capillaryRadius', 2.8),
+          withWatercolorParam('dryingRate', 0.08),
+          withWatercolorParam('paperGrainStrength', 0.2),
+          withWatercolorParam('edgeDarkening', 0.5),
+          withWatercolorParam('pickup', 0.1),
+        ),
+        tickCount: 60,
+      },
+      // 3. Hard-edge wet-on-dry — dry substrate then a low-wetness /
+      //    low-flow stroke on top. No bleed, no backrun, edgeDarkening on
+      //    so the stroke silhouette reads sharply against the dried wash.
+      //    Canonical Fresco "detail work on top of laid wash".
+      {
+        label: 'wet-on-dry edge',
+        strokeColors: [
+          { r: 0.78, g: 0.82, b: 0.90, a: 1 },
+          { r: 0.25, g: 0.15, b: 0.55, a: 1 },
+        ],
+        targetLayerKind: 'material_raster',
+        bakeBetweenColors: true,
+        mutate: compose(
+          withWatercolorParam('flow', 0.4),
+          withWatercolorParam('wetness', 0.35),
+          withWatercolorParam('pigmentLoad', 0.6),
+          withWatercolorParam('bleed', 0.2),
+          withWatercolorParam('capillaryRadius', 0.6),
+          withWatercolorParam('dryingRate', 0.8),
+          withWatercolorParam('paperGrainStrength', 0.1),
+          withWatercolorParam('edgeDarkening', 0.75),
+          withWatercolorParam('pickup', 0),
+          withWatercolorParam('rewetting', 0),
+        ),
+      },
+      // 4. Glazed layer — yellow baked into the layer, then a thin blue
+      //    glaze over it. The K-M compositor reads the dry RGBA8 substrate
+      //    and multiplies the fresh pigment through it → green, not the
+      //    muddy brown you'd get from alpha blending. This is the single
+      //    strongest "K-M is running" tell.
+      {
+        label: 'glazed layer',
+        strokeColors: [
+          { r: 0.93, g: 0.76, b: 0.18, a: 1 },
+          { r: 0.20, g: 0.35, b: 0.72, a: 1 },
+        ],
+        targetLayerKind: 'material_raster',
+        bakeBetweenColors: true,
+        mutate: compose(
+          withWatercolorParam('pigmentLoad', 0.45),
+          withWatercolorParam('pigmentDensity', 1.1),
+          withWatercolorParam('paperGrainStrength', 0),
+          withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('pickup', 0),
+          withWatercolorParam('rewetting', 0),
+          withWatercolorParam('flow', 0.6),
+        ),
+      },
+      // 5. Lift-off — dried burnt-sienna (low staining), then a high-flow
+      //    rewetting pass with low pigmentLoad and high pickup. The wet
+      //    brush drags dried pigment back into the wet sim, lightening
+      //    the original stroke. Phthalo-based equivalent stays put
+      //    (demonstrated by Wet-Interactions/staining).
+      {
+        label: 'lift-off',
+        strokeColors: [
+          { r: 0.58, g: 0.30, b: 0.12, a: 1 },
+          { r: 0.85, g: 0.88, b: 0.92, a: 1 },
+        ],
+        targetLayerKind: 'material_raster',
+        bakeBetweenColors: true,
+        mutate: compose(
+          withWatercolorParam('flow', 0.9),
+          withWatercolorParam('wetness', 1.0),
+          withWatercolorParam('pigmentLoad', 0.15),
+          withWatercolorParam('bleed', 0.5),
+          withWatercolorParam('rewetting', 1.0),
+          withWatercolorParam('pigmentStaining', 0),
+          withWatercolorParam('edgeDarkening', 0),
+          withWatercolorParam('paperGrainStrength', 0),
+          withWatercolorParam('pickup', 0.85),
+          withWatercolorParam('depositRate', 0.2),
+        ),
+      },
+    ],
+  },
+
   // ----- Stamp --------------------------------------------------------------
   // Size: one centered stamp per tile so the difference reads as "tiny dot →
   // fills the cell" rather than a thin line's thickness changing subtly.

@@ -30,10 +30,9 @@ const makeBrush = (family: 'watercolor' | 'acrylic' | 'none', pigmentKS?: string
   stamp: { size: 20, opacity: 1 },
   path: { spacing: { base: 0.1, minDistance: 0 }, smoothing: { mode: 'none' } },
   shape: { kind: 'soft-circle', hardness: 0.5 },
-  material: {
-    family,
-    params: pigmentKS ? { pigmentKS, flow: 0.6, pigmentLoad: 0.5 } : undefined,
-  },
+  material: pigmentKS
+    ? { family, params: { pigmentKS, flow: 0.6, pigmentLoad: 0.5 } }
+    : { family },
 })
 
 const makeSession = (brush: BrushDefinition, lid = layerId('L1')): StrokeSession => {
