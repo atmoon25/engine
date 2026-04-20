@@ -104,6 +104,145 @@ const SECTION_HEADING_H = 28
 const COLS = 5
 const PADDING = 8
 
+// ---- Row descriptions -------------------------------------------------------
+// Keyed by `${section}::${name}`. Rendered inline to the right of each row
+// name in the visual-tests grid. Each description should answer two
+// questions: (1) what physical / pipeline knob is being swept, and (2) what
+// the reader should see across the 5 tiles as that knob changes — usually
+// the left→right or low→high progression.
+//
+// Keep each line short enough to read at a glance (~100 chars). If the
+// full answer needs more space, point to docs/ or a source file instead.
+
+const ROW_DESCRIPTIONS: ReadonlyMap<string, string> = new Map([
+  // ----- Watercolor K-M ---------------------------------------------------
+  ['Watercolor K-M::single-pigment',
+    'K-M pipeline proof. Y+B alpha-blend reads muddy grey; K-M reads green. Compare tile 4 vs 5.'],
+  ['Watercolor K-M::mix-pairs',
+    'Pairwise K-M mixes at mid-saturation. Y+B→green · Y+R→orange · B+R→violet · triple→muddy · alpha ref.'],
+  ['Watercolor K-M::pigment-presets',
+    'Calibrated K/S presets. Each should read as its real-pigment character (warm/cool, granulating, staining).'],
+
+  // ----- Wet-Pigment -------------------------------------------------------
+  ['Wet-Pigment::pigment load',
+    'K-M mass deposited per stamp. Left: pale wash. Right: dense, saturated stroke.'],
+  ['Wet-Pigment::pigment density',
+    'S multiplier — stain strength. Left: translucent, dilutes easily. Right: chalky, strong.'],
+  ['Wet-Pigment::flow',
+    'Water volume seeded per stamp. Left: near-dry brush. Right: pools and spreads further.'],
+  ['Wet-Pigment::dilution',
+    'Water-to-pigment at pickup. Left: creamy paint. Right: washy / thin.'],
+  ['Wet-Pigment::deposit rate',
+    'Fraction of brush mass transferring per stamp. Left: skims over. Right: dumps pigment.'],
+
+  // ----- Wet-Paper ---------------------------------------------------------
+  ['Wet-Paper::paper id',
+    'Paper height-map preset. Synthetic/hot-press → flat. Cold-press → tooth. Rough-300 → heavy valleys.'],
+  ['Wet-Paper::grain strength',
+    'How strongly paperHeight modulates stamp alpha. Left: flat. Right: paper peaks/valleys show through.'],
+  ['Wet-Paper::paper scale',
+    'Paper tile frequency. Left: coarse grain (few big troughs). Right: fine grain (tight pattern).'],
+
+  // ----- Wet-Drying --------------------------------------------------------
+  ['Wet-Drying::spread over time',
+    'Same stroke captured at increasing wet-sim tick counts. Left: sharp. Right: softened by diffusion.'],
+  ['Wet-Drying::drying rate',
+    'Evaporation per tick. Left: slow dry → long diffusion window. Right: fast dry → stroke stays sharp.'],
+  ['Wet-Drying::wetness',
+    'Paper moisture seeded per stamp (gates diffusion). Left: dry brush, no spread. Right: fully wet, broad.'],
+  ['Wet-Drying::capillary radius',
+    'Diffusion kernel reach (texels). Left: tight / fine-grained spread. Right: broad, blurry spread.'],
+
+  // ----- Wet-Flow ----------------------------------------------------------
+  ['Wet-Flow::capillary × paper',
+    'Paper-height-gradient-driven flow biases pigment toward troughs. Right: textured, veined movement.'],
+  ['Wet-Flow::backrun strength',
+    'Capillary push back into drying regions. Left: tight edge. Right: blooms / cauliflowers.'],
+
+  // ----- Wet-Layering ------------------------------------------------------
+  ['Wet-Layering::wet-on-dry glaze',
+    'Staged K-M demo: Y only · B only · Y dry + B glaze (green) · Y+B wet-on-wet (green) · Y+B alpha ref (muddy).'],
+  ['Wet-Layering::three-way K-M',
+    'Multi-pigment K-M accumulation. Y / Y+B / Y+B+R (muddy) / Y+B+W (lightens) / R+R+R (deepens).'],
+
+  // ----- Wet-Interactions --------------------------------------------------
+  ['Wet-Interactions::pickup',
+    'Brush samples existing pigmentA under each stamp. 0: clean overpaint. 1: top stroke absorbs underlay.'],
+  ['Wet-Interactions::staining',
+    'Dried pigment resists rewet. 0: cobalt-like, brush lifts it. 1: phthalo-like, brush slides over.'],
+  ['Wet-Interactions::rewetting',
+    'Wet brush lifts dry substrate into the sim. 0: overlay ignores dry pigment. 1: fully lifts + remixes.'],
+
+  // ----- Wet-Edge ----------------------------------------------------------
+  ['Wet-Edge::edge darkening',
+    'Curtis boundary-layer deposit multiplier. Left: flat stroke. Right: classic dark rim at silhouette.'],
+  ['Wet-Edge::edge × paper',
+    'Edge-darkening rim behaviour over paper grain vs smooth. Rim should read crisp against tooth.'],
+
+  // ----- Wet-Reference -----------------------------------------------------
+  ['Wet-Reference::parity swatches',
+    'Five canonical Fresco signatures (one per tile). See docs/watercolor-parity.md for target appearance.'],
+
+  // ----- Stamp -------------------------------------------------------------
+  ['Stamp::size',
+    'Single centered stamp per tile. Left: tiny dot. Right: fills the cell.'],
+  ['Stamp::opacity',
+    'Per-stamp alpha on a fixed-size stamp. Left: barely visible. Right: fully opaque.'],
+
+  // ----- Path --------------------------------------------------------------
+  ['Path::spacing.base',
+    'Stamp spacing as a fraction of stamp size. Left: dense ribbon. Right: visibly dotted line.'],
+  ['Path::spacing.minDistance',
+    'Minimum pixel gap between stamps. Past the stamp diameter (rightmost), stamps separate into dots.'],
+  ['Path::smoothing.mode',
+    'Path-smoothing algorithm over a zigzag input. none: raw corners. ema/catmull/bezier/hybrid: rounded.'],
+  ['Path::smoothing.amount',
+    'EMA smoothing strength on a zigzag input. Left: raw corners. Right: near-flat, heavy lag.'],
+
+  // ----- Shape -------------------------------------------------------------
+  ['Shape::kind',
+    'Stamp silhouette. soft-circle · circle · rectangle · ring · custom PNG.'],
+  ['Shape::hardness',
+    'Soft-circle alpha falloff radius. Left: full gaussian blur. Right: hard disc edge.'],
+  ['Shape::aspectRatio',
+    'Stamp width:height ratio. 1.0 = circle. <1.0 elongates the stamp along y before rotation.'],
+  ['Shape::rotation',
+    'Stamp rotation (radians). −90° → +90° across the row. Read against the flattened aspectRatio.'],
+
+  // ----- Texture -----------------------------------------------------------
+  ['Texture::kind',
+    'Alpha-modulating texture. none · grain · noise · custom PNG.'],
+  ['Texture::scale',
+    'Texture frequency multiplier. Left: large-scale pattern. Right: fine / tight repeat.'],
+  ['Texture::mapping',
+    'UV binding. per-stamp · rolling · per-stroke (two parallel strokes reveal the per-stroke seed shift).'],
+
+  // ----- Dynamics ----------------------------------------------------------
+  ['Dynamics::pressure→size',
+    'Pressure → stamp size. 0: constant. 1: full pressure-driven size. scurve pattern varies pressure.'],
+  ['Dynamics::pressure→opacity',
+    'Pressure → stamp opacity. 0: constant alpha. 1: fully pressure-driven alpha.'],
+  ['Dynamics::tilt-x→rotation',
+    'Pen tilt-x → stamp rotation. Left: no rotation. Right: heavy tilt-driven twist.'],
+  ['Dynamics::jitter.position',
+    'Per-stamp random positional offset. Left: on-path. Right: wide scatter.'],
+  ['Dynamics::jitter.size',
+    'Per-stamp random size variation. Left: uniform. Right: chaotic size spread.'],
+  ['Dynamics::jitter.opacity',
+    'Per-stamp random alpha variation. Left: solid. Right: speckled / flickering.'],
+  ['Dynamics::jitter.rotation',
+    'Per-stamp random rotation. Most visible with aspectRatio < 1 or textured shape.'],
+
+  // ----- Composite ---------------------------------------------------------
+  ['Composite::strokeOpacity',
+    'Whole-stroke alpha at composite time. Left: transparent over underlay. Right: fully opaque.'],
+  ['Composite::blendMode',
+    'How the stroke layer combines with the orange underlay. normal · multiply · screen · add · dest-out · …'],
+])
+
+const lookupDescription = (section: string, name: string): string | undefined =>
+  ROW_DESCRIPTIONS.get(`${section}::${name}`)
+
 // ---- Row-level brush overrides ----------------------------------------------
 // Composed with the base preset before the tile's mutation runs. Used to force
 // prerequisites (rotation needs a non-circular shape; single-stamp views need
@@ -1685,9 +1824,24 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
 
       const rowLabel = document.createElement('div')
       rowLabel.className = 'vt-row-label'
-      rowLabel.textContent = row.name
       rowLabel.style.top = `${y}px`
       rowLabel.style.left = `${PADDING}px`
+      const nameSpan = document.createElement('span')
+      nameSpan.className = 'vt-row-name'
+      nameSpan.textContent = row.name
+      rowLabel.appendChild(nameSpan)
+      // Inline description reminds the reader what the row is actually
+      // testing and what the left→right progression should look like.
+      // Rendered after the name in a muted sans-serif to keep the name
+      // itself scannable. Missing entries just skip — safe during
+      // incremental authoring.
+      const desc = lookupDescription(row.section, row.name)
+      if (desc) {
+        const descSpan = document.createElement('span')
+        descSpan.className = 'vt-row-desc'
+        descSpan.textContent = desc
+        rowLabel.appendChild(descSpan)
+      }
       labels.appendChild(rowLabel)
 
       for (let c = 0; c < row.tiles.length; c++) {

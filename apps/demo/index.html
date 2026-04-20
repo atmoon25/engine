@@ -629,9 +629,22 @@
       .vt-row-label {
         position: absolute;
         font-size: 11px;
+        transform: translateY(-2px);
+        white-space: nowrap;
+        max-width: 900px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .vt-row-label .vt-row-name {
         color: #475060;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        transform: translateY(-2px);
+        font-weight: 600;
+      }
+      .vt-row-label .vt-row-desc {
+        color: #8b92a0;
+        font-family: system-ui, -apple-system, sans-serif;
+        font-weight: 400;
+        margin-left: 8px;
       }
       .vt-tile-label {
         position: absolute;
