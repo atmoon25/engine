@@ -505,6 +505,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           wetAdvect.draw({
             pigmentA: entry.pigmentA,
             velocity: entry.velocityA,
+            wetMap: entry.wetMap,
             texelSize,
             dtMs,
           })
