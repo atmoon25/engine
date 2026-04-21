@@ -204,10 +204,23 @@ describe('web input adapter', () => {
     expect(engine._calls.some(c => c.kind === 'beginStroke')).toBe(true)
     dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'touch', pointerId: 1, clientX: 15, clientY: 10, type: 'pointermove' }))
     // Second touch arrives — standard policy says 'gesture' (activePointers >= 2).
-    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'touch', pointerId: 2, clientX: 60, clientY: 10, isPrimary: false }))
+    dispatch(canvas, 'pointerdown', makeEvent({
+      pointerType: 'touch',
+      pointerId: 2,
+      clientX: 60,
+      clientY: 10,
+      isPrimary: false,
+      timeStamp: 1234,
+    }))
     // The draw stroke should be committed before the gesture takes over.
-    expect(engine._calls.filter(c => c.kind === 'finalizeStroke')).toHaveLength(1)
+    const finals = engine._calls.filter(c => c.kind === 'finalizeStroke')
+    expect(finals).toHaveLength(1)
     expect(engine._calls.filter(c => c.kind === 'cancelStroke')).toHaveLength(0)
+    const finalized = finals[0]
+    expect(finalized?.event.kind).toBe('end')
+    if (finalized?.event.kind === 'end') {
+      expect(finalized.event.sample.timestamp).toBe(1234)
+    }
     // Moving either finger should now drive camera intents (gesture has both).
     const before = engine._calls.length
     dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'touch', pointerId: 1, clientX: 5, clientY: 10, type: 'pointermove' }))

@@ -155,7 +155,7 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
   // when a second touch promotes a 1-finger draw into a 2-finger gesture:
   // cancel would roll back wet-media state, so we commit the in-progress
   // stroke at its last known pointer location before handing control to pan/zoom.
-  const finalizeActiveDrawStroke = (pid: number, pointerType: PointerType): boolean => {
+  const finalizeActiveDrawStroke = (pid: number, pointerType: PointerType, timestamp: number): boolean => {
     if (!activeStrokes.has(pid)) return false
     const last = lastClient.get(pid)
     if (!last) {
@@ -169,7 +169,10 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
       clientX: last.x,
       clientY: last.y,
       pressure: 0,
-      timeStamp: performance.now(),
+      // Keep the same clock domain as real pointer events to avoid non-monotonic
+      // dt at stroke tail in environments where Event.timeStamp isn't monotonic
+      // with performance.now().
+      timeStamp: timestamp,
       isPrimary: true,
       tiltX: 0,
       tiltY: 0,
@@ -242,7 +245,7 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
         if (pid === event.pointerId) continue
         if (pt !== 'touch') continue
         if (!activeStrokes.has(pid)) continue
-        finalizeActiveDrawStroke(pid, pt)
+        finalizeActiveDrawStroke(pid, pt, event.timeStamp)
         const last = lastClient.get(pid)
         if (last) gesture.pointerDown(pid, last.x, last.y)
       }
