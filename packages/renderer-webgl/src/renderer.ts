@@ -619,6 +619,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       kmComposite.draw({
         pigmentA: wetEntry.pigmentA,
         substrate: layerEntry.texture,
+        bakeOverSubstrate: true,
         paperRgba,
         paperTexture: paperTex,
         documentSize: wetEntry.size,
@@ -809,6 +810,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         kmRef.draw({
           pigmentA: wetEntry.pigmentA,
           substrate,
+          bakeOverSubstrate: true,
           paperRgba,
           paperTexture: paperTex,
           documentSize: snapshotRef.size,

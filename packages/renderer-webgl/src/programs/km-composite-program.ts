@@ -12,6 +12,8 @@ export type KmCompositeOptions = {
   readonly pigmentA: Texture2D
   readonly substrate: Texture2D
   readonly paperRgba: { readonly r: number; readonly g: number; readonly b: number; readonly a: number }
+  /** Compose wet result over substrate before output (prevents soft-edge punch-through). */
+  readonly bakeOverSubstrate?: boolean
   /** Maps accumulated pigment mass to visual thickness. Default 1.0. */
   readonly thicknessScale?: number
   /** Paper height-map sampled as a final alpha mask so grain reads through heavy loads. */
@@ -61,6 +63,7 @@ export const createKmCompositeProgram = (gl: WebGL2RenderingContext): KmComposit
       gl.uniform4f(program.uniform('u_paperRgba'), p.r, p.g, p.b, p.a)
       gl.uniform1f(program.uniform('u_thicknessScale'), options.thicknessScale ?? 1.0)
       gl.uniform1f(program.uniform('u_pigmentDensity'), options.pigmentDensity ?? 1.0)
+      gl.uniform1i(program.uniform('u_bakeOverSubstrate'), options.bakeOverSubstrate ? 1 : 0)
       // No blending — fullscreen overwrite.
       gl.disable(gl.BLEND)
       gl.drawArrays(gl.TRIANGLES, 0, 6)
