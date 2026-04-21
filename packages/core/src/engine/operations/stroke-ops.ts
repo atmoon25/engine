@@ -379,37 +379,6 @@ export const finalizeStrokeOp = (
   // paint-over-paint). Tile-delta undo is a no-op for wet strokes in Phase 1;
   // Phase 3 will replace it with wet-state keyframe undo.
   if (isWet) {
-    // Post-stroke passes that need the stroke's resolved params (captured at
-    // begin-time). Edge-darken runs here so each stroke finalizes with its
-    // own rim amplification, rather than having all strokes on the layer
-    // share one darkening value. Pass the stroke's dirty rect so the pass
-    // only rewrites pixels touched by THIS stroke — without scissoring,
-    // every new stroke re-amplifies every earlier stroke's silhouettes on
-    // the layer, exponential K boosts, broken sweeps.
-    const wet = getWetSimModule(ctx)
-    const state = wet?.getStrokeState(id)
-    // Skip the edge-darken dispatch entirely when the stroke's darkening
-    // parameter is zero. The pass performs a full-surface pigmentA→pigmentB
-    // copy before the scissored draw, and float16 bilinear sampling on the
-    // blit was contributing sub-texel precision wobbles that read as
-    // cloudy mottling inside otherwise-uniform stroke interiors.
-    if (state && state.resolvedParams.edgeDarkening > 0) {
-      const bounds = dirty?.bounds()
-      if (bounds) {
-        // Pad outward so the gradient sample (±8 texels) at the silhouette
-        // has room to see empty neighbours and so the boosted-K rim has
-        // a few pixels of margin to bake against.
-        const pad = 12
-        ctx.renderer.applyWetEdgeDarken?.(layerId, state.resolvedParams, {
-          x: bounds.x - pad,
-          y: bounds.y - pad,
-          width: bounds.width + pad * 2,
-          height: bounds.height + pad * 2,
-        })
-      } else {
-        ctx.renderer.applyWetEdgeDarken?.(layerId, state.resolvedParams)
-      }
-    }
     undoPayload = buildTileDelta(ctx.renderer, layerId, [])
     redoPayload = buildTileDelta(ctx.renderer, layerId, [])
     ctx.renderer.endWetLayer?.(layerId)
