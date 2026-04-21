@@ -569,6 +569,7 @@ uniform sampler2D u_pigmentA;   // (Kr·c, Kg·c, Kb·c, c)
 uniform sampler2D u_substrate;  // dry layer RGBA8 (sRGB, premultiplied alpha)
 uniform vec4 u_paperRgba;       // paper tint shown through transparent substrate
 uniform float u_thicknessScale; // maps accumulated mass to visual thickness
+uniform int u_bakeOverSubstrate; // 1: composite wet output over dry substrate
 // Paper modulates the FINAL alpha so grain reads through heavy washes too,
 // not just thin deposits. The deposit shader already throttles per-stamp
 // mass by paper height; this second pass is the "grain still visible at
@@ -682,6 +683,12 @@ void main() {
     float paperMask = mix(1.0, sharp, clamp(u_paperGrainStrength, 0.0, 1.0));
     outA *= paperMask;
   }
-  fragColor = vec4(outRgb * outA, outA);
+  vec4 wet = vec4(outRgb * outA, outA);
+  if (u_bakeOverSubstrate == 1) {
+    // Compose wet result over the layer's existing premultiplied substrate.
+    fragColor = wet + sub * (1.0 - wet.a);
+    return;
+  }
+  fragColor = wet;
 }
 `
