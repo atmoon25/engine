@@ -11,6 +11,7 @@ const QUAD = new Float32Array([
 export type WetAdvectOptions = {
   readonly pigmentA: Texture2D
   readonly velocity: Texture2D
+  readonly wetMap: Texture2D
   readonly texelSize: { readonly x: number; readonly y: number }
   readonly dtMs: number
 }
@@ -42,6 +43,9 @@ export const createWetAdvectProgram = (gl: WebGL2RenderingContext): WetAdvectPro
       gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, options.velocity.handle)
       gl.uniform1i(program.uniform('u_velocity'), 1)
+      gl.activeTexture(gl.TEXTURE2)
+      gl.bindTexture(gl.TEXTURE_2D, options.wetMap.handle)
+      gl.uniform1i(program.uniform('u_wetMap'), 2)
       gl.uniform2f(program.uniform('u_texelSize'), options.texelSize.x, options.texelSize.y)
       gl.uniform1f(program.uniform('u_dtMs'), options.dtMs)
       gl.disable(gl.BLEND)
