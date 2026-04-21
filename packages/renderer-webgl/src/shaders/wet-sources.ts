@@ -251,7 +251,9 @@ void main() {
   if (wetness < 0.01 || u_diffuseRate < 0.001) { fragColor = c; return; }
 
   vec2 d = u_texelSize * max(u_capillaryRadius, 0.5);
-  const float WET_EPS = 0.005;
+  // Use a high wetness cutoff so bilinear filtering at the wet/dry boundary
+  // does not treat mostly-dry texels as valid diffusion neighbours.
+  const float WET_EPS = 0.5;
   vec4 l = texture(u_pigmentA, v_uv - vec2(d.x, 0.0));
   vec4 r = texture(u_pigmentA, v_uv + vec2(d.x, 0.0));
   vec4 u = texture(u_pigmentA, v_uv - vec2(0.0, d.y));
@@ -433,10 +435,11 @@ void main() {
   float wetR = sampleWetness(v_uv + vec2(d1.x, 0.0));
   float wetU = sampleWetness(v_uv - vec2(0.0, d1.y));
   float wetD = sampleWetness(v_uv + vec2(0.0, d1.y));
-  if (wetL < 0.005 && vNext.x < 0.0) vNext.x = 0.0;
-  if (wetR < 0.005 && vNext.x > 0.0) vNext.x = 0.0;
-  if (wetU < 0.005 && vNext.y < 0.0) vNext.y = 0.0;
-  if (wetD < 0.005 && vNext.y > 0.0) vNext.y = 0.0;
+  const float WET_WALL_EPS = 0.5;
+  if (wetL < WET_WALL_EPS && vNext.x < 0.0) vNext.x = 0.0;
+  if (wetR < WET_WALL_EPS && vNext.x > 0.0) vNext.x = 0.0;
+  if (wetU < WET_WALL_EPS && vNext.y < 0.0) vNext.y = 0.0;
+  if (wetD < WET_WALL_EPS && vNext.y > 0.0) vNext.y = 0.0;
 
   // Cap per-tick speed to 2 texels/tick so advect's bilinear sample stays
   // within stable territory. Beyond that the sim develops gridded
@@ -493,7 +496,7 @@ void main() {
   float dtScale = clamp(u_dtMs / 16.0, 0.1, 4.0);
   vec2 srcUv = v_uv - v * u_texelSize * dtScale;
   float srcWet = texture(u_wetMap, srcUv).g;
-  fragColor = srcWet < 0.005 ? c : texture(u_pigmentA, srcUv);
+  fragColor = srcWet < 0.5 ? c : texture(u_pigmentA, srcUv);
 }
 `
 
