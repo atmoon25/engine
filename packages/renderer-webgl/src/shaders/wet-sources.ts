@@ -298,6 +298,8 @@ layout(location = 0) out vec4 outWet;
 
 uniform sampler2D u_wetMap;
 uniform float u_dryingRate;   // 0..1 brush param
+uniform float u_edgeDarkening; // 0..1, boosts drying at wet/dry boundaries
+uniform vec2 u_texelSize;
 uniform float u_dtMs;         // frame delta in milliseconds
 
 void main() {
@@ -306,26 +308,28 @@ void main() {
   // so dryingRate=0.3 dries an initial wetness of 1.0 over ~5 seconds
   // at 60fps, matching a "mid-tick" watercolor feel.
   float decay = clamp(u_dryingRate * u_dtMs * 0.0015, 0.0, 1.0);
-  float water = max(w.r - decay, 0.0);
+
+  // Edge-aware evaporation: rim texels lose moisture faster than the
+  // interior (higher exposed perimeter). Use the local wetness drop to
+  // estimate boundary proximity, then scale by edgeDarkening so the control
+  // remains live without a discrete post-stroke darken pass.
+  float wl = texture(u_wetMap, v_uv - vec2(u_texelSize.x, 0.0)).g;
+  float wr = texture(u_wetMap, v_uv + vec2(u_texelSize.x, 0.0)).g;
+  float wu = texture(u_wetMap, v_uv - vec2(0.0, u_texelSize.y)).g;
+  float wd = texture(u_wetMap, v_uv + vec2(0.0, u_texelSize.y)).g;
+  float neighbourWet = (wl + wr + wu + wd) * 0.25;
+  float edgeFactor = clamp((w.g - neighbourWet) / max(w.g, 1e-3), 0.0, 1.0);
+  float edgeBoost = 1.0 + edgeFactor * clamp(u_edgeDarkening, 0.0, 1.0) * 2.0;
+
+  float water = max(w.r - decay * edgeBoost, 0.0);
   // Paper-held moisture (G) drains more slowly than standing water (R)
   // because paper fibres hold water longer — keeps the diffusion pass
   // active through the late drying phase.
-  float wetness = max(w.g - decay * 0.5, 0.0);
+  float wetness = max(w.g - decay * 0.5 * edgeBoost, 0.0);
   outWet = vec4(water, wetness, 0.0, 1.0);
 }
 `
 
-/**
- * Edge-darken post-pass. Runs once per stroke finalize. Samples pigmentA,
- * computes the gradient magnitude of accumulated mass (5-tap), and adds a
- * fraction of the center sample's pigment back on top. The effect: strokes
- * that drop from "fully loaded" interior to "empty" at the silhouette gain
- * a dark rim — the classic watercolor edge-darkening signature that Curtis
- * 1997's shallow-water solver produces via capillary deposition at the
- * wetness-gradient boundary. We approximate it statelessly in Phase 2 using
- * mass gradient as a proxy for wetness gradient; Phase 3 wires the real
- * wetness channel and this pass becomes a continuous update.
- */
 /**
  * Capillary-flow velocity update. One pass per tick. The physical model:
  * water flows from wet regions toward paper valleys, dragging pigment with
@@ -497,68 +501,6 @@ void main() {
   vec2 srcUv = v_uv - v * u_texelSize * dtScale;
   float srcWet = texture(u_wetMap, srcUv).g;
   fragColor = srcWet < 0.5 ? c : texture(u_pigmentA, srcUv);
-}
-`
-
-export const WET_EDGE_DARKEN_VERT = /* glsl */`#version 300 es
-precision highp float;
-
-in vec2 a_position;
-out vec2 v_uv;
-
-void main() {
-  v_uv = a_position * 0.5 + 0.5;
-  gl_Position = vec4(a_position, 0.0, 1.0);
-}
-`
-
-export const WET_EDGE_DARKEN_FRAG = /* glsl */`#version 300 es
-precision highp float;
-
-in vec2 v_uv;
-out vec4 fragColor;
-
-uniform sampler2D u_pigmentA;
-uniform vec2 u_texelSize;
-uniform float u_edgeDarkening; // 0 = off, 1 = full
-
-void main() {
-  vec4 c = texture(u_pigmentA, v_uv);
-  if (u_edgeDarkening < 0.001) { fragColor = c; return; }
-  if (c.a < 1e-4) { fragColor = c; return; }
-
-  // Sample at a wide radius (≈8 texels) so the dark rim covers enough
-  // pixels to read at typical stroke scales. A 3-texel sample produced
-  // a single-pixel ring that vanished in row-crop screenshots; at 8-
-  // texel offset the depression catches the outer transition band of
-  // a 30-50px stroke and the K boost lays down a band wide enough to
-  // see without scaling.
-  vec2 d3 = u_texelSize * 8.0;
-  float lm = texture(u_pigmentA, v_uv - vec2(d3.x, 0.0)).a;
-  float rm = texture(u_pigmentA, v_uv + vec2(d3.x, 0.0)).a;
-  float um = texture(u_pigmentA, v_uv - vec2(0.0, d3.y)).a;
-  float dm = texture(u_pigmentA, v_uv + vec2(0.0, d3.y)).a;
-
-  float avg = (lm + rm + um + dm) * 0.25;
-  // Inside the falling edge, center > outer neighbours: drop is big.
-  // Deep interior: center == neighbours: drop ~ 0.
-  // Outside the silhouette: already gated by c.a check.
-  float drop = max(c.a - avg, 0.0);
-  float depression = drop / max(c.a, 1e-3);   // 0..1 normalised
-  // Low threshold + wide upper end so the dark zone is several texels wide
-  // instead of a single-pixel ring — the visible silhouette rim needs
-  // enough area to register over the K-M compositor's alpha falloff.
-  float amount = smoothstep(0.02, 0.45, depression) * clamp(u_edgeDarkening, 0.0, 1.0);
-  amount = min(amount, 2.0);
-
-  // Boost K (rgb channels) DISPROPORTIONATELY to mass (alpha channel): K_eff
-  // at edges rises without mass running away. In the compositor,
-  // K_eff = rgb/mass, so a 3× rgb boost with unchanged mass triples K at
-  // the silhouette — darker color (Curtis' capillary deposition signature)
-  // even when the interior is already at R_inf. Without this the edge just
-  // accumulates more "paint" but at the same absorption strength, so the
-  // final color is identical to the interior once K-M saturates.
-  fragColor = vec4(c.rgb * (1.0 + amount * 3.0), c.a * (1.0 + amount * 0.3));
 }
 `
 

@@ -11,6 +11,8 @@ const QUAD = new Float32Array([
 export type WetEvaporateOptions = {
   readonly wetMap: Texture2D
   readonly dryingRate: number
+  readonly edgeDarkening: number
+  readonly texelSize: { x: number; y: number }
   readonly dtMs: number
 }
 
@@ -39,6 +41,8 @@ export const createWetEvaporateProgram = (gl: WebGL2RenderingContext): WetEvapor
       gl.bindTexture(gl.TEXTURE_2D, options.wetMap.handle)
       gl.uniform1i(program.uniform('u_wetMap'), 0)
       gl.uniform1f(program.uniform('u_dryingRate'), options.dryingRate)
+      gl.uniform1f(program.uniform('u_edgeDarkening'), options.edgeDarkening)
+      gl.uniform2f(program.uniform('u_texelSize'), options.texelSize.x, options.texelSize.y)
       gl.uniform1f(program.uniform('u_dtMs'), options.dtMs)
       gl.disable(gl.BLEND)
       gl.drawArrays(gl.TRIANGLES, 0, 6)

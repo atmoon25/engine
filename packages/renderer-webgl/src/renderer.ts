@@ -533,6 +533,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       wetEvaporate.draw({
         wetMap: entry.wetMap,
         dryingRate: params.dryingRate,
+        edgeDarkening: params.edgeDarkening,
+        texelSize,
         dtMs,
       })
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, entry.pigmentBFbo.handle)
