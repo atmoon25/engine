@@ -16,7 +16,6 @@ import { createCompositeProgram, type CompositeProgram } from './programs/compos
 import { createPresentProgram, type PresentProgram } from './programs/present-program.js'
 import { createWetDepositProgram, type WetDepositProgram } from './programs/wet-deposit-program.js'
 import { createKmCompositeProgram, type KmCompositeProgram } from './programs/km-composite-program.js'
-import { createWetEdgeDarkenProgram, type WetEdgeDarkenProgram } from './programs/wet-edge-darken-program.js'
 import { createWetSeedProgram, type WetSeedProgram } from './programs/wet-seed-program.js'
 import { createWetDiffuseProgram, type WetDiffuseProgram } from './programs/wet-diffuse-program.js'
 import { createWetEvaporateProgram, type WetEvaporateProgram } from './programs/wet-evaporate-program.js'
@@ -99,7 +98,6 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   let wetSim: WetSimStore | null = null
   let wetDeposit: WetDepositProgram | null = null
   let kmComposite: KmCompositeProgram | null = null
-  let wetEdgeDarken: WetEdgeDarkenProgram | null = null
   let wetSeed: WetSeedProgram | null = null
   let wetDiffuse: WetDiffuseProgram | null = null
   let wetEvaporate: WetEvaporateProgram | null = null
@@ -156,7 +154,6 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     present = createPresentProgram(gl)
     wetDeposit = createWetDepositProgram(gl)
     kmComposite = createKmCompositeProgram(gl)
-    wetEdgeDarken = createWetEdgeDarkenProgram(gl)
     wetSeed = createWetSeedProgram(gl)
     wetDiffuse = createWetDiffuseProgram(gl)
     wetEvaporate = createWetEvaporateProgram(gl)
@@ -186,7 +183,6 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       present = createPresentProgram(gl)
       wetDeposit = createWetDepositProgram(gl)
       kmComposite = createKmCompositeProgram(gl)
-      wetEdgeDarken = createWetEdgeDarkenProgram(gl)
       wetSeed = createWetSeedProgram(gl)
       wetDiffuse = createWetDiffuseProgram(gl)
       wetEvaporate = createWetEvaporateProgram(gl)
@@ -203,7 +199,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         // the lost context silently ignores them and could surface errors on
         // some drivers.
         stamp = null; composite = null; present = null
-        wetDeposit = null; kmComposite = null; wetEdgeDarken = null
+        wetDeposit = null; kmComposite = null
         wetSeed = null; wetDiffuse = null; wetEvaporate = null
         wetCapillary = null; wetAdvect = null
         layers = null; active = null; scratch = null; brushTextures = null
@@ -222,7 +218,6 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       present?.dispose(); present = null
       wetDeposit?.dispose(); wetDeposit = null
       kmComposite?.dispose(); kmComposite = null
-      wetEdgeDarken?.dispose(); wetEdgeDarken = null
       wetSeed?.dispose(); wetSeed = null
       wetDiffuse?.dispose(); wetDiffuse = null
       wetEvaporate?.dispose(); wetEvaporate = null
@@ -538,6 +533,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       wetEvaporate.draw({
         wetMap: entry.wetMap,
         dryingRate: params.dryingRate,
+        edgeDarkening: params.edgeDarkening,
+        texelSize,
         dtMs,
       })
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, entry.pigmentBFbo.handle)
@@ -549,50 +546,6 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       )
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
-    },
-
-    applyWetEdgeDarken(
-      layerId: LayerId,
-      params: ResolvedWatercolorParams,
-      bounds?: { x: number; y: number; width: number; height: number },
-    ) {
-      if (!gl || !wetSim || !wetEdgeDarken) return
-      const entry = wetSim.get(layerId)
-      if (!entry) return
-      // Ping-pong: render into pigmentB sampling pigmentA. Copy prior
-      // contents first — we need pigmentB to mirror pigmentA outside the
-      // stroke's dirty rect so the post-swap pigmentA keeps everything
-      // outside the stroke intact. Use the K-M compositor's blit? No, we
-      // need pigmentA→pigmentB as a float-to-float passthrough. Simpler:
-      // let the scissor rect gate the write, and prime pigmentB with a full
-      // blit of pigmentA first via the edge-darken shader with edge=0.
-      entry.pigmentBFbo.bind()
-      gl.viewport(0, 0, entry.size.width, entry.size.height)
-      gl.disable(gl.SCISSOR_TEST)
-      // Full-surface copy with edge=0 (the shader noops at 0).
-      wetEdgeDarken.draw({
-        pigmentA: entry.pigmentA,
-        texelSize: { x: 1 / entry.size.width, y: 1 / entry.size.height },
-        edgeDarkening: 0,
-      })
-      // Now run the real edge-darken, scissored to the stroke's dirty rect
-      // so unrelated regions (previous strokes) aren't amplified cumulatively.
-      if (bounds && params.edgeDarkening > 0) {
-        // Doc-space is y-down but GL scissor is y-up; flip once here.
-        const x = Math.max(0, Math.floor(bounds.x))
-        const w = Math.max(1, Math.ceil(bounds.width))
-        const h = Math.max(1, Math.ceil(bounds.height))
-        const y = Math.max(0, entry.size.height - Math.ceil(bounds.y) - h)
-        gl.enable(gl.SCISSOR_TEST)
-        gl.scissor(x, y, w, h)
-        wetEdgeDarken.draw({
-          pigmentA: entry.pigmentA,
-          texelSize: { x: 1 / entry.size.width, y: 1 / entry.size.height },
-          edgeDarkening: params.edgeDarkening,
-        })
-        gl.disable(gl.SCISSOR_TEST)
-      }
-      wetSim.swapPigment(layerId)
     },
 
     bakeDryWetLayer(layerId: LayerId) {

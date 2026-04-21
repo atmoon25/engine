@@ -19,7 +19,7 @@ export type WetSimEntry = {
   /**
    * Active pigment texture — read by the K-M compositor and written by the
    * deposit program. `pigmentB` is a ping-pong partner used by the
-   * edge-darken post-pass and Phase 3's advect/diffuse passes.
+   * simulation passes (advect/diffuse/capillary integration).
    */
   pigmentA: Texture2D
   pigmentAFbo: GLFramebuffer
@@ -155,7 +155,7 @@ export class WetSimStore {
 
   /**
    * Ping-pong swap: pigmentA ↔ pigmentB. Used by post-stamp passes
-   * (edge-darken, Phase 3 advect/diffuse) that render into pigmentB reading
+   * (Phase 3 advect/diffuse) that render into pigmentB reading
    * pigmentA, then swap so the next read samples the updated texture.
    */
   swapPigment(layerId: LayerId): void {
