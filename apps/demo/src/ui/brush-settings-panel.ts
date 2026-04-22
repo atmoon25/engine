@@ -630,7 +630,7 @@ export const wireBrushSettingsPanel = (deps: {
   const stampGroup = (): HTMLElement => {
     const g = sectionGroup('Stamp', 'stamp')
     g.appendChild(sliderRow(
-      'Size', workingDef!.stamp.size, 1, 100, 1,
+      'Size', workingDef!.stamp.size, 1, 200, 1,
       v => mutate(d => ({ ...d, stamp: { ...d.stamp, size: v } })),
       v => `${Math.round(v)}px`,
       'Diameter of each stamp in pixels. The master "how thick is the stroke" knob.',
