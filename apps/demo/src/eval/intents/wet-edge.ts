@@ -14,8 +14,13 @@ export const WET_EDGE_INTENTS: readonly EvalIntent[] = [
     signals: [
       { kind: 'coverage', min: 0.15 },
       // Edge darkening raises interior luminance variance (ring of dark
-      // at the silhouette). This is subtle — loose tau.
-      { kind: 'monotonic', axis: 'luminanceStdDev', direction: 'increasing', minTau: 0.25 },
+      // at the silhouette), but the response is non-monotonic: a
+      // strong edgeDarkening (0.75+) dries the rim so fast the
+      // evaporate gate collapses and diffusion homogenises the
+      // interior again. Peak stddev lands around edgeDarkening=0.5,
+      // so we check distinct-from tile 0 (no edge) vs tile 2 (peak)
+      // rather than demanding a monotone rise across the whole sweep.
+      { kind: 'distinct-from', a: 0, b: 2, axis: 'luminanceStdDev', minDelta: 0.004 },
     ],
     visualReview: [
       'Does the stroke develop a visibly darker rim as the setting increases?',

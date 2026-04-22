@@ -40,7 +40,21 @@ export const WET_DRYING_INTENTS: readonly EvalIntent[] = [
     fixed: ['pigmentLoad', 'flow', 'wetness', 'tickCount'],
     sweepValues: [1.0, 0.5, 0.2, 0.08, 0.02],
     signals: [
-      { kind: 'monotonic', axis: 'coverage', direction: 'increasing', minTau: 0.2 },
+      // Coverage was the original signal axis here, but at any
+      // drying-rate in the sweep the diffuseRate * wetness term in the
+      // diffusion shader saturates at the 0.5 cap for the first 15+
+      // ticks, so the pigment footprint reaches its maximum spread
+      // well before the tick budget expires regardless of how fast
+      // drying is running. Coverage lands at ~0.284 for every tile,
+      // and a coverage-monotonic check can't tell them apart.
+      //
+      // Interior stddev *does* respond to the rate: faster drying
+      // locks pigment closer to its deposit pattern (low stddev),
+      // slower drying lets diffusion keep smearing it (higher stddev
+      // until the interior fully homogenises). We use stddev as the
+      // distinguishing axis instead, comparing the fastest tile
+      // against the slowest.
+      { kind: 'distinct-from', a: 0, b: 4, axis: 'luminanceStdDev', minDelta: 0.008 },
       { kind: 'coverage', min: 0.1 },
     ],
     visualReview: [

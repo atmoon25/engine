@@ -14,7 +14,7 @@ import type {
   DrawingRenderer,
   LayerId,
 } from '@drawtopia/engine-core'
-import { WATERCOLOR_DEFAULTS } from '@drawtopia/engine-core'
+import { resolveWatercolorParams } from '@drawtopia/engine-core'
 import {
   clone,
   drawStrokeInCell,
@@ -145,19 +145,25 @@ export const renderScenario = (args: RenderScenarioArgs): RenderScenarioResult =
       && renderer.tickWetSimulation
       && renderer.bakeDryWetLayer
     ) {
-      const matParams = (variant.material?.params ?? {}) as Record<string, unknown>
-      const num = (key: string, fb: number): number => {
-        const v = matParams[key]
-        return typeof v === 'number' && Number.isFinite(v) ? v : fb
-      }
-      const params = {
-        ...WATERCOLOR_DEFAULTS,
-        bleed: num('bleed', WATERCOLOR_DEFAULTS.bleed),
-        dryingRate: num('dryingRate', WATERCOLOR_DEFAULTS.dryingRate),
-        capillaryRadius: num('capillaryRadius', WATERCOLOR_DEFAULTS.capillaryRadius),
-        wetness: num('wetness', WATERCOLOR_DEFAULTS.wetness),
-        flow: num('flow', WATERCOLOR_DEFAULTS.flow),
-      }
+      // Resolve the FULL numeric watercolor param bag from the variant's
+      // material params. An earlier version enumerated a hand-picked
+      // subset (bleed, dryingRate, capillaryRadius, wetness, flow) and
+      // silently dropped everything else back to WATERCOLOR_DEFAULTS, so
+      // any sweep of a per-tick param not in that list (edgeDarkening,
+      // backrunStrength, paperScale, cellMode, ...) fed the shader the
+      // same default value on every tile and the output was byte-
+      // identical across the whole row.
+      //
+      // paperId / paperScale / absorbency / initialWetness are
+      // layer-exclusive in resolveWatercolorParams and so only land via
+      // the layer-scope arg. We pass `undefined` there on purpose — the
+      // eval's real render path uses the layer's own materialParams for
+      // these fields (the layer seeds cold-press-140), and the tick loop
+      // must use the same values the deposit did. Passing the brush bag
+      // as the layer arg would make ticks pick up brush-specified paperId
+      // while deposit still uses the layer's cold-press, producing
+      // incoherent capillary flow over a mismatched deposit.
+      const params = resolveWatercolorParams(variant.material?.params, undefined)
       const ticks = scaleTickCount(tile.tickCount, !!fast)
       for (let t = 0; t < ticks; t++) {
         renderer.tickWetSimulation(wetLayerId, 16, params)

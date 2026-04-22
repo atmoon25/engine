@@ -34,9 +34,14 @@ export const WET_FLOW_INTENTS: readonly EvalIntent[] = [
     sweepValues: [0.00, 0.25, 0.50, 0.75, 1.00],
     signals: [
       { kind: 'coverage', min: 0.15 },
-      // Backrun redistributes pigment; the variance in the interior
-      // luminance should trend up as blooms form.
-      { kind: 'monotonic', axis: 'luminanceStdDev', direction: 'increasing', minTau: 0.3 },
+      // Backrun redistributes pigment and raises interior variance,
+      // but the response peaks in the middle of the sweep and drops
+      // again at backrunStrength=1.0 — once the inward velocity is
+      // strong enough, pigment concentrates into the still-wet
+      // centre and re-homogenises the interior. Peak stddev is at
+      // backrunStrength=0.5, so we check distinct-from 0 (no backrun)
+      // vs tile 2 (peak bloom) instead of requiring a monotone rise.
+      { kind: 'distinct-from', a: 0, b: 2, axis: 'luminanceStdDev', minDelta: 0.008 },
     ],
     visualReview: [
       'Does the rightmost tile show an obvious backrun / bloom pattern?',
