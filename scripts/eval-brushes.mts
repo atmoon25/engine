@@ -194,14 +194,16 @@ const main = async (): Promise<void> => {
       await mkdir(join(OUTDIR, 'screenshots'), { recursive: true })
       for (const r of report.results) {
         try {
-          await page.evaluate(async (id) => {
+          await page.evaluate(async ({ id, fast }) => {
             const handle = (window as unknown as {
-              __BRUSH_EVAL__: { run: (id: string) => Promise<unknown> }
+              __BRUSH_EVAL__: { run: (id: string, options?: { fast?: boolean }) => Promise<unknown> }
             }).__BRUSH_EVAL__
-            // Re-render the single scenario so the canvas matches the
-            // report row we're capturing.
-            await handle.run(id)
-          }, r.intentId)
+            // Re-render with the SAME run mode the report was generated
+            // under. Otherwise a fast-mode run would capture full-mode
+            // screenshots and the artefacts would disagree with the
+            // metrics + verdicts the reviewer is reading.
+            await handle.run(id, { fast })
+          }, { id: r.intentId, fast: FAST })
           // Wait one rAF for the renderer to present.
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
           const scenarioDir = join(OUTDIR, 'screenshots', r.intentId)

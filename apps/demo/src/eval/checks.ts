@@ -51,21 +51,35 @@ const fmt = (n: number): string => (Number.isFinite(n) ? n.toFixed(3) : String(n
  * Kendall's tau-b over the sweep axis. Produces a number in [-1, 1]; +1
  * means strictly increasing, -1 strictly decreasing. We tolerate noise:
  * `minTau = 0.6` (configurable per signal) rather than requiring 1.0.
+ *
+ * Tau-b (not tau-a) because many watercolor sweeps saturate: the engine
+ * produces a clean monotonic response up to some point and then repeats
+ * near-identical values. tau-a divides by the total pair count
+ * regardless of ties, which penalises plateaus and pushes otherwise-
+ * passing sweeps below threshold. tau-b subtracts the tie mass from the
+ * denominator so a non-decreasing plateau reads as tau = 1 rather than
+ * tau < 1.
  */
 const kendallTau = (values: readonly number[]): number => {
   const n = values.length
   if (n < 2) return 0
   let concordant = 0
   let discordant = 0
+  let tiedY = 0
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
       const d = values[j]! - values[i]!
       if (d > 0) concordant++
       else if (d < 0) discordant++
+      else tiedY++
     }
   }
+  // x is the tile index (unique), so tiedX = 0. Only y ties contribute
+  // to the tie correction.
   const total = (n * (n - 1)) / 2
-  return total === 0 ? 0 : (concordant - discordant) / total
+  const denom = Math.sqrt(total * (total - tiedY))
+  if (denom === 0) return 0
+  return (concordant - discordant) / denom
 }
 
 const checkMonotonic = (
