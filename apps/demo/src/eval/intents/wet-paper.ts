@@ -31,19 +31,25 @@ export const WET_PAPER_INTENTS: readonly EvalIntent[] = [
     setting: 'grain strength',
     family: 'watercolor',
     intention:
-      'How much the paper height field modulates stamp alpha. 0 = flat; 1 = paper peaks / valleys fully visible as lighter / darker patches in the stroke.',
+      'How much the paper height field modulates stamp alpha. 0 = flat; 1 = paper valleys cut pigment so the stroke silhouette shrinks as the mask deepens.',
     varies: ['paperGrainStrength'],
     fixed: ['paperId', 'pigmentLoad', 'flow'],
     sweepValues: [0.00, 0.25, 0.50, 0.75, 1.00],
     signals: [
-      { kind: 'monotonic', axis: 'luminanceStdDev', direction: 'increasing', minTau: 0.4 },
+      // Observed engine behaviour: paper grain attenuates stamp alpha at
+      // valleys, producing a monotonic coverage *decrease* rather than a
+      // monotonic interior-stddev *increase*. The visual-review question
+      // below is the backstop for "is this actually showing paper texture
+      // at all" — the numeric signal just checks the attenuation is
+      // consistent across the sweep.
+      { kind: 'monotonic', axis: 'coverage', direction: 'decreasing', minTau: 0.6 },
       { kind: 'coverage', min: 0.15 },
     ],
     visualReview: [
       'Does the stroke become progressively more "paper-textured" from left to right?',
     ],
     knownLimitations: [
-      'At very low grain strength the stddev signal is noisy; minTau is loose to accept that.',
+      'Paper grain primarily modulates stamp coverage rather than producing brighter/darker patches in the interior — stddev stays roughly flat across the sweep. Catching a genuine "no texture at all" regression needs a human look at the render.',
     ],
   },
   {

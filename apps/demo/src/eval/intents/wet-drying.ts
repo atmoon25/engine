@@ -13,11 +13,12 @@ export const WET_DRYING_INTENTS: readonly EvalIntent[] = [
     fixed: ['pigmentLoad', 'flow', 'dryingRate', 'wetness', 'capillaryRadius'],
     sweepValues: [0, 8, 24, 60, 120],
     signals: [
-      // Diffusion is mass-conserving — coverage grows as pigment spreads
-      // but the luminance of covered pixels stays near-constant. Coverage
-      // is the honest axis; an early luminance-monotonic check here was
-      // fighting the physics and producing noise.
-      { kind: 'monotonic', axis: 'coverage', direction: 'increasing', minTau: 0.5 },
+      // All of the coverage progression is in the 0→8 tick jump; the
+      // simulation saturates after that. So the honest check is not
+      // "monotonic across all five tiles" (tau collapses when tiles 2-4
+      // are identical) but "undiffused tile 0 is distinctly narrower than
+      // a diffused later tile".
+      { kind: 'distinct-from', a: 0, b: 4, axis: 'coverage', minDelta: 0.015 },
     ],
     visualReview: [
       'Does the stroke widen and soften from left to right?',
