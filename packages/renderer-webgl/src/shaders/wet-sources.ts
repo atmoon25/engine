@@ -251,17 +251,18 @@ void main() {
   if (wetness < 0.01 || u_diffuseRate < 0.001) { fragColor = c; return; }
 
   vec2 d = u_texelSize * max(u_capillaryRadius, 0.5);
-  // Use a high wetness cutoff so bilinear filtering at the wet/dry boundary
-  // does not treat mostly-dry texels as valid diffusion neighbours.
-  const float WET_EPS = 0.5;
+  // Soft wetness weighting at the wet/dry boundary avoids hard binary
+  // neighbourhood switches that read as fixed-size polygonal islands.
+  const float WET_START = 0.08;
+  const float WET_FULL = 0.55;
   vec4 l = texture(u_pigmentA, v_uv - vec2(d.x, 0.0));
   vec4 r = texture(u_pigmentA, v_uv + vec2(d.x, 0.0));
   vec4 u = texture(u_pigmentA, v_uv - vec2(0.0, d.y));
   vec4 dn = texture(u_pigmentA, v_uv + vec2(0.0, d.y));
-  float wl = step(WET_EPS, texture(u_wetMap, v_uv - vec2(d.x, 0.0)).g);
-  float wr = step(WET_EPS, texture(u_wetMap, v_uv + vec2(d.x, 0.0)).g);
-  float wu = step(WET_EPS, texture(u_wetMap, v_uv - vec2(0.0, d.y)).g);
-  float wd = step(WET_EPS, texture(u_wetMap, v_uv + vec2(0.0, d.y)).g);
+  float wl = smoothstep(WET_START, WET_FULL, texture(u_wetMap, v_uv - vec2(d.x, 0.0)).g);
+  float wr = smoothstep(WET_START, WET_FULL, texture(u_wetMap, v_uv + vec2(d.x, 0.0)).g);
+  float wu = smoothstep(WET_START, WET_FULL, texture(u_wetMap, v_uv - vec2(0.0, d.y)).g);
+  float wd = smoothstep(WET_START, WET_FULL, texture(u_wetMap, v_uv + vec2(0.0, d.y)).g);
   float wsum = wl + wr + wu + wd;
   vec4 avg = (wsum > 0.0) ? ((l * wl + r * wr + u * wu + dn * wd) / wsum) : c;
 
@@ -439,11 +440,17 @@ void main() {
   float wetR = sampleWetness(v_uv + vec2(d1.x, 0.0));
   float wetU = sampleWetness(v_uv - vec2(0.0, d1.y));
   float wetD = sampleWetness(v_uv + vec2(0.0, d1.y));
-  const float WET_WALL_EPS = 0.5;
-  if (wetL < WET_WALL_EPS && vNext.x < 0.0) vNext.x = 0.0;
-  if (wetR < WET_WALL_EPS && vNext.x > 0.0) vNext.x = 0.0;
-  if (wetU < WET_WALL_EPS && vNext.y < 0.0) vNext.y = 0.0;
-  if (wetD < WET_WALL_EPS && vNext.y > 0.0) vNext.y = 0.0;
+  const float WET_WALL_START = 0.08;
+  const float WET_WALL_FULL = 0.55;
+  // Damp (rather than hard-clamp) outgoing components toward dry neighbours.
+  float openL = smoothstep(WET_WALL_START, WET_WALL_FULL, wetL);
+  float openR = smoothstep(WET_WALL_START, WET_WALL_FULL, wetR);
+  float openU = smoothstep(WET_WALL_START, WET_WALL_FULL, wetU);
+  float openD = smoothstep(WET_WALL_START, WET_WALL_FULL, wetD);
+  if (vNext.x < 0.0) vNext.x *= openL;
+  if (vNext.x > 0.0) vNext.x *= openR;
+  if (vNext.y < 0.0) vNext.y *= openU;
+  if (vNext.y > 0.0) vNext.y *= openD;
 
   // Cap per-tick speed to 2 texels/tick so advect's bilinear sample stays
   // within stable territory. Beyond that the sim develops gridded
@@ -500,7 +507,8 @@ void main() {
   float dtScale = clamp(u_dtMs / 16.0, 0.1, 4.0);
   vec2 srcUv = v_uv - v * u_texelSize * dtScale;
   float srcWet = texture(u_wetMap, srcUv).g;
-  fragColor = srcWet < 0.5 ? c : texture(u_pigmentA, srcUv);
+  float wetBlend = smoothstep(0.08, 0.55, srcWet);
+  fragColor = mix(c, texture(u_pigmentA, srcUv), wetBlend);
 }
 `
 
