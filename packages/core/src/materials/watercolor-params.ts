@@ -27,6 +27,11 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   pigmentKS: 'generic',
   capillaryRadius: 1.5,
   surfaceTension: 0.7,
+  cellMode: 'natural',
+  cellThreshold: 0.5,
+  cellSoftness: 0.12,
+  cellScale: 1.0,
+  cellDepth: 1.0,
   absorbency: 0.5,
   paperId: 'cold-press-140',
   paperScale: 1.0,
@@ -63,7 +68,8 @@ export const resolveWatercolorParams = (
     'flow', 'wetness', 'pigmentLoad', 'pigmentDensity', 'dilution', 'bleed',
     'edgeDarkening', 'granulation', 'dryingRate', 'backrunStrength', 'rewetting',
     'pickup', 'depositRate', 'paperGrainStrength', 'paperTooth', 'pigmentStaining',
-    'capillaryRadius', 'surfaceTension',
+    'capillaryRadius', 'surfaceTension', 'cellThreshold', 'cellSoftness',
+    'cellScale', 'cellDepth',
   ]
 
   const out: Record<string, unknown> = { ...WATERCOLOR_DEFAULTS }
@@ -84,6 +90,8 @@ export const resolveWatercolorParams = (
   }
   const ks = pickString(b, 'pigmentKS') ?? pickString(l, 'pigmentKS')
   if (ks !== undefined) out.pigmentKS = ks
+  const cellMode = pickString(b, 'cellMode') ?? pickString(l, 'cellMode')
+  if (cellMode === 'natural' || cellMode === 'geometric') out.cellMode = cellMode
 
   return out as unknown as ResolvedWatercolorParams
 }

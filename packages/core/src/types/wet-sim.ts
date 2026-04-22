@@ -50,6 +50,23 @@ export type WatercolorParams = {
   readonly pigmentKS?: PigmentPresetId
   readonly capillaryRadius?: number
   readonly surfaceTension?: number
+  /**
+   * Wet/dry boundary shaping mode for the simulation neighborhood gates.
+   * - natural: smooth transitions at the drying edge
+   * - geometric: binary "cell" islands
+   */
+  readonly cellMode?: 'natural' | 'geometric'
+  /** Wetness threshold used by the cell gate. */
+  readonly cellThreshold?: number
+  /** Transition width around cellThreshold for natural mode. */
+  readonly cellSoftness?: number
+  /** Scales the neighbourhood sampling footprint (perceived cell size). */
+  readonly cellScale?: number
+  /**
+   * In geometric mode, how strongly the binary gate is enforced.
+   * 0 = mostly soft, 1 = hard-edged islands.
+   */
+  readonly cellDepth?: number
 }
 
 /**

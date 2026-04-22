@@ -464,6 +464,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       const paperTex = params.paperId && brushTextures
         ? brushTextures.get(params.paperId)
         : null
+      const cellMode = params.cellMode === 'geometric' ? 1 : 0
 
       // 1. Capillary: update the velocity field from paper-height gradient,
       //    wetness gradient, and damping. Reads velocityA + wetMap + paper,
@@ -487,6 +488,11 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           // a few texels per tick, diffusion handles the rest.
           capillaryGain: params.bleed * 0.7,
           backrunStrength: params.backrunStrength * 0.6,
+          cellMode,
+          cellThreshold: params.cellThreshold,
+          cellSoftness: params.cellSoftness,
+          cellScale: params.cellScale,
+          cellDepth: params.cellDepth,
           dtMs,
         })
         wetSim.swapVelocity(layerId)
@@ -502,6 +508,10 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
             velocity: entry.velocityA,
             wetMap: entry.wetMap,
             texelSize,
+            cellMode,
+            cellThreshold: params.cellThreshold,
+            cellSoftness: params.cellSoftness,
+            cellDepth: params.cellDepth,
             dtMs,
           })
           wetSim.swapPigment(layerId)
@@ -522,6 +532,11 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           texelSize,
           diffuseRate,
           capillaryRadius: params.capillaryRadius,
+          cellMode,
+          cellThreshold: params.cellThreshold,
+          cellSoftness: params.cellSoftness,
+          cellScale: params.cellScale,
+          cellDepth: params.cellDepth,
         })
         wetSim.swapPigment(layerId)
       }

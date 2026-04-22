@@ -241,6 +241,20 @@ uniform sampler2D u_wetMap;
 uniform vec2 u_texelSize;
 uniform float u_diffuseRate;   // 0..1, scales with resolved bleed
 uniform float u_capillaryRadius; // kernel radius in texels
+uniform float u_cellMode;      // 0 = natural, 1 = geometric
+uniform float u_cellThreshold; // wetness threshold
+uniform float u_cellSoftness;  // transition width
+uniform float u_cellScale;     // neighbourhood footprint scale
+uniform float u_cellDepth;     // geometric gate strength
+
+float cellWeight(float wetness) {
+  float t = clamp(u_cellThreshold, 0.0, 1.0);
+  float s = max(u_cellSoftness, 0.001);
+  float soft = smoothstep(t - s, t + s, wetness);
+  // Geometric mode can still be artist-controlled via depth: 0 soft, 1 hard.
+  float hard = mix(1.0, step(t, wetness), clamp(u_cellDepth, 0.0, 1.0));
+  return mix(soft, hard, step(0.5, u_cellMode));
+}
 
 void main() {
   vec4 c = texture(u_pigmentA, v_uv);
@@ -250,18 +264,15 @@ void main() {
   // (losing the silhouette) so we keep it off until water is present.
   if (wetness < 0.01 || u_diffuseRate < 0.001) { fragColor = c; return; }
 
-  vec2 d = u_texelSize * max(u_capillaryRadius, 0.5);
-  // Use a high wetness cutoff so bilinear filtering at the wet/dry boundary
-  // does not treat mostly-dry texels as valid diffusion neighbours.
-  const float WET_EPS = 0.5;
+  vec2 d = u_texelSize * max(u_capillaryRadius * max(u_cellScale, 0.25), 0.5);
   vec4 l = texture(u_pigmentA, v_uv - vec2(d.x, 0.0));
   vec4 r = texture(u_pigmentA, v_uv + vec2(d.x, 0.0));
   vec4 u = texture(u_pigmentA, v_uv - vec2(0.0, d.y));
   vec4 dn = texture(u_pigmentA, v_uv + vec2(0.0, d.y));
-  float wl = step(WET_EPS, texture(u_wetMap, v_uv - vec2(d.x, 0.0)).g);
-  float wr = step(WET_EPS, texture(u_wetMap, v_uv + vec2(d.x, 0.0)).g);
-  float wu = step(WET_EPS, texture(u_wetMap, v_uv - vec2(0.0, d.y)).g);
-  float wd = step(WET_EPS, texture(u_wetMap, v_uv + vec2(0.0, d.y)).g);
+  float wl = cellWeight(texture(u_wetMap, v_uv - vec2(d.x, 0.0)).g);
+  float wr = cellWeight(texture(u_wetMap, v_uv + vec2(d.x, 0.0)).g);
+  float wu = cellWeight(texture(u_wetMap, v_uv - vec2(0.0, d.y)).g);
+  float wd = cellWeight(texture(u_wetMap, v_uv + vec2(0.0, d.y)).g);
   float wsum = wl + wr + wu + wd;
   vec4 avg = (wsum > 0.0) ? ((l * wl + r * wr + u * wu + dn * wd) / wsum) : c;
 
@@ -377,6 +388,11 @@ uniform float u_paperScale;
 uniform float u_damping;             // 0..1 momentum decay per tick
 uniform float u_capillaryGain;       // scales paper-gradient flow
 uniform float u_backrunStrength;     // scales wetness-gradient backrun
+uniform float u_cellMode;            // 0 = natural, 1 = geometric
+uniform float u_cellThreshold;       // wetness threshold
+uniform float u_cellSoftness;        // transition width
+uniform float u_cellScale;           // gradient footprint scale
+uniform float u_cellDepth;           // geometric gate strength
 uniform float u_dtMs;
 
 const float PAPER_PITCH_PX = 256.0;
@@ -387,6 +403,14 @@ vec2 sampleVel(vec2 uv) {
 
 float sampleWetness(vec2 uv) {
   return texture(u_wetMap, uv).g;
+}
+
+float cellWeight(float wetness) {
+  float t = clamp(u_cellThreshold, 0.0, 1.0);
+  float s = max(u_cellSoftness, 0.001);
+  float soft = smoothstep(t - s, t + s, wetness);
+  float hard = mix(1.0, step(t, wetness), clamp(u_cellDepth, 0.0, 1.0));
+  return mix(soft, hard, step(0.5, u_cellMode));
 }
 
 float samplePaper(vec2 uv) {
@@ -409,7 +433,7 @@ void main() {
 
   // Gradient of paper height (central differences over a 3-texel span so
   // sub-paper-tile variation registers without tiny per-pixel noise).
-  vec2 d3 = u_texelSize * 3.0;
+  vec2 d3 = u_texelSize * (3.0 * max(u_cellScale, 0.25));
   float hL = samplePaper(v_uv - vec2(d3.x, 0.0));
   float hR = samplePaper(v_uv + vec2(d3.x, 0.0));
   float hU = samplePaper(v_uv - vec2(0.0, d3.y));
@@ -439,11 +463,15 @@ void main() {
   float wetR = sampleWetness(v_uv + vec2(d1.x, 0.0));
   float wetU = sampleWetness(v_uv - vec2(0.0, d1.y));
   float wetD = sampleWetness(v_uv + vec2(0.0, d1.y));
-  const float WET_WALL_EPS = 0.5;
-  if (wetL < WET_WALL_EPS && vNext.x < 0.0) vNext.x = 0.0;
-  if (wetR < WET_WALL_EPS && vNext.x > 0.0) vNext.x = 0.0;
-  if (wetU < WET_WALL_EPS && vNext.y < 0.0) vNext.y = 0.0;
-  if (wetD < WET_WALL_EPS && vNext.y > 0.0) vNext.y = 0.0;
+  // Damp (rather than hard-clamp) outgoing components toward dry neighbours.
+  float openL = cellWeight(wetL);
+  float openR = cellWeight(wetR);
+  float openU = cellWeight(wetU);
+  float openD = cellWeight(wetD);
+  if (vNext.x < 0.0) vNext.x *= openL;
+  if (vNext.x > 0.0) vNext.x *= openR;
+  if (vNext.y < 0.0) vNext.y *= openU;
+  if (vNext.y > 0.0) vNext.y *= openD;
 
   // Cap per-tick speed to 2 texels/tick so advect's bilinear sample stays
   // within stable territory. Beyond that the sim develops gridded
@@ -489,7 +517,19 @@ uniform sampler2D u_pigmentA;
 uniform sampler2D u_velocity;
 uniform sampler2D u_wetMap;
 uniform vec2 u_texelSize;
+uniform float u_cellMode;      // 0 = natural, 1 = geometric
+uniform float u_cellThreshold; // wetness threshold
+uniform float u_cellSoftness;  // transition width
+uniform float u_cellDepth;     // geometric gate strength
 uniform float u_dtMs;
+
+float cellWeight(float wetness) {
+  float t = clamp(u_cellThreshold, 0.0, 1.0);
+  float s = max(u_cellSoftness, 0.001);
+  float soft = smoothstep(t - s, t + s, wetness);
+  float hard = mix(1.0, step(t, wetness), clamp(u_cellDepth, 0.0, 1.0));
+  return mix(soft, hard, step(0.5, u_cellMode));
+}
 
 void main() {
   vec4 c = texture(u_pigmentA, v_uv);
@@ -500,7 +540,8 @@ void main() {
   float dtScale = clamp(u_dtMs / 16.0, 0.1, 4.0);
   vec2 srcUv = v_uv - v * u_texelSize * dtScale;
   float srcWet = texture(u_wetMap, srcUv).g;
-  fragColor = srcWet < 0.5 ? c : texture(u_pigmentA, srcUv);
+  float wetBlend = cellWeight(srcWet);
+  fragColor = mix(c, texture(u_pigmentA, srcUv), wetBlend);
 }
 `
 

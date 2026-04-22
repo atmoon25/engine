@@ -18,6 +18,11 @@ export type WetCapillaryOptions = {
   readonly damping: number
   readonly capillaryGain: number
   readonly backrunStrength: number
+  readonly cellMode: number
+  readonly cellThreshold: number
+  readonly cellSoftness: number
+  readonly cellScale: number
+  readonly cellDepth: number
   readonly dtMs: number
 }
 
@@ -58,6 +63,11 @@ export const createWetCapillaryProgram = (gl: WebGL2RenderingContext): WetCapill
       gl.uniform1f(program.uniform('u_damping'), options.damping)
       gl.uniform1f(program.uniform('u_capillaryGain'), options.capillaryGain)
       gl.uniform1f(program.uniform('u_backrunStrength'), options.backrunStrength)
+      gl.uniform1f(program.uniform('u_cellMode'), options.cellMode)
+      gl.uniform1f(program.uniform('u_cellThreshold'), options.cellThreshold)
+      gl.uniform1f(program.uniform('u_cellSoftness'), options.cellSoftness)
+      gl.uniform1f(program.uniform('u_cellScale'), options.cellScale)
+      gl.uniform1f(program.uniform('u_cellDepth'), options.cellDepth)
       gl.uniform1f(program.uniform('u_dtMs'), options.dtMs)
       gl.disable(gl.BLEND)
       gl.drawArrays(gl.TRIANGLES, 0, 6)
