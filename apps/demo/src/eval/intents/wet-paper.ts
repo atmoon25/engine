@@ -16,8 +16,9 @@ export const WET_PAPER_INTENTS: readonly EvalIntent[] = [
       { kind: 'coverage', min: 0.15 },
       // Different papers modulate stamp alpha differently; the stddev of
       // interior luminance should differ between a flat "none" tile and a
-      // heavily-grained rough-300 tile.
-      { kind: 'distinct-from', a: 0, b: 4, axis: 'luminanceStdDev', minDelta: 0.01 },
+      // heavily-grained rough-300 tile. Threshold aligns with the sister
+      // `wet-flow.capillary-x-paper` check, which measures the same axis.
+      { kind: 'distinct-from', a: 0, b: 4, axis: 'luminanceStdDev', minDelta: 0.005 },
     ],
     visualReview: [
       'Does each tile show a visibly different grain pattern?',

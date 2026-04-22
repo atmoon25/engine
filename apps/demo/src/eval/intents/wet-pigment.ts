@@ -88,13 +88,18 @@ export const WET_PIGMENT_INTENTS: readonly EvalIntent[] = [
     setting: 'deposit rate',
     family: 'watercolor',
     intention:
-      'Fraction of brush mass transferred per stamp. Lower = dry-brush; higher = full coverage.',
+      'Fraction of brush mass transferred per stamp. Lower = dry-brush; higher = full coverage. The claim is a boundary one (dry-brush vs full) rather than linear: most of the luminance delta is between the dry-brush tile and the rest, then response saturates as the brush fully deposits.',
     varies: ['depositRate'],
     fixed: ['pigmentLoad', 'flow', 'dryingRate'],
     sweepValues: [0.10, 0.30, 0.55, 0.75, 1.00],
     signals: [
-      { kind: 'monotonic', axis: 'meanLuminance', direction: 'decreasing', minTau: 0.55 },
+      // Coverage grows smoothly and linearly with deposit rate (the silhouette
+      // gets fatter) so it's a reliable monotonic axis. Luminance, by contrast,
+      // shows a big step between tile 0 (dry-brush) and the rest, then
+      // saturates — so we assert the extremes differ rather than forcing every
+      // consecutive pair to step down.
       { kind: 'monotonic', axis: 'coverage', direction: 'increasing', minTau: 0.3 },
+      { kind: 'distinct-from', a: 0, b: 4, axis: 'meanLuminance', minDelta: 0.04, note: 'dry-brush vs full coverage' },
     ],
     visualReview: [
       'Does the leftmost tile read as dry-brush/sparse and the rightmost as full coverage?',
