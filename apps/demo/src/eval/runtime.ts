@@ -170,8 +170,23 @@ export const createEvalRuntime = (deps: RuntimeDeps): EvalRuntime => {
     return b
   }
 
+  // Drains any in-flight wet-sim ticks / requestRender callbacks before the
+  // next scenario runs. Without this, async work from the previous scenario
+  // (diffusion ticks, deposits, bake blits) keeps firing into the fresh
+  // layer state and pollutes the next tile's measurements. Four animation
+  // frames is empirically enough to let the onTick pump go quiet between
+  // scenarios on swiftshader — it's fast (<70ms total) and eliminates most
+  // of the run-to-run variance we see otherwise.
+  const drainAsyncWork = async (): Promise<void> => {
+    for (let i = 0; i < 4; i++) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    }
+  }
+
   const runOne = async (intent: EvalIntent, fast: boolean): Promise<ScenarioResult> => {
     const s = init()
+    // Let any residual wet-sim work from the previous scenario settle first.
+    await drainAsyncWork()
     // Visual-tests Row uses `name`; intent registry uses `setting`. They're
     // the same concept and the row/intent keys line up on that axis.
     const row = ROWS.find(r => `${r.section}::${r.name}` === intentKey(intent))

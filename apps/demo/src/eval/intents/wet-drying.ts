@@ -13,8 +13,11 @@ export const WET_DRYING_INTENTS: readonly EvalIntent[] = [
     fixed: ['pigmentLoad', 'flow', 'dryingRate', 'wetness', 'capillaryRadius'],
     sweepValues: [0, 8, 24, 60, 120],
     signals: [
+      // Diffusion is mass-conserving — coverage grows as pigment spreads
+      // but the luminance of covered pixels stays near-constant. Coverage
+      // is the honest axis; an early luminance-monotonic check here was
+      // fighting the physics and producing noise.
       { kind: 'monotonic', axis: 'coverage', direction: 'increasing', minTau: 0.5 },
-      { kind: 'monotonic', axis: 'meanLuminance', direction: 'increasing', minTau: 0.4 },
     ],
     visualReview: [
       'Does the stroke widen and soften from left to right?',
@@ -22,6 +25,7 @@ export const WET_DRYING_INTENTS: readonly EvalIntent[] = [
     ],
     knownLimitations: [
       'In fast mode tick counts are scaled down; progression compresses but direction should still hold.',
+      'Diffusion saturates quickly — most of the coverage change happens in the first ~8 ticks; the later tiles look similar to each other.',
     ],
   },
   {
