@@ -1044,11 +1044,20 @@ export const ROWS: readonly Row[] = [
       withWatercolorParam('paperGrainStrength', 0),
       withWatercolorParam('pigmentLoad', 0.3),
       withWatercolorParam('flow', 0.5)),
+    // The edgeDarkening param is consumed only by the wet-evaporate
+    // shader, which runs one pass per simulation tick. Without a
+    // non-zero tickCount the evaporate shader never fires and the
+    // param has no path to the baked output — sweeping 0→1 would
+    // produce byte-identical tiles regardless of how the rest of the
+    // pipeline is wired. 40 ticks at dryingRate=0.3 (default) gives
+    // the boundary-layer decay enough rounds to differentiate edge
+    // from interior wetness before the rim saturates.
     tiles: [0, 0.25, 0.5, 0.75, 1.0].map(v => ({
       label: v.toFixed(2),
       strokeColors: [{ r: 0.30, g: 0.45, b: 0.75, a: 1 }],
       targetLayerKind: 'material_raster' as const,
       mutate: withWatercolorParam('edgeDarkening', v),
+      tickCount: 40,
     })),
   },
   {
@@ -1932,20 +1941,22 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
           && renderer.tickWetSimulation
           && renderer.bakeDryWetLayer
         ) {
-          // Resolve the FULL watercolor param bag from the variant's material
-          // params. An earlier version enumerated a hand-picked subset
-          // (bleed, dryingRate, capillaryRadius, wetness, flow) and silently
-          // dropped everything else back to WATERCOLOR_DEFAULTS, so any
-          // sweep of a per-tick param not in that list (edgeDarkening,
-          // backrunStrength, paperScale, cellMode, ...) fed the shader the
-          // same default value on every tile and the output was byte-
-          // identical across the whole row. Pass the variant's params as
-          // both brush- and layer-scope so layer-exclusive fields (paperId,
-          // paperScale, absorbency, initialWetness) land too — the visual-
-          // tests grid has no separate layer-level config, so the variant
-          // bag is the single source of truth for these ticks.
-          const matBag = variant.material?.params
-          const params = resolveWatercolorParams(matBag, matBag)
+          // Resolve the FULL numeric watercolor param bag from the
+          // variant's material params. An earlier version enumerated a
+          // hand-picked subset (bleed, dryingRate, capillaryRadius,
+          // wetness, flow) and silently dropped everything else back to
+          // WATERCOLOR_DEFAULTS, so any sweep of a per-tick param not in
+          // that list (edgeDarkening, backrunStrength, paperScale,
+          // cellMode, ...) fed the shader the same default value on
+          // every tile and the output was byte-identical across the row.
+          //
+          // Pass `undefined` as the layer arg so layer-exclusive fields
+          // (paperId, paperScale, absorbency, initialWetness) keep the
+          // same defaults the real render path's deposit step used. The
+          // tick loop must stay consistent with deposit, and the engine
+          // resolves paperId from the layer's own materialParams — not
+          // from brush params.
+          const params = resolveWatercolorParams(variant.material?.params, undefined)
           for (let t = 0; t < (tile.tickCount ?? 0); t++) {
             renderer.tickWetSimulation(wetLayerId, 16, params)
           }

@@ -145,20 +145,25 @@ export const renderScenario = (args: RenderScenarioArgs): RenderScenarioResult =
       && renderer.tickWetSimulation
       && renderer.bakeDryWetLayer
     ) {
-      // Resolve the FULL watercolor param bag from the variant's material
-      // params. An earlier version enumerated a hand-picked subset
-      // (bleed, dryingRate, capillaryRadius, wetness, flow) and silently
-      // dropped everything else back to WATERCOLOR_DEFAULTS, so any sweep
-      // of a per-tick param not in that list (edgeDarkening,
+      // Resolve the FULL numeric watercolor param bag from the variant's
+      // material params. An earlier version enumerated a hand-picked
+      // subset (bleed, dryingRate, capillaryRadius, wetness, flow) and
+      // silently dropped everything else back to WATERCOLOR_DEFAULTS, so
+      // any sweep of a per-tick param not in that list (edgeDarkening,
       // backrunStrength, paperScale, cellMode, ...) fed the shader the
       // same default value on every tile and the output was byte-
-      // identical across the whole row. Pass the variant's params as both
-      // brush- and layer-scope so layer-exclusive fields (paperId,
-      // paperScale, absorbency, initialWetness) land too — the eval has
-      // no separate layer-level config, so the variant bag is the single
-      // source of truth for these ticks.
-      const matBag = variant.material?.params
-      const params = resolveWatercolorParams(matBag, matBag)
+      // identical across the whole row.
+      //
+      // paperId / paperScale / absorbency / initialWetness are
+      // layer-exclusive in resolveWatercolorParams and so only land via
+      // the layer-scope arg. We pass `undefined` there on purpose — the
+      // eval's real render path uses the layer's own materialParams for
+      // these fields (the layer seeds cold-press-140), and the tick loop
+      // must use the same values the deposit did. Passing the brush bag
+      // as the layer arg would make ticks pick up brush-specified paperId
+      // while deposit still uses the layer's cold-press, producing
+      // incoherent capillary flow over a mismatched deposit.
+      const params = resolveWatercolorParams(variant.material?.params, undefined)
       const ticks = scaleTickCount(tile.tickCount, !!fast)
       for (let t = 0; t < ticks; t++) {
         renderer.tickWetSimulation(wetLayerId, 16, params)

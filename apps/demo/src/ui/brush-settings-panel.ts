@@ -260,14 +260,15 @@ export const wireBrushSettingsPanel = (deps: {
     // deposit and time-dependent knobs (dryingRate, capillaryRadius,
     // backrunStrength, bleed, wetness) all look static.
     if (isWatercolor && previewRenderer.tickWetSimulation && previewRenderer.bakeDryWetLayer) {
-      // Resolve the FULL watercolor param bag. An earlier version
+      // Resolve the FULL numeric watercolor param bag. An earlier version
       // hand-picked a subset and silently defaulted everything else, so
       // per-tick params outside that list (edgeDarkening, backrunStrength,
-      // paperScale, ...) were invisible from the preview. Pass the same
-      // bag for brush- and layer-scope so layer-exclusive fields
-      // (paperId, paperScale, absorbency, initialWetness) propagate too.
-      const matBag = workingDef.material?.params
-      const params = resolveWatercolorParams(matBag, matBag)
+      // paperScale, ...) were invisible from the preview. Layer-exclusive
+      // fields (paperId, paperScale, absorbency, initialWetness) stay at
+      // WATERCOLOR_DEFAULTS so they match what the preview layer's
+      // materialParams seed during deposit — brush-specified paperId is
+      // resolved away by the engine, and ticks must track deposit.
+      const params = resolveWatercolorParams(workingDef.material?.params, undefined)
       // 20 ticks is enough to show backrun / diffusion character without
       // pushing the per-edit latency past ~100 ms on typical hardware.
       for (let t = 0; t < 20; t++) {
