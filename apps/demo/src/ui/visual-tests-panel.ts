@@ -10,13 +10,29 @@ import {
   type BrushTextureKind,
   type ColorRGBA,
   type LayerId,
-  type NormalizedInputSample,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { buildNoiseTexture } from '../brushes/noise-texture.js'
 import { DEFAULT_PAPER_ASSETS } from '../brushes/paper-textures.js'
 import { buildStarShape } from '../brushes/star-shape.js'
 import type { BrushWorkbench } from '../brushes/workbench.js'
+import {
+  clone,
+  COLS,
+  drawStrokeInCell,
+  makeDiag,
+  PADDING,
+  SECTION_HEADING_H,
+  TILE_H,
+  TILE_LABEL_H,
+  TILE_W,
+  type Cell,
+  type DiagCounters,
+  type Row,
+  type StrokePattern,
+  type Tile,
+  type TileMutation,
+} from '../eval/render-harness.js'
 
 /**
  * Visual test grid — every brush property swept across its range at once so a
@@ -27,82 +43,10 @@ import type { BrushWorkbench } from '../brushes/workbench.js'
  * Labels are DOM overlays so the renderer only has to paint strokes.
  */
 
-type StrokePattern =
-  | 'scurve'        // varying pressure, S-shaped path — reveals pressure dynamics
-  | 'straight'      // constant pressure, flat horizontal line — isolates other effects
-  | 'pressure-ramp' // constant path, pressure 0→1 — reveals pressure→size / pressure→opacity
-  | 'jagged'        // zigzag path — reveals smoothing mode / amount
-  | 'single-stamp'  // one big stamp centered — zoomed view of stamp geometry / texture
-
-type TileMutation = (base: BrushDefinition) => BrushDefinition
-
-type Tile = {
-  readonly label: string
-  readonly mutate: TileMutation
-  /** Overlay mode: draw an underlay stroke first so composite modes are visible. */
-  readonly underlay?: boolean
-  /**
-   * Per-stroke colors — when set (and length > 1), the tile draws one stroke
-   * per color, all overlapping in the same cell. Used to visualize pigment
-   * mixing (yellow + blue → green under K-M).
-   */
-  readonly strokeColors?: readonly ColorRGBA[]
-  /**
-   * Which layer to draw into. Defaults to the shared paint_raster layer;
-   * 'material_raster' routes the stroke into the wet-sim watercolor layer so
-   * the K-M deposit + compositor pipeline runs.
-   */
-  readonly targetLayerKind?: 'paint_raster' | 'material_raster'
-  /**
-   * Wet-sim ticks to run after the tile's stroke finishes, before drawing
-   * the next tile. Each tick advances diffusion + evaporation by a fixed
-   * 16ms dt. After the ticks, the K-M output is baked into the layer
-   * RGBA8 and the wet-sim state is cleared so the next tile starts fresh.
-   * Used by the drying-over-time row to capture the same stroke at
-   * t=0, t=5, t=15, ... ticks side by side.
-   */
-  readonly tickCount?: number
-  /**
-   * When the tile has multiple `strokeColors`, bake each stroke into the
-   * layer RGBA8 (and clear wet state) between strokes. Lets a tile
-   * demonstrate rewetting: stroke 0 deposits + dries, stroke 1 (with
-   * rewetting > 0) then samples the dry substrate and lifts pigment
-   * back into the wet simulation. Without this, strokes live in the
-   * same wet-sim state and the second stroke sees wet pigment via
-   * pickup instead of dry pigment via rewetting.
-   */
-  readonly bakeBetweenColors?: boolean
-}
-
-type Row = {
-  readonly section: string
-  readonly name: string
-  readonly tiles: readonly Tile[]
-  /** Stroke pattern used for every tile in this row. Defaults to 'scurve'. */
-  readonly stroke?: StrokePattern
-  /**
-   * Row-level brush adjustment applied to the base preset *before* the per-tile
-   * mutation. Used to force prerequisites (e.g. aspectRatio<1 so rotation is
-   * visible) or boost stamp size so stamp-level features are readable.
-   */
-  readonly override?: (d: BrushDefinition) => BrushDefinition
-  /**
-   * Number of parallel strokes rendered per tile. Defaults to 1. Useful for
-   * properties that only differ across multiple strokes — `texture.mapping`
-   * per-stroke vs per-stamp looks identical in a single stroke because the
-   * per-stroke seed offset is constant across stamps; two strokes side-by-side
-   * reveal the per-stroke seed varying between strokes. Each stroke is
-   * vertically offset inside the tile.
-   */
-  readonly strokesPerTile?: number
-}
-
-const TILE_W = 180
-const TILE_H = 90
-const TILE_LABEL_H = 22
-const SECTION_HEADING_H = 28
-const COLS = 5
-const PADDING = 8
+// Row / Tile / StrokePattern types and tile-grid constants now live in
+// `apps/demo/src/eval/render-harness.ts` — imported above. The evaluation
+// runtime uses the same primitives so both UIs drive strokes through one
+// code path.
 
 // ---- Row descriptions -------------------------------------------------------
 // Keyed by `${section}::${name}`. Rendered inline to the right of each row
@@ -114,7 +58,7 @@ const PADDING = 8
 // Keep each line short enough to read at a glance (~100 chars). If the
 // full answer needs more space, point to docs/ or a source file instead.
 
-const ROW_DESCRIPTIONS: ReadonlyMap<string, string> = new Map([
+export const ROW_DESCRIPTIONS: ReadonlyMap<string, string> = new Map([
   // ----- Watercolor K-M ---------------------------------------------------
   ['Watercolor K-M::single-pigment',
     'K-M pipeline proof. Y+B alpha-blend reads muddy grey; K-M reads green. Compare tile 4 vs 5.'],
@@ -273,7 +217,7 @@ const compose = (
 // Pigment preset ids correspond to entries in packages/core/src/materials/
 // pigment-presets.ts; 'custom-rgb' falls back to deriving K/S from the stroke's
 // sRGB color so per-stroke colors still read visually distinct.
-const asWatercolor = (pigmentKS: string) => (d: BrushDefinition): BrushDefinition => ({
+export const asWatercolor = (pigmentKS: string) => (d: BrushDefinition): BrushDefinition => ({
   ...d,
   // Firmer-than-soft stamp edge. 0.7 keeps an antialiased silhouette the
   // edge-darken pass can read while keeping interior overlap uniform.
@@ -315,7 +259,7 @@ const asWatercolor = (pigmentKS: string) => (d: BrushDefinition): BrushDefinitio
 // Row-level mutator that pokes one watercolor param key on top of an existing
 // `asWatercolor` base. Used to sweep single settings (edgeDarkening,
 // paperGrainStrength, …) across a row of tiles.
-const withWatercolorParam = (key: string, value: number | string) => (d: BrushDefinition): BrushDefinition => {
+export const withWatercolorParam = (key: string, value: number | string) => (d: BrushDefinition): BrushDefinition => {
   const current = (d.material?.params as Record<string, unknown> | undefined) ?? {}
   return {
     ...d,
@@ -332,7 +276,7 @@ const YELLOW: ColorRGBA = { r: 0.95, g: 0.82, b: 0.08, a: 1 }
 const BLUE: ColorRGBA = { r: 0.08, g: 0.22, b: 0.80, a: 1 }
 const RED: ColorRGBA = { r: 0.85, g: 0.10, b: 0.10, a: 1 }
 
-const ROWS: readonly Row[] = [
+export const ROWS: readonly Row[] = [
   // ----- Watercolor K-M (Phase 1 proof) -------------------------------------
   // These rows prove the Kubelka-Munk pigment deposit pipeline is live. Every
   // tile here targets the wet-sim `material_raster` layer; tiles with multiple
@@ -1705,8 +1649,7 @@ type WireDeps = {
 export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
   const { workbench, canvas, labels, basePresetSelect, replayButton, statusEl } = deps
 
-  type Diag = { ok: number; failRegister: number; failBegin: number; failAppend: number; failFinalize: number; errors: string[] }
-  const makeDiag = (): Diag => ({ ok: 0, failRegister: 0, failBegin: 0, failAppend: 0, failFinalize: 0, errors: [] })
+  type Diag = DiagCounters
   let diag: Diag = makeDiag()
   const reportDiag = (): void => {
     const totals = `ok=${diag.ok} reg=${diag.failRegister} begin=${diag.failBegin} append=${diag.failAppend} finalize=${diag.failFinalize}`
@@ -2076,175 +2019,6 @@ const computeGridDims = (): { readonly width: number; readonly height: number } 
 }
 
 // ---------------------------------------------------------------------------
-// Stroke synthesis & rendering helpers
-// ---------------------------------------------------------------------------
-
-type Cell = { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
-
-type DiagCounters = {
-  ok: number
-  failRegister: number
-  failBegin: number
-  failAppend: number
-  failFinalize: number
-  errors: string[]
-}
-
-const drawStrokeInCell = (args: {
-  engine: ReturnType<typeof createDrawingEngine>
-  layerId: LayerId
-  brush: BrushDefinition
-  brushIdOverride: string
-  cell: Cell
-  color: { r: number; g: number; b: number; a: number }
-  strokeShape: StrokePattern
-  thicknessScale?: number
-  diag: DiagCounters
-  tileTag: string
-}): void => {
-  const { engine, layerId, brush, brushIdOverride, cell, color, strokeShape, thicknessScale, diag, tileTag } = args
-  const record = (label: string, msg: string): void => {
-    if (diag.errors.length < 10) diag.errors.push(`${tileTag}:${label}:${msg}`)
-  }
-  const def: BrushDefinition = {
-    ...brush,
-    id: brushIdOverride,
-    stamp: thicknessScale
-      ? { ...brush.stamp, size: brush.stamp.size * thicknessScale }
-      : brush.stamp,
-  }
-  const reg = engine.registerBrush(def)
-  if (!reg.ok) {
-    diag.failRegister++
-    record('reg', reg.error.message)
-    return
-  }
-
-  const samples = sampleStroke(cell, strokeShape)
-  if (samples.length < 2) return
-  const begin = engine.beginStroke(
-    {
-      brushId: def.id,
-      color,
-      toolMode: 'draw',
-      layerId,
-    },
-    { kind: 'begin', sample: samples[0]! },
-  )
-  if (!begin.ok) {
-    diag.failBegin++
-    record('begin', begin.error.message)
-    return
-  }
-  const sid = begin.value.strokeId
-  const chunkSize = 6
-  let appendFailed = false
-  for (let i = 1; i < samples.length - 1; i += chunkSize) {
-    const end = Math.min(i + chunkSize, samples.length - 1)
-    const r = engine.appendInput(sid, { kind: 'move', samples: samples.slice(i, end) })
-    if (!r.ok) {
-      diag.failAppend++
-      record('append', r.error.message)
-      appendFailed = true
-      break
-    }
-  }
-  if (appendFailed) {
-    engine.cancelStroke(sid)
-    return
-  }
-  const last = samples[samples.length - 1]!
-  const fin = engine.finalizeStroke(sid, { kind: 'end', sample: last })
-  if (!fin.ok) {
-    diag.failFinalize++
-    record('finalize', fin.error.message)
-    return
-  }
-  diag.ok++
-}
-
-const sampleStroke = (cell: Cell, shape: StrokePattern): NormalizedInputSample[] => {
-  // Single-stamp: begin + end at the same center point. The stamp generator
-  // always emits the first sample's stamp regardless of spacing, so this
-  // produces exactly one stamp per tile — ideal for inspecting stamp shape,
-  // hardness falloff, or texture pattern at a zoomed scale.
-  if (shape === 'single-stamp') {
-    const cx = cell.x + cell.w / 2
-    const cy = cell.y + cell.h / 2
-    return [
-      makeSample('begin', cx, cy, 0, 0.8, 0),
-      makeSample('end', cx, cy, 16, 0.8, 0),
-    ]
-  }
-
-  const out: NormalizedInputSample[] = []
-  const N = 70
-  const padX = 16
-  const startX = cell.x + padX
-  const endX = cell.x + cell.w - padX
-  const midY = cell.y + cell.h / 2
-  const amplitude = cell.h / 2.8
-  for (let i = 0; i < N; i++) {
-    const t = i / (N - 1)
-    const x = startX + (endX - startX) * t
-    let y = midY
-    let pressure = 0.6
-    if (shape === 'scurve') {
-      y = midY + Math.sin(t * Math.PI * 2) * amplitude
-      pressure = 0.2 + Math.sin(t * Math.PI) * 0.8
-    } else if (shape === 'pressure-ramp') {
-      pressure = t
-    } else if (shape === 'jagged') {
-      // Triangle-wave zigzag with sharp corners every ~18% of the stroke.
-      // Deterministic (no RNG) so repeated renders differ only in smoothing.
-      // Longer wavelength + taller amplitude = visibly sharper corners, which
-      // makes smoothing.mode differences (none vs. ema vs. catmull) read.
-      const period = 0.18
-      const tri = Math.abs(((t / period) % 2) - 1) * 2 - 1 // −1..1 sawtooth→triangle
-      y = midY + tri * (amplitude * 0.8)
-      pressure = 0.75
-    } else {
-      // 'straight' — constant pressure flat line.
-      pressure = 0.75
-    }
-    const tiltX = (t - 0.5) * 2
-    out.push({
-      pointerId: 1,
-      pointerType: 'pen',
-      phase: i === 0 ? 'begin' : i === N - 1 ? 'end' : 'move',
-      x,
-      y,
-      timestamp: i * 12,
-      pressure,
-      tiltX,
-      tiltY: 0,
-      isPrimary: true,
-    })
-  }
-  return out
-}
-
-const makeSample = (
-  phase: 'begin' | 'move' | 'end',
-  x: number,
-  y: number,
-  timestamp: number,
-  pressure: number,
-  tiltX: number,
-): NormalizedInputSample => ({
-  pointerId: 1,
-  pointerType: 'pen',
-  phase,
-  x,
-  y,
-  timestamp,
-  pressure,
-  tiltX,
-  tiltY: 0,
-  isPrimary: true,
-})
-
-// ---------------------------------------------------------------------------
 // Brush-definition mutation helpers
 // ---------------------------------------------------------------------------
 
@@ -2340,4 +2114,3 @@ const defaultCurve = (
   }
 }
 
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))

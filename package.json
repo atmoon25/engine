@@ -12,7 +12,9 @@
     "demo": "pnpm --filter @drawtopia/engine-demo dev",
     "lint": "eslint \"packages/**/src/**/*.ts\" \"apps/**/src/**/*.ts\"",
     "typecheck": "pnpm -r run typecheck",
-    "capture:visual-tests": "node --experimental-strip-types scripts/capture-visual-tests.mts"
+    "capture:visual-tests": "node --experimental-strip-types scripts/capture-visual-tests.mts",
+    "eval:brushes": "node --experimental-strip-types scripts/eval-brushes.mts",
+    "eval:brushes:fast": "EVAL_FAST=1 node --experimental-strip-types scripts/eval-brushes.mts"
   },
   "devDependencies": {
     "playwright": "^1.59.1",

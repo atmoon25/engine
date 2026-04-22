@@ -39,13 +39,131 @@
       body > nav.tab-bar { grid-area: tabs; }
       body > header.toolbar { grid-area: toolbar; }
       body > main,
-      body > section#visual-tests { grid-area: content; }
+      body > section#visual-tests,
+      body > section#eval { grid-area: content; }
       body > footer.statusbar { grid-area: footer; }
 
-      /* Hide toolbar + canvas stage while on the tests tab, and vice versa. */
+      /* Hide toolbar + canvas stage while on the tests / eval tabs, and vice versa. */
       body.view-tests > header.toolbar { display: none; }
       body.view-tests > main { display: none; }
+      body.view-tests > section#eval { display: none; }
       body.view-canvas > section#visual-tests { display: none; }
+      body.view-canvas > section#eval { display: none; }
+      body.view-eval > header.toolbar { display: none; }
+      body.view-eval > main { display: none; }
+      body.view-eval > section#visual-tests { display: none; }
+
+      /* Brush Eval panel layout */
+      section#eval {
+        display: grid;
+        grid-template-columns: 280px 1fr;
+        gap: 0;
+        overflow: hidden;
+      }
+      .eval-sidebar {
+        border-right: 1px solid var(--border);
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      .eval-sidebar .eval-controls {
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        border-bottom: 1px solid var(--border);
+        font-size: 12px;
+      }
+      .eval-sidebar .eval-controls label {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        color: var(--text-muted);
+      }
+      .eval-sidebar #eval-scenario-list {
+        overflow-y: auto;
+        flex: 1 1 auto;
+        padding: 6px 0;
+      }
+      .eval-section-heading {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted);
+        padding: 8px 12px 2px 12px;
+      }
+      .eval-scenario {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        width: 100%;
+        background: transparent;
+        border: none;
+        text-align: left;
+        padding: 4px 12px;
+        font-family: inherit;
+        font-size: 12px;
+        color: var(--text);
+        cursor: pointer;
+      }
+      .eval-scenario:hover { background: var(--bg-elevated); }
+      .eval-scenario.is-selected { background: var(--bg-elevated); font-weight: 600; }
+      .eval-scenario-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .eval-verdict {
+        font-size: 10px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        padding: 1px 6px;
+        border-radius: 10px;
+        background: var(--bg-elevated);
+        color: var(--text-muted);
+      }
+      .eval-verdict-pass { background: #223; color: #7fd17f; }
+      .eval-verdict-partial { background: #332; color: #d0c26a; }
+      .eval-verdict-fail { background: #322; color: #e37676; }
+      .eval-verdict-unclear { background: var(--bg-elevated); color: var(--text-muted); }
+
+      .eval-main {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        overflow: hidden;
+      }
+      .eval-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--border);
+        font-size: 12px;
+      }
+      .eval-toolbar .spacer { flex: 1 1 auto; }
+      .eval-body {
+        overflow-y: auto;
+        padding: 12px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .eval-detail-heading { font-weight: 600; font-size: 14px; }
+      .eval-detail-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; font-size: 12px; color: var(--text-muted); }
+      #eval-sweep { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text-muted); }
+      #eval-canvas {
+        background: #fafafa;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        image-rendering: pixelated;
+      }
+      .eval-metrics-table { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; border-collapse: collapse; }
+      .eval-metrics-table th, .eval-metrics-table td { border: 1px solid var(--border); padding: 2px 6px; text-align: right; }
+      .eval-metrics-table th:nth-child(2), .eval-metrics-table td:nth-child(2) { text-align: left; }
+      .eval-checks { padding-left: 16px; font-size: 12px; }
+      .eval-check-ok { color: #7fb17f; }
+      .eval-check-miss { color: #e37676; }
+      .eval-subheading { font-weight: 600; margin-top: 6px; font-size: 12px; }
+      .eval-notes { color: var(--text-muted); font-size: 11px; }
 
       /* Top tab bar */
       nav.tab-bar {
@@ -793,6 +911,7 @@
     <nav class="tab-bar" role="tablist" aria-label="Demo views">
       <button class="tab" id="tab-canvas" role="tab" aria-selected="true" data-view="canvas">Canvas</button>
       <button class="tab" id="tab-tests" role="tab" aria-selected="false" data-view="tests">Visual tests</button>
+      <button class="tab" id="tab-eval" role="tab" aria-selected="false" data-view="eval">Brush Eval</button>
     </nav>
 
     <header class="toolbar">
@@ -892,6 +1011,52 @@
       <div class="vt-stage">
         <canvas id="visual-tests-canvas"></canvas>
         <div class="vt-labels" id="visual-tests-labels"></div>
+      </div>
+    </section>
+
+    <section id="eval" role="tabpanel" aria-labelledby="tab-eval">
+      <aside class="eval-sidebar">
+        <div class="eval-controls">
+          <label>Base preset
+            <select id="eval-base-preset" aria-label="Base preset"></select>
+          </label>
+          <label>Family filter
+            <select id="eval-family" aria-label="Family filter"></select>
+          </label>
+          <label style="flex-direction: row; align-items: center; gap: 6px;">
+            <input type="checkbox" id="eval-fast" />
+            <span>Fast mode (lower tick counts)</span>
+          </label>
+        </div>
+        <div id="eval-scenario-list" role="listbox" aria-label="Evaluation scenarios"></div>
+      </aside>
+      <div class="eval-main">
+        <div class="eval-toolbar">
+          <button class="btn" id="eval-run" type="button">Run scenario</button>
+          <button class="btn" id="eval-run-all" type="button">Run all</button>
+          <span class="spacer"></span>
+          <button class="btn" id="eval-download" type="button">Download report</button>
+          <button class="btn" id="eval-copy-json" type="button">Copy JSON</button>
+          <span id="eval-status" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--text-muted);margin-left:8px;"></span>
+        </div>
+        <div class="eval-body">
+          <div id="eval-intent">Select a scenario on the left to see its documented intention and run it.</div>
+          <div id="eval-sweep"></div>
+          <canvas id="eval-canvas"></canvas>
+          <div>
+            <span class="eval-subheading">Verdict: </span>
+            <span id="eval-verdict">—</span>
+          </div>
+          <div>
+            <div class="eval-subheading">Metrics</div>
+            <div id="eval-metrics"></div>
+          </div>
+          <div>
+            <div class="eval-subheading">Checks</div>
+            <div id="eval-checks"></div>
+          </div>
+          <div id="eval-visual-review"></div>
+        </div>
       </div>
     </section>
 
