@@ -3,7 +3,7 @@ import {
   createMaterialsModule,
   createWetSimulationModule,
   documentId,
-  WATERCOLOR_DEFAULTS,
+  resolveWatercolorParams,
   type BrushDefinition,
   type BrushDynamicsCurve,
   type BrushDynamicsSource,
@@ -260,24 +260,14 @@ export const wireBrushSettingsPanel = (deps: {
     // deposit and time-dependent knobs (dryingRate, capillaryRadius,
     // backrunStrength, bleed, wetness) all look static.
     if (isWatercolor && previewRenderer.tickWetSimulation && previewRenderer.bakeDryWetLayer) {
-      const bag = (workingDef.material?.params ?? {}) as Record<string, unknown>
-      const num = (k: string, fb: number): number => {
-        const v = bag[k]
-        return typeof v === 'number' && Number.isFinite(v) ? v : fb
-      }
-      const params = {
-        ...WATERCOLOR_DEFAULTS,
-        bleed: num('bleed', WATERCOLOR_DEFAULTS.bleed),
-        dryingRate: num('dryingRate', WATERCOLOR_DEFAULTS.dryingRate),
-        capillaryRadius: num('capillaryRadius', WATERCOLOR_DEFAULTS.capillaryRadius),
-        cellThreshold: num('cellThreshold', WATERCOLOR_DEFAULTS.cellThreshold),
-        cellSoftness: num('cellSoftness', WATERCOLOR_DEFAULTS.cellSoftness),
-        cellScale: num('cellScale', WATERCOLOR_DEFAULTS.cellScale),
-        cellDepth: num('cellDepth', WATERCOLOR_DEFAULTS.cellDepth),
-        cellMode: (bag.cellMode === 'geometric' ? 'geometric' : 'natural') as 'natural' | 'geometric',
-        wetness: num('wetness', WATERCOLOR_DEFAULTS.wetness),
-        flow: num('flow', WATERCOLOR_DEFAULTS.flow),
-      }
+      // Resolve the FULL watercolor param bag. An earlier version
+      // hand-picked a subset and silently defaulted everything else, so
+      // per-tick params outside that list (edgeDarkening, backrunStrength,
+      // paperScale, ...) were invisible from the preview. Pass the same
+      // bag for brush- and layer-scope so layer-exclusive fields
+      // (paperId, paperScale, absorbency, initialWetness) propagate too.
+      const matBag = workingDef.material?.params
+      const params = resolveWatercolorParams(matBag, matBag)
       // 20 ticks is enough to show backrun / diffusion character without
       // pushing the per-edit latency past ~100 ms on typical hardware.
       for (let t = 0; t < 20; t++) {

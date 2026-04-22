@@ -14,7 +14,7 @@ import type {
   DrawingRenderer,
   LayerId,
 } from '@drawtopia/engine-core'
-import { WATERCOLOR_DEFAULTS } from '@drawtopia/engine-core'
+import { resolveWatercolorParams } from '@drawtopia/engine-core'
 import {
   clone,
   drawStrokeInCell,
@@ -145,19 +145,20 @@ export const renderScenario = (args: RenderScenarioArgs): RenderScenarioResult =
       && renderer.tickWetSimulation
       && renderer.bakeDryWetLayer
     ) {
-      const matParams = (variant.material?.params ?? {}) as Record<string, unknown>
-      const num = (key: string, fb: number): number => {
-        const v = matParams[key]
-        return typeof v === 'number' && Number.isFinite(v) ? v : fb
-      }
-      const params = {
-        ...WATERCOLOR_DEFAULTS,
-        bleed: num('bleed', WATERCOLOR_DEFAULTS.bleed),
-        dryingRate: num('dryingRate', WATERCOLOR_DEFAULTS.dryingRate),
-        capillaryRadius: num('capillaryRadius', WATERCOLOR_DEFAULTS.capillaryRadius),
-        wetness: num('wetness', WATERCOLOR_DEFAULTS.wetness),
-        flow: num('flow', WATERCOLOR_DEFAULTS.flow),
-      }
+      // Resolve the FULL watercolor param bag from the variant's material
+      // params. An earlier version enumerated a hand-picked subset
+      // (bleed, dryingRate, capillaryRadius, wetness, flow) and silently
+      // dropped everything else back to WATERCOLOR_DEFAULTS, so any sweep
+      // of a per-tick param not in that list (edgeDarkening,
+      // backrunStrength, paperScale, cellMode, ...) fed the shader the
+      // same default value on every tile and the output was byte-
+      // identical across the whole row. Pass the variant's params as both
+      // brush- and layer-scope so layer-exclusive fields (paperId,
+      // paperScale, absorbency, initialWetness) land too — the eval has
+      // no separate layer-level config, so the variant bag is the single
+      // source of truth for these ticks.
+      const matBag = variant.material?.params
+      const params = resolveWatercolorParams(matBag, matBag)
       const ticks = scaleTickCount(tile.tickCount, !!fast)
       for (let t = 0; t < ticks; t++) {
         renderer.tickWetSimulation(wetLayerId, 16, params)
