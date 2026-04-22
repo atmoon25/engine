@@ -229,6 +229,23 @@ describe('web input adapter', () => {
     expect(after.some(c => c.kind === 'applyCameraIntent')).toBe(true)
   })
 
+  it('uses canvas-local coordinates for pinch zoom origin when canvas is offset in the page', () => {
+    const { canvas, engine } = setup()
+    canvas._rect.left = 120
+    canvas._rect.top = 80
+
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'touch', pointerId: 1, clientX: 140, clientY: 100, isPrimary: true }))
+    dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'touch', pointerId: 2, clientX: 180, clientY: 100, isPrimary: false }))
+    dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'touch', pointerId: 2, clientX: 200, clientY: 100, type: 'pointermove', isPrimary: false }))
+
+    const zoom = engine._calls.find(c => c.kind === 'applyCameraIntent' && c.intent.kind === 'zoom_by')
+    expect(zoom).toBeDefined()
+    if (zoom?.kind === 'applyCameraIntent' && zoom.intent.kind === 'zoom_by') {
+      expect(zoom.intent.origin.x).toBeCloseTo(50, 6)
+      expect(zoom.intent.origin.y).toBeCloseTo(20, 6)
+    }
+  })
+
   it('palm rejection blocks touches that the policy rejects', () => {
     const { canvas, engine } = setup()
     // Install a policy that rejects any touch unconditionally.

@@ -138,6 +138,10 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
   }
   const gesture = new TwoFingerGesture(gestureEmit)
   const wheel = new WheelGesture(gestureEmit)
+  const toCanvasCss = (clientX: number, clientY: number): { x: number; y: number } => {
+    const rect = canvas.getBoundingClientRect()
+    return { x: clientX - rect.left, y: clientY - rect.top }
+  }
 
   // Cancel any draw stroke in flight for a pointer id — used by both the
   // pen-preempts-touch path and the gesture-preempts-touch path below.
@@ -247,9 +251,13 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
         if (!activeStrokes.has(pid)) continue
         finalizeActiveDrawStroke(pid, pt, event.timeStamp)
         const last = lastClient.get(pid)
-        if (last) gesture.pointerDown(pid, last.x, last.y)
+        if (last) {
+          const local = toCanvasCss(last.x, last.y)
+          gesture.pointerDown(pid, local.x, local.y)
+        }
       }
-      gesture.pointerDown(event.pointerId, event.clientX, event.clientY)
+      const local = toCanvasCss(event.clientX, event.clientY)
+      gesture.pointerDown(event.pointerId, local.x, local.y)
       capturePointer(canvas, event.pointerId)
       return
     }
@@ -270,7 +278,8 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
   const onPointerMove = (event: PointerEvent) => {
     lastClient.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (gesture.activeCount() >= 1 && !activeStrokes.has(event.pointerId)) {
-      gesture.pointerMove(event.pointerId, event.clientX, event.clientY)
+      const local = toCanvasCss(event.clientX, event.clientY)
+      gesture.pointerMove(event.pointerId, local.x, local.y)
       return
     }
     if (!activeStrokes.has(event.pointerId)) return
