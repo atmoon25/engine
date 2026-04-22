@@ -20,6 +20,7 @@ import { wireColorPalette } from './ui/color-palette.js'
 import { wireCursorPreview } from './ui/cursor-preview.js'
 import { wireStatusBar } from './ui/status-bar.js'
 import { wireVisualTestsPanel } from './ui/visual-tests-panel.js'
+import { wireEvalPanel } from './ui/eval-panel.js'
 
 const stage = document.querySelector<HTMLCanvasElement>('#stage')
 const overlay = document.querySelector<HTMLCanvasElement>('#overlay')
@@ -220,23 +221,78 @@ const visualTests = wireVisualTestsPanel({
   statusEl: vtStatus,
 })
 
+// Brush Eval tab — isolated runtime that drives the intent registry + metrics
+// + check pipeline. Also exposes window.__BRUSH_EVAL__ for the CLI.
+const evalCanvas = document.getElementById('eval-canvas') as HTMLCanvasElement | null
+const evalBasePreset = document.getElementById('eval-base-preset') as HTMLSelectElement | null
+const evalFamily = document.getElementById('eval-family') as HTMLSelectElement | null
+const evalFast = document.getElementById('eval-fast') as HTMLInputElement | null
+const evalList = document.getElementById('eval-scenario-list') as HTMLElement | null
+const evalIntent = document.getElementById('eval-intent') as HTMLElement | null
+const evalSweep = document.getElementById('eval-sweep') as HTMLElement | null
+const evalVerdict = document.getElementById('eval-verdict') as HTMLElement | null
+const evalMetrics = document.getElementById('eval-metrics') as HTMLElement | null
+const evalChecks = document.getElementById('eval-checks') as HTMLElement | null
+const evalVisualReview = document.getElementById('eval-visual-review') as HTMLElement | null
+const evalRun = document.getElementById('eval-run') as HTMLButtonElement | null
+const evalRunAll = document.getElementById('eval-run-all') as HTMLButtonElement | null
+const evalDownload = document.getElementById('eval-download') as HTMLButtonElement | null
+const evalCopyJson = document.getElementById('eval-copy-json') as HTMLButtonElement | null
+const evalStatus = document.getElementById('eval-status') as HTMLElement | null
+if (
+  !evalCanvas || !evalBasePreset || !evalFamily || !evalFast || !evalList
+  || !evalIntent || !evalSweep || !evalVerdict || !evalMetrics || !evalChecks
+  || !evalVisualReview || !evalRun || !evalRunAll || !evalDownload
+  || !evalCopyJson || !evalStatus
+) {
+  throw new Error('eval: missing DOM elements')
+}
+const evalPanel = wireEvalPanel({
+  workbench,
+  canvas: evalCanvas,
+  basePresetSelect: evalBasePreset,
+  familySelect: evalFamily,
+  fastToggle: evalFast,
+  scenarioList: evalList,
+  intentEl: evalIntent,
+  sweepEl: evalSweep,
+  verdictEl: evalVerdict,
+  metricsEl: evalMetrics,
+  checksEl: evalChecks,
+  visualReviewEl: evalVisualReview,
+  runButton: evalRun,
+  runAllButton: evalRunAll,
+  downloadButton: evalDownload,
+  copyJsonButton: evalCopyJson,
+  statusEl: evalStatus,
+})
+
 // Tab switching — toggles the body class; the tests panel lazily renders the
 // first time it's opened (cheap no-op on subsequent opens if unchanged).
 let testsRenderedOnce = false
+let evalRenderedOnce = false
 const tabCanvas = document.getElementById('tab-canvas') as HTMLButtonElement | null
 const tabTests = document.getElementById('tab-tests') as HTMLButtonElement | null
-const setView = (view: 'canvas' | 'tests'): void => {
+const tabEval = document.getElementById('tab-eval') as HTMLButtonElement | null
+const setView = (view: 'canvas' | 'tests' | 'eval'): void => {
   document.body.classList.toggle('view-canvas', view === 'canvas')
   document.body.classList.toggle('view-tests', view === 'tests')
+  document.body.classList.toggle('view-eval', view === 'eval')
   tabCanvas?.setAttribute('aria-selected', view === 'canvas' ? 'true' : 'false')
   tabTests?.setAttribute('aria-selected', view === 'tests' ? 'true' : 'false')
+  tabEval?.setAttribute('aria-selected', view === 'eval' ? 'true' : 'false')
   if (view === 'tests' && !testsRenderedOnce) {
     testsRenderedOnce = true
     visualTests.refresh()
   }
+  if (view === 'eval' && !evalRenderedOnce) {
+    evalRenderedOnce = true
+    evalPanel.refresh()
+  }
 }
 tabCanvas?.addEventListener('click', () => setView('canvas'))
 tabTests?.addEventListener('click', () => setView('tests'))
+tabEval?.addEventListener('click', () => setView('eval'))
 
 const adapter = createWebInputAdapter({
   canvas: stage,
@@ -264,6 +320,7 @@ window.addEventListener('beforeunload', () => {
   cursorPreview.dispose()
   statusBar.dispose()
   visualTests.dispose()
+  evalPanel.dispose()
   adapter.dispose()
   engine.dispose()
 })

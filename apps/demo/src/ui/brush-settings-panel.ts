@@ -274,7 +274,7 @@ export const wireBrushSettingsPanel = (deps: {
         cellSoftness: num('cellSoftness', WATERCOLOR_DEFAULTS.cellSoftness),
         cellScale: num('cellScale', WATERCOLOR_DEFAULTS.cellScale),
         cellDepth: num('cellDepth', WATERCOLOR_DEFAULTS.cellDepth),
-        cellMode: (bag.cellMode === 'geometric' ? 'geometric' : 'natural'),
+        cellMode: (bag.cellMode === 'geometric' ? 'geometric' : 'natural') as 'natural' | 'geometric',
         wetness: num('wetness', WATERCOLOR_DEFAULTS.wetness),
         flow: num('flow', WATERCOLOR_DEFAULTS.flow),
       }
