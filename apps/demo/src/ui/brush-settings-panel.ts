@@ -172,8 +172,8 @@ export const wireBrushSettingsPanel = (deps: {
     previewEngine.setActiveLayer(previewPaintLayerId)
     previewEngine.registerBrushTexture('demo-noise', buildNoiseTexture())
     // Paper height-maps — the wet-deposit shader looks these up by paperId.
-    // Without these, paperGrainStrength / paperTooth / granulation all
-    // silently fall back to flat paper and the sliders do nothing.
+    // Without these, paperGrainStrength silently falls back to flat paper
+    // and the slider does nothing.
     for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
       previewEngine.registerBrushAsset({ ref, kind: 'texture', source: build() })
     }
@@ -955,25 +955,28 @@ export const wireBrushSettingsPanel = (deps: {
   const materialGroup = (): HTMLElement => {
     const g = sectionGroup('Watercolor', 'material')
 
-    // ---- Water -----------------------------------------------------------
-    g.appendChild(subHeader('Water'))
+    // Order mirrors how a painter thinks about a stroke: load the brush
+    // (water + pigment), let it hit the paper, watch it move, watch it dry.
+
+    // ---- Water on the brush ---------------------------------------------
+    g.appendChild(subHeader('Water on the brush'))
     g.appendChild(sliderRow(
-      'Flow (water per stamp)', matParam('flow', 0.7), 0, 1, 0.01,
+      'Flow', matParam('flow', 0.7), 0, 1, 0.01,
       v => mutate(setMatParam('flow', v)),
       v => v.toFixed(2),
-      'How much water each stamp drops on the paper. Low = dry-brush, fast dry. High = pooling, wider bleed halo.',
+      'How much water each stamp drops. Low feels like a thirsty dry-brush; high puts down a juicy puddle that will keep spreading.',
     ))
     g.appendChild(sliderRow(
-      'Wetness (paper moisture)', matParam('wetness', 0.8), 0, 1, 0.01,
+      'Wetness', matParam('wetness', 0.8), 0, 1, 0.01,
       v => mutate(setMatParam('wetness', v)),
       v => v.toFixed(2),
-      'How saturated the paper fibers get. Low = sharp stroke, no feathering. High = paper soaked, pigment keeps spreading.',
+      'How saturated the paper gets under the stroke. Low stays crisp and local; high keeps the paper wet so pigment drifts long after the stroke.',
     ))
     g.appendChild(sliderRow(
       'Dilution', matParam('dilution', 0.3), 0, 1, 0.01,
       v => mutate(setMatParam('dilution', v)),
       v => v.toFixed(2),
-      'Water-to-pigment ratio. Low = creamy saturated paint. High = watery wash, pale color.',
+      'Water-to-pigment ratio in the mix. Low is creamy, saturated paint; high is a pale, watery wash.',
     ))
 
     // ---- Pigment ---------------------------------------------------------
@@ -981,7 +984,7 @@ export const wireBrushSettingsPanel = (deps: {
     g.appendChild(selectRow(
       'Pigment preset', matString('pigmentKS', 'custom-rgb'),
       [
-        { value: 'custom-rgb', label: 'Custom (from color picker)' },
+        { value: 'custom-rgb', label: 'Custom (uses color picker)' },
         { value: 'generic', label: 'Generic' },
         { value: 'ultramarine', label: 'Ultramarine' },
         { value: 'burnt-sienna', label: 'Burnt Sienna' },
@@ -992,74 +995,71 @@ export const wireBrushSettingsPanel = (deps: {
         { value: 'titanium-white', label: 'Titanium White' },
       ],
       v => mutate(setMatParam('pigmentKS', v)),
-      'Which real pigment to simulate. "Custom" uses your picked color. Named presets (ultramarine, phthalo, etc.) OVERRIDE the picker with that pigment\'s hand-tuned K/S.',
+      'Which real pigment to simulate. "Custom" follows the color picker. Named presets (ultramarine, phthalo…) bring their own hand-tuned mixing behavior and override the picker.',
     ))
     g.appendChild(sliderRow(
       'Pigment load', matParam('pigmentLoad', 0.6), 0, 1, 0.01,
       v => mutate(setMatParam('pigmentLoad', v)),
       v => v.toFixed(2),
-      'How much color each stamp lays down. The main "amount of paint" knob. Low = pale tint. High = dense saturated stroke.',
+      'The main "amount of paint" knob — how much color each stamp carries. Low is a tint; high is a dense saturated stroke.',
     ))
     g.appendChild(sliderRow(
       'Pigment density', matParam('pigmentDensity', 1.0), 0.2, 3, 0.05,
       v => mutate(setMatParam('pigmentDensity', v)),
       v => v.toFixed(2),
-      'How opaque / stain-like the pigment is. Low = translucent (glazes beautifully). High = chalky, punchy.',
+      'How opaque the pigment is once it lands. Low glazes translucently over underpainting; high is chalky and punchy.',
     ))
     g.appendChild(sliderRow(
       'Deposit rate', matParam('depositRate', 0.6), 0, 1, 0.01,
       v => mutate(setMatParam('depositRate', v)),
       v => v.toFixed(2),
-      'Fraction of the brush\'s pigment that actually transfers per stamp. Low = skims / skates. High = dumps all its paint.',
+      'How readily the brush releases its paint. Low skates over the paper; high dumps everything it has on first contact.',
     ))
     g.appendChild(sliderRow(
-      'Pickup (from wet layer)', matParam('pickup', 0.2), 0, 1, 0.01,
+      'Pickup', matParam('pickup', 0.2), 0, 1, 0.01,
       v => mutate(setMatParam('pickup', v)),
       v => v.toFixed(2),
-      'How much of the existing wet pigment under each stamp the brush absorbs. 0 = clean overpaint. 1 = muddies into underlayer color.',
+      'How much still-wet pigment under the brush gets soaked back up. 0 paints cleanly over; 1 muddies into whatever is underneath.',
     ))
     g.appendChild(sliderRow(
-      'Staining (resists lift)', matParam('pigmentStaining', 0.4), 0, 1, 0.01,
+      'Staining', matParam('pigmentStaining', 0.4), 0, 1, 0.01,
       v => mutate(setMatParam('pigmentStaining', v)),
       v => v.toFixed(2),
-      'How strongly dried pigment resists being lifted by a wet brush. 0 = cobalt-like, lifts easily. 1 = phthalo-like, permanent stain.',
+      'How well dry pigment resists being lifted by a wet brush. 0 is cobalt-like (lifts easily); 1 is phthalo-like (permanent stain).',
     ))
 
     // ---- Paper -----------------------------------------------------------
     g.appendChild(subHeader('Paper'))
     g.appendChild(sliderRow(
-      'Paper grain strength', matParam('paperGrainStrength', 0.5), 0, 1, 0.01,
+      'Paper grain', matParam('paperGrainStrength', 0.5), 0, 1, 0.01,
       v => mutate(setMatParam('paperGrainStrength', v)),
       v => v.toFixed(2),
-      'How strongly paper peaks / valleys modulate stamp coverage. 0 = paper invisible. 1 = paper tooth dominates the stroke.',
-    ))
-    g.appendChild(sliderRow(
-      'Paper tooth', matParam('paperTooth', 0.4), 0, 1, 0.01,
-      v => mutate(setMatParam('paperTooth', v)),
-      v => v.toFixed(2),
-      'Bias for pigment settling into paper valleys. Works with grain strength to give the grainy rough-paper look. (Partially wired — full valley settlement lands in Phase 7.)',
+      'How much the paper\'s peaks and valleys show through the stroke. 0 looks like smooth hot-press; 1 is full rough-paper tooth.',
     ))
 
-    // ---- Movement --------------------------------------------------------
-    g.appendChild(subHeader('Movement'))
+    // ---- How it spreads --------------------------------------------------
+    g.appendChild(subHeader('How it spreads'))
     g.appendChild(sliderRow(
-      'Bleed (advection)', matParam('bleed', 0.5), 0, 1, 0.01,
+      'Bleed', matParam('bleed', 0.5), 0, 1, 0.01,
       v => mutate(setMatParam('bleed', v)),
       v => v.toFixed(2),
-      'How fast pigment travels through standing water per sim tick. Low = pigment stays put. High = visibly drifts across the stroke.',
+      'How fast pigment drifts through standing water. Low holds its shape; high visibly flows across the wet area.',
     ))
     g.appendChild(sliderRow(
-      'Capillary radius', matParam('capillaryRadius', 1.5), 0.5, 4, 0.05,
+      'Soft-edge width', matParam('capillaryRadius', 1.5), 0.5, 4, 0.05,
       v => mutate(setMatParam('capillaryRadius', v)),
       v => `${v.toFixed(2)}px`,
-      'Diffusion kernel reach in pixels — the "feather width" of the soft edge. Low = tight feather. High = broad fuzzy halo.',
+      'Feather width of the wet halo at the stroke\'s edge, in pixels. Low = tight edge; high = broad fuzzy halo.',
     ))
     g.appendChild(sliderRow(
       'Backrun strength', matParam('backrunStrength', 0.4), 0, 1, 0.01,
       v => mutate(setMatParam('backrunStrength', v)),
       v => v.toFixed(2),
-      'How hard water gets pushed back into drying areas, creating "cauliflower" blooms. Pair with slow drying for dramatic blooms.',
+      'How strongly water pushes back into drying zones to form cauliflower blooms. Combine with slow drying for dramatic blooms.',
     ))
+
+    // ---- Cell shaping (bloom structure) ---------------------------------
+    g.appendChild(subHeader('Bloom & cell shape'))
     g.appendChild(selectRow(
       'Cell mode', matString('cellMode', 'natural'),
       [
@@ -1067,71 +1067,57 @@ export const wireBrushSettingsPanel = (deps: {
         { value: 'geometric', label: 'Geometric (islands)' },
       ],
       v => mutate(setMatParam('cellMode', v)),
-      'Boundary gating style for drying cells. Natural blends wet edges; Geometric restores hard island-like groupings.',
+      'How hard the boundary is between wet and drying zones. Natural blends them; Geometric restores the classic hard-edged "islands" look.',
     ))
     g.appendChild(sliderRow(
       'Cell size', matParam('cellScale', 1.0), 0.5, 3, 0.05,
       v => mutate(setMatParam('cellScale', v)),
       v => `${v.toFixed(2)}x`,
-      'Scales the wet-neighborhood footprint used by diffusion/capillary passes. Higher values produce larger cell structures.',
+      'Size of the wet-cell structures. Higher values produce bigger, more sprawling bloom shapes.',
     ))
     g.appendChild(sliderRow(
       'Cell threshold', matParam('cellThreshold', 0.5), 0.05, 0.95, 0.01,
       v => mutate(setMatParam('cellThreshold', v)),
       v => v.toFixed(2),
-      'Wetness cutoff that decides where the cell boundary lives. Lower = broader active wet zones; higher = tighter islands.',
+      'How wet a region must be to count as part of a cell. Lower = broader active zones; higher = tighter separated islands.',
     ))
     g.appendChild(sliderRow(
       'Cell softness', matParam('cellSoftness', 0.12), 0.01, 0.35, 0.01,
       v => mutate(setMatParam('cellSoftness', v)),
       v => v.toFixed(2),
-      'Transition width around the cell threshold. Low = crisper edges, high = smoother fades.',
+      'How gradually cells fade into their surroundings. Low = crisp edges; high = soft fades. Only meaningful in Natural mode.',
     ))
     g.appendChild(sliderRow(
-      'Cell depth', matParam('cellDepth', 1.0), 0, 1, 0.01,
+      'Cell definition', matParam('cellDepth', 1.0), 0, 1, 0.01,
       v => mutate(setMatParam('cellDepth', v)),
       v => v.toFixed(2),
-      'How strongly the geometric gate is enforced. In geometric mode, 1 keeps hard island separation; lower values soften/flatten the cells.',
+      'How hard the geometric islands are enforced. 1 keeps them sharply separated; lower values let neighbors bleed together. Only meaningful in Geometric mode.',
     ))
 
-    // ---- Drying & Edges --------------------------------------------------
+    // ---- Drying & edges --------------------------------------------------
     g.appendChild(subHeader('Drying & edges'))
     g.appendChild(sliderRow(
       'Drying rate', matParam('dryingRate', 0.3), 0, 1, 0.01,
       v => mutate(setMatParam('dryingRate', v)),
       v => v.toFixed(2),
-      'How fast water evaporates. Low = painterly, long time for spread/blooms. High = instant dry, stroke stays sharp.',
+      'How fast water evaporates. Low leaves plenty of time for blooms and bleeding; high snaps the stroke dry almost immediately.',
     ))
     g.appendChild(sliderRow(
       'Edge darkening', matParam('edgeDarkening', 0.6), 0, 1, 0.01,
       v => mutate(setMatParam('edgeDarkening', v)),
       v => v.toFixed(2),
-      'Amplifies pigment at the stroke silhouette — the classic watercolor dark rim. 0 = flat interior. 1 = dramatic outline.',
+      'How much pigment piles up at the drying edge — the classic watercolor dark rim. 0 stays flat; 1 is a dramatic outline.',
     ))
     g.appendChild(sliderRow(
-      'Granulation', matParam('granulation', 0.3), 0, 1, 0.01,
-      v => mutate(setMatParam('granulation', v)),
-      v => v.toFixed(2),
-      'How much pigment settles into paper troughs as water evaporates. Low = even wash. High = speckled, sedimented (ultramarine / cerulean look).',
-    ))
-    g.appendChild(sliderRow(
-      'Rewetting (lift dry layer)', matParam('rewetting', 0.5), 0, 1, 0.01,
+      'Rewetting', matParam('rewetting', 0.5), 0, 1, 0.01,
       v => mutate(setMatParam('rewetting', v)),
       v => v.toFixed(2),
-      'How much the wet brush lifts dry pigment off the layer back into the sim. 0 = ignores dry pigment. 1 = fully lifts and remixes.',
+      'How much a wet stroke reactivates already-dry pigment beneath it. 0 paints over cleanly; 1 fully lifts and remixes the dry layer.',
     ))
 
-    // ---- Advanced --------------------------------------------------------
-    g.appendChild(subHeader('Advanced (forward-compat)'))
-    g.appendChild(sliderRow(
-      'Surface tension', matParam('surfaceTension', 0.7), 0, 1, 0.01,
-      v => mutate(setMatParam('surfaceTension', v)),
-      v => v.toFixed(2),
-      'Declared in the param schema but NOT yet wired into any shader. Changing it does nothing visible today. Phase 7 will wire it as a wet-edge cohesion term.',
-    ))
     const note = document.createElement('p')
     note.className = 'subgroup-note'
-    note.textContent = 'Sheet-level params (paper id, paper scale, absorbency, initial wetness) live on the layer, not the brush. Edit them via the layer settings when creating the layer.'
+    note.textContent = 'Paper type, paper scale, absorbency, and initial wetness are sheet properties, not brush properties — edit those on the layer itself.'
     g.appendChild(note)
 
     return g

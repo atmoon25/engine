@@ -3,9 +3,10 @@ import type { BrushTextureSource } from '@drawtopia/engine-core'
 /**
  * Procedural paper height-map textures. The R channel carries the paper
  * height field (0 = valley, 1 = peak) that the wet-deposit shader samples to
- * modulate stamp coverage (paperGrainStrength) and to bias pigment settlement
- * toward troughs (paperTooth, Phase 3). The textures tile seamlessly at 256²
- * so they can be sampled with REPEAT wrapping at any document scale.
+ * modulate stamp coverage (paperGrainStrength). Phase 3 will also use the
+ * height field to bias pigment settlement toward troughs. The textures tile
+ * seamlessly at 256² so they can be sampled with REPEAT wrapping at any
+ * document scale.
  *
  * Four canonical papers match the preset ids in watercolor-params defaults:
  *
@@ -142,9 +143,9 @@ export const buildRough300Paper = (): BrushTextureSource => {
 }
 
 /**
- * Synthetic smooth — baseline. Near-uniform height so paperGrainStrength and
- * paperTooth produce no visible effect; useful as a control tile in visual
- * regression tests.
+ * Synthetic smooth — baseline. Near-uniform height so paperGrainStrength
+ * produces no visible effect; useful as a control tile in visual regression
+ * tests.
  */
 export const buildSyntheticSmoothPaper = (): BrushTextureSource => {
   const field = new Float32Array(TILE * TILE).fill(0.9)

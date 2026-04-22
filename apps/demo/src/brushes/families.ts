@@ -96,12 +96,12 @@ const watercolorRound: BrushDefinition = {
     family: 'watercolor',
     params: {
       flow: 0.7, wetness: 0.8, pigmentLoad: 0.6, pigmentDensity: 1.0,
-      dilution: 0.3, bleed: 0.5, edgeDarkening: 0.6, granulation: 0.3,
+      dilution: 0.3, bleed: 0.5, edgeDarkening: 0.6,
       dryingRate: 0.3, backrunStrength: 0.4, rewetting: 0.5,
       pickup: 0.2, depositRate: 0.6,
-      paperGrainStrength: 0.5, paperTooth: 0.4, pigmentStaining: 0.4,
+      paperGrainStrength: 0.5, pigmentStaining: 0.4,
       pigmentKS: 'custom-rgb',
-      capillaryRadius: 1.5, surfaceTension: 0.7,
+      capillaryRadius: 1.5,
     },
   },
 }
@@ -125,12 +125,12 @@ const watercolorFlat: BrushDefinition = {
     family: 'watercolor',
     params: {
       flow: 0.8, wetness: 0.7, pigmentLoad: 0.7, pigmentDensity: 1.1,
-      dilution: 0.25, bleed: 0.45, edgeDarkening: 0.7, granulation: 0.35,
+      dilution: 0.25, bleed: 0.45, edgeDarkening: 0.7,
       dryingRate: 0.3, backrunStrength: 0.3, rewetting: 0.4,
       pickup: 0.4, depositRate: 0.7,
-      paperGrainStrength: 0.6, paperTooth: 0.5, pigmentStaining: 0.45,
+      paperGrainStrength: 0.6, pigmentStaining: 0.45,
       pigmentKS: 'custom-rgb',
-      capillaryRadius: 1.2, surfaceTension: 0.65,
+      capillaryRadius: 1.2,
     },
   },
 }
@@ -154,12 +154,12 @@ const watercolorWash: BrushDefinition = {
     family: 'watercolor',
     params: {
       flow: 1.0, wetness: 1.0, pigmentLoad: 0.35, pigmentDensity: 0.9,
-      dilution: 0.6, bleed: 0.75, edgeDarkening: 0.45, granulation: 0.5,
+      dilution: 0.6, bleed: 0.75, edgeDarkening: 0.45,
       dryingRate: 0.15, backrunStrength: 0.55, rewetting: 0.65,
       pickup: 0.15, depositRate: 0.4,
-      paperGrainStrength: 0.7, paperTooth: 0.6, pigmentStaining: 0.3,
+      paperGrainStrength: 0.7, pigmentStaining: 0.3,
       pigmentKS: 'custom-rgb',
-      capillaryRadius: 2.5, surfaceTension: 0.8,
+      capillaryRadius: 2.5,
     },
   },
 }
@@ -183,12 +183,12 @@ const watercolorDetail: BrushDefinition = {
     family: 'watercolor',
     params: {
       flow: 0.4, wetness: 0.55, pigmentLoad: 0.85, pigmentDensity: 1.4,
-      dilution: 0.15, bleed: 0.25, edgeDarkening: 0.8, granulation: 0.2,
+      dilution: 0.15, bleed: 0.25, edgeDarkening: 0.8,
       dryingRate: 0.45, backrunStrength: 0.2, rewetting: 0.35,
       pickup: 0.15, depositRate: 0.85,
-      paperGrainStrength: 0.35, paperTooth: 0.3, pigmentStaining: 0.7,
+      paperGrainStrength: 0.35, pigmentStaining: 0.7,
       pigmentKS: 'custom-rgb',
-      capillaryRadius: 0.8, surfaceTension: 0.6,
+      capillaryRadius: 0.8,
     },
   },
 }
@@ -217,12 +217,12 @@ const watercolorBloom: BrushDefinition = {
       // travels far enough to produce visible cauliflowers rather than a
       // tight halo around the stroke.
       flow: 0.95, wetness: 0.95, pigmentLoad: 0.55, pigmentDensity: 1.0,
-      dilution: 0.45, bleed: 0.85, edgeDarkening: 0.5, granulation: 0.4,
+      dilution: 0.45, bleed: 0.85, edgeDarkening: 0.5,
       dryingRate: 0.1, backrunStrength: 1.0, rewetting: 0.7,
       pickup: 0.25, depositRate: 0.5,
-      paperGrainStrength: 0.5, paperTooth: 0.45, pigmentStaining: 0.35,
+      paperGrainStrength: 0.5, pigmentStaining: 0.35,
       pigmentKS: 'custom-rgb',
-      capillaryRadius: 2.5, surfaceTension: 0.55,
+      capillaryRadius: 2.5,
     },
   },
 }
