@@ -302,12 +302,12 @@ const asWatercolor = (pigmentKS: string) => (d: BrushDefinition): BrushDefinitio
     family: 'watercolor',
     params: {
       flow: 0.8, wetness: 0.9, pigmentLoad: 0.75, pigmentDensity: 1.0,
-      dilution: 0.3, bleed: 0.5, edgeDarkening: 0.55, granulation: 0.3,
+      dilution: 0.3, bleed: 0.5, edgeDarkening: 0.55,
       dryingRate: 0.3, backrunStrength: 0.3, rewetting: 0.5,
       pickup: 0.2, depositRate: 0.7, paperGrainStrength: 0.4,
-      paperTooth: 0.3, pigmentStaining: 0.4,
+      pigmentStaining: 0.4,
       pigmentKS,
-      capillaryRadius: 1.5, surfaceTension: 0.7,
+      capillaryRadius: 1.5,
     },
   },
 })
@@ -1141,10 +1141,12 @@ const ROWS: readonly Row[] = [
     // texture + edge + mass behaviour without squinting.
     override: compose(sized(50), asWatercolor('custom-rgb')),
     tiles: [
-      // 1. Granulating wash — ultramarine on rough paper with grain and
-      //    granulation high. Canonical "sedimenting pigment settling into
-      //    paper troughs" Fresco signature. Reads as uneven / speckled
-      //    interior, not a flat wash.
+      // 1. Granulating wash — ultramarine on rough paper with high grain
+      //    strength. The "sedimenting pigment settling into paper troughs"
+      //    Fresco signature comes from the pigment preset itself
+      //    (PigmentPreset.granulation) plus paperGrainStrength. Reads as
+      //    uneven / speckled interior, not a flat wash. Phase 3 will add a
+      //    user-space granulation slider on top of this baseline.
       {
         label: 'granulating wash',
         strokeColors: [{ r: 0.15, g: 0.22, b: 0.58, a: 1 }],
@@ -1157,8 +1159,6 @@ const ROWS: readonly Row[] = [
           withWatercolorParam('paperId', 'rough-300'),
           withWatercolorParam('paperScale', 2.5),
           withWatercolorParam('paperGrainStrength', 0.95),
-          withWatercolorParam('paperTooth', 0.8),
-          withWatercolorParam('granulation', 0.7),
           withWatercolorParam('edgeDarkening', 0.35),
           withWatercolorParam('pickup', 0),
         ),

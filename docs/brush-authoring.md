@@ -50,18 +50,15 @@ wins for every per-brush field, layer wins for paper identity.
 | `dilution`           | 0–1   | 0.3     | brush | Water-to-pigment at pickup. Applied as `Keff = K · (1 - dilution)`. |
 | `bleed`              | 0–1   | 0.5     | brush | Advection velocity scale. How far pigment travels per tick in standing water. |
 | `edgeDarkening`      | 0–1   | 0.6     | brush | Curtis boundary-layer deposit multiplier. Rims of drying strokes. |
-| `granulation`        | 0–1   | 0.3     | brush | Settle-into-paper-troughs weight at evaporation time. Grainy sedimentation. |
 | `dryingRate`         | 0–1   | 0.3     | brush | Evaporation per tick. Shorter/longer bleed window. |
 | `backrunStrength`    | 0–1   | 0.4     | brush | Capillary push into drying areas. Produces blooms / cauliflowers. |
 | `rewetting`          | 0–1   | 0.5     | brush | Wet brush lifts dry pigment from the RGBA8 substrate back into the sim. |
 | `pickup`             | 0–1   | 0.2    | brush | Brush samples existing `pigmentA` under each stamp. Muddies on overpaint. |
 | `depositRate`        | 0–1   | 0.6    | brush | Fraction of brush's pigment mass that transfers per stamp. |
 | `paperGrainStrength` | 0–1   | 0.5    | brush | How strongly `paperHeight` modulates stamp alpha. Tooth in light washes. |
-| `paperTooth`         | 0–1   | 0.4    | brush | Deposit-into-troughs weight at deposit time. (Partially wired — currently a stamp-alpha term; Phase 7 will split deposit vs settlement.) |
 | `pigmentStaining`    | 0–1   | 0.4    | brush | Fraction of dried pigment that resists `rewetting`. High for phthalo, low for cobalt. |
 | `pigmentKS`          | enum  | `custom-rgb` | brush | K/S preset id. See *Pigment presets* below. `custom-rgb` derives K/S from the stroke color. |
 | `capillaryRadius`    | 0.5–4 | 1.5    | brush | Diffusion kernel radius in pixels. Feather width. |
-| `surfaceTension`     | 0–1   | 0.7    | brush | Water-height cohesion term. **Not yet wired** — declared for schema forward-compat. |
 | `absorbency`         | 0–1   | 0.5    | layer | Paper water capacity — hot-press (low) vs cold-press (medium) vs rough (high). |
 | `paperId`            | asset ref | `cold-press-140` | layer | Which paper height-map to sample. |
 | `paperScale`         | 0.5–4 | 1.0    | layer | Paper tile frequency multiplier. |
@@ -76,19 +73,23 @@ paper identity, even if ten different brushes paint into it.
 
 Per-brush fields go on `BrushDefinition.material.params`.
 
-### Unwired today
+### Deferred to Phase 3
 
-- `surfaceTension` — declared in schema, not yet consumed by any shader.
-  Phase 7 will wire it as a wet-edge cohesion term in
-  `wet-capillary-program`.
-- `granulation` — declared and used at evaporation-settle time only. A
-  Phase 7 follow-up will also bias deposit-time placement.
-- `paperTooth` — partially wired (modulates stamp alpha). A Phase 7
-  follow-up will split it from `paperGrainStrength` so the two roles are
-  independent.
+Three params that were previously declared as forward-compat placeholders
+have been **removed** from the schema until their shader wirings land.
+Authors should not set them on presets today — the runtime will ignore
+unknown keys, but they clutter preset files and mislead UI authors.
 
-These three will silently no-op when set, without erroring, so presets
-authored today will get richer behaviour when those wirings land.
+- `granulation` — pigment settling into paper troughs as water evaporates.
+  (Note: `PigmentPreset.granulation` is a separate, implemented pigment
+  property and remains available via `pigmentKS`.)
+- `paperTooth` — peak-resistance vs trough-pooling bias on the paper
+  height field, distinct from `paperGrainStrength` which controls coverage
+  modulation.
+- `surfaceTension` — wet-edge cohesion term for the capillary pass.
+
+When these ship, the schema additions will be announced here and presets
+can opt in.
 
 ---
 

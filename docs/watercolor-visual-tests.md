@@ -178,13 +178,16 @@ effect independently and how they compose.
 
 ---
 
-## Declared but unimplemented params
+## Deferred to Phase 3
 
-These appear in `WatercolorParams` but aren't wired to any shader yet. Their
-sliders in the settings panel have no visible effect. Test coverage is
-intentionally absent for them; add when they ship.
+These three were previously declared in `WatercolorParams` as forward-compat
+placeholders but never wired to any shader. They have been **removed** from
+the schema (and from the settings panel) until their shader wirings land;
+test coverage will be added then.
 
-- `granulation` — pigment settling into paper troughs during drying
+- `granulation` — pigment settling into paper troughs during drying.
+  (Not to be confused with `PigmentPreset.granulation`, which is a
+  distinct, implemented pigment-character property.)
 - `paperTooth` — paper resistance to wet stamps at peaks
 - `surfaceTension` — water-edge cohesion at stroke boundaries
 

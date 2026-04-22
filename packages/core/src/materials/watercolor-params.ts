@@ -15,18 +15,15 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   dilution: 0.3,
   bleed: 0.5,
   edgeDarkening: 0.6,
-  granulation: 0.3,
   dryingRate: 0.3,
   backrunStrength: 0.4,
   rewetting: 0.5,
   pickup: 0.2,
   depositRate: 0.6,
   paperGrainStrength: 0.5,
-  paperTooth: 0.4,
   pigmentStaining: 0.4,
   pigmentKS: 'generic',
   capillaryRadius: 1.5,
-  surfaceTension: 0.7,
   cellMode: 'natural',
   cellThreshold: 0.5,
   cellSoftness: 0.12,
@@ -37,6 +34,17 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   paperScale: 1.0,
   initialWetness: 0,
 }
+
+// Phase 3 (planned, not yet wired to any shader — removed from WatercolorParams
+// to stop them shipping as placebo UI controls):
+//   - granulation     pigment settling into paper troughs as water evaporates.
+//                     Intended to modulate deposit by paper height during the
+//                     evaporate pass. Note: `PigmentPreset.granulation` is a
+//                     separate, implemented pigment property and stays.
+//   - paperTooth      peak-resistance vs trough-pooling bias for the paper
+//                     height field, distinct from paperGrainStrength which
+//                     controls *coverage* modulation.
+//   - surfaceTension  wet-edge cohesion term for the capillary pass.
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   typeof v === 'object' && v !== null
@@ -66,9 +74,9 @@ export const resolveWatercolorParams = (
 
   const numKeys: ReadonlyArray<keyof ResolvedWatercolorParams> = [
     'flow', 'wetness', 'pigmentLoad', 'pigmentDensity', 'dilution', 'bleed',
-    'edgeDarkening', 'granulation', 'dryingRate', 'backrunStrength', 'rewetting',
-    'pickup', 'depositRate', 'paperGrainStrength', 'paperTooth', 'pigmentStaining',
-    'capillaryRadius', 'surfaceTension', 'cellThreshold', 'cellSoftness',
+    'edgeDarkening', 'dryingRate', 'backrunStrength', 'rewetting',
+    'pickup', 'depositRate', 'paperGrainStrength', 'pigmentStaining',
+    'capillaryRadius', 'cellThreshold', 'cellSoftness',
     'cellScale', 'cellDepth',
   ]
 

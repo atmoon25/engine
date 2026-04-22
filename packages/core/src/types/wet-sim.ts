@@ -38,18 +38,19 @@ export type WatercolorParams = {
   readonly dilution?: number
   readonly bleed?: number
   readonly edgeDarkening?: number
-  readonly granulation?: number
   readonly dryingRate?: number
   readonly backrunStrength?: number
   readonly rewetting?: number
   readonly pickup?: number
   readonly depositRate?: number
   readonly paperGrainStrength?: number
-  readonly paperTooth?: number
   readonly pigmentStaining?: number
   readonly pigmentKS?: PigmentPresetId
   readonly capillaryRadius?: number
-  readonly surfaceTension?: number
+  // Phase 3 planned additions (see WATERCOLOR_DEFAULTS comment block):
+  //   granulation, paperTooth, surfaceTension — deferred until the
+  //   respective shader passes are wired. Keep presets/docs consistent
+  //   with this set before reintroducing them.
   /**
    * Wet/dry boundary shaping mode for the simulation neighborhood gates.
    * - natural: smooth transitions at the drying edge

@@ -33,11 +33,10 @@ the speckled / sedimenting look that rough paper + granulating pigments
 (ultramarine, cerulean, earth pigments) produce in real watercolor.
 
 **Params**:
-- `pigmentKS: 'ultramarine'`
+- `pigmentKS: 'ultramarine'` (pigment preset carries its own granulation character)
 - `pigmentLoad: 0.7`, `pigmentDensity: 1.3`
 - `paperId: 'rough-300'`, `paperScale: 2.5`
-- `paperGrainStrength: 0.95`, `paperTooth: 0.8`
-- `granulation: 0.7`
+- `paperGrainStrength: 0.95`
 - `edgeDarkening: 0.35`
 - `tickCount: 25` (let evaporation amplify the paper bias)
 
@@ -48,7 +47,8 @@ Curtis boundary layer, but the dominant read is "grainy", not "sharp".
 
 **Regression signals**:
 - Flat / uniform interior → paper height not modulating stamp alpha.
-- No darker speckles → `paperTooth` / `granulation` not wired.
+- No darker speckles → ultramarine's preset-level granulation not being
+  applied at evaporation-settle time.
 - Washy and pale → ultramarine K/S preset broken (fallback to custom-rgb).
 
 **Reference**: Curtis 1997 fig. 9 (granulation).
@@ -194,8 +194,10 @@ acceptance bar.
   primaries because the single-constant K-M back-solve at pure-primary
   saturation pushes mixed K past R∞. The Wet-Reference swatches avoid
   this by using muted primaries where the math stays in-regime.
-- `surfaceTension` is declared in the param schema but not yet wired
-  into a shader pass (tracked as a Phase 7 follow-up).
+- `granulation`, `paperTooth`, and `surfaceTension` have been removed
+  from the param schema until their shader wirings land (Phase 3). The
+  granulating-wash swatch now relies on ultramarine's preset-level
+  granulation character plus `paperGrainStrength`.
 - Low-tier devices bypass the wet sim entirely — watercolor brushes
   fall back to classic stamps. These swatches are only meaningful on
   `medium` / `high` tiers.
