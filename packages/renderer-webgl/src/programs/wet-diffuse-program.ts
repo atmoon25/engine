@@ -14,6 +14,11 @@ export type WetDiffuseOptions = {
   readonly texelSize: { readonly x: number; readonly y: number }
   readonly diffuseRate: number
   readonly capillaryRadius: number
+  readonly cellMode: number
+  readonly cellThreshold: number
+  readonly cellSoftness: number
+  readonly cellScale: number
+  readonly cellDepth: number
 }
 
 export type WetDiffuseProgram = {
@@ -46,6 +51,11 @@ export const createWetDiffuseProgram = (gl: WebGL2RenderingContext): WetDiffuseP
       gl.uniform2f(program.uniform('u_texelSize'), options.texelSize.x, options.texelSize.y)
       gl.uniform1f(program.uniform('u_diffuseRate'), options.diffuseRate)
       gl.uniform1f(program.uniform('u_capillaryRadius'), options.capillaryRadius)
+      gl.uniform1f(program.uniform('u_cellMode'), options.cellMode)
+      gl.uniform1f(program.uniform('u_cellThreshold'), options.cellThreshold)
+      gl.uniform1f(program.uniform('u_cellSoftness'), options.cellSoftness)
+      gl.uniform1f(program.uniform('u_cellScale'), options.cellScale)
+      gl.uniform1f(program.uniform('u_cellDepth'), options.cellDepth)
       gl.disable(gl.BLEND)
       gl.drawArrays(gl.TRIANGLES, 0, 6)
       gl.bindVertexArray(null)

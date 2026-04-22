@@ -270,6 +270,11 @@ export const wireBrushSettingsPanel = (deps: {
         bleed: num('bleed', WATERCOLOR_DEFAULTS.bleed),
         dryingRate: num('dryingRate', WATERCOLOR_DEFAULTS.dryingRate),
         capillaryRadius: num('capillaryRadius', WATERCOLOR_DEFAULTS.capillaryRadius),
+        cellThreshold: num('cellThreshold', WATERCOLOR_DEFAULTS.cellThreshold),
+        cellSoftness: num('cellSoftness', WATERCOLOR_DEFAULTS.cellSoftness),
+        cellScale: num('cellScale', WATERCOLOR_DEFAULTS.cellScale),
+        cellDepth: num('cellDepth', WATERCOLOR_DEFAULTS.cellDepth),
+        cellMode: (bag.cellMode === 'geometric' ? 'geometric' : 'natural'),
         wetness: num('wetness', WATERCOLOR_DEFAULTS.wetness),
         flow: num('flow', WATERCOLOR_DEFAULTS.flow),
       }
@@ -1054,6 +1059,39 @@ export const wireBrushSettingsPanel = (deps: {
       v => mutate(setMatParam('backrunStrength', v)),
       v => v.toFixed(2),
       'How hard water gets pushed back into drying areas, creating "cauliflower" blooms. Pair with slow drying for dramatic blooms.',
+    ))
+    g.appendChild(selectRow(
+      'Cell mode', matString('cellMode', 'natural'),
+      [
+        { value: 'natural', label: 'Natural (smooth)' },
+        { value: 'geometric', label: 'Geometric (islands)' },
+      ],
+      v => mutate(setMatParam('cellMode', v)),
+      'Boundary gating style for drying cells. Natural blends wet edges; Geometric restores hard island-like groupings.',
+    ))
+    g.appendChild(sliderRow(
+      'Cell size', matParam('cellScale', 1.0), 0.5, 3, 0.05,
+      v => mutate(setMatParam('cellScale', v)),
+      v => `${v.toFixed(2)}x`,
+      'Scales the wet-neighborhood footprint used by diffusion/capillary passes. Higher values produce larger cell structures.',
+    ))
+    g.appendChild(sliderRow(
+      'Cell threshold', matParam('cellThreshold', 0.5), 0.05, 0.95, 0.01,
+      v => mutate(setMatParam('cellThreshold', v)),
+      v => v.toFixed(2),
+      'Wetness cutoff that decides where the cell boundary lives. Lower = broader active wet zones; higher = tighter islands.',
+    ))
+    g.appendChild(sliderRow(
+      'Cell softness', matParam('cellSoftness', 0.12), 0.01, 0.35, 0.01,
+      v => mutate(setMatParam('cellSoftness', v)),
+      v => v.toFixed(2),
+      'Transition width around the cell threshold. Low = crisper edges, high = smoother fades.',
+    ))
+    g.appendChild(sliderRow(
+      'Cell depth', matParam('cellDepth', 1.0), 0, 1, 0.01,
+      v => mutate(setMatParam('cellDepth', v)),
+      v => v.toFixed(2),
+      'How strongly the geometric gate is enforced. In geometric mode, 1 keeps hard island separation; lower values soften/flatten the cells.',
     ))
 
     // ---- Drying & Edges --------------------------------------------------
