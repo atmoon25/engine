@@ -251,6 +251,9 @@ float cellWeight(float wetness) {
   float t = clamp(u_cellThreshold, 0.0, 1.0);
   float s = max(u_cellSoftness, 0.001);
   float soft = smoothstep(t - s, t + s, wetness);
+  // Keep a small permeability floor in natural mode so raising threshold
+  // tightens flow without fully freezing pigment transport.
+  soft = max(soft, 0.08);
   // Geometric mode can still be artist-controlled via depth: 0 soft, 1 hard.
   float hard = mix(1.0, step(t, wetness), clamp(u_cellDepth, 0.0, 1.0));
   return mix(soft, hard, step(0.5, u_cellMode));
@@ -409,6 +412,9 @@ float cellWeight(float wetness) {
   float t = clamp(u_cellThreshold, 0.0, 1.0);
   float s = max(u_cellSoftness, 0.001);
   float soft = smoothstep(t - s, t + s, wetness);
+  // Keep a small permeability floor in natural mode so raising threshold
+  // tightens flow without fully freezing pigment transport.
+  soft = max(soft, 0.08);
   float hard = mix(1.0, step(t, wetness), clamp(u_cellDepth, 0.0, 1.0));
   return mix(soft, hard, step(0.5, u_cellMode));
 }
@@ -527,6 +533,9 @@ float cellWeight(float wetness) {
   float t = clamp(u_cellThreshold, 0.0, 1.0);
   float s = max(u_cellSoftness, 0.001);
   float soft = smoothstep(t - s, t + s, wetness);
+  // Keep a small permeability floor in natural mode so raising threshold
+  // tightens flow without fully freezing pigment transport.
+  soft = max(soft, 0.08);
   float hard = mix(1.0, step(t, wetness), clamp(u_cellDepth, 0.0, 1.0));
   return mix(soft, hard, step(0.5, u_cellMode));
 }
