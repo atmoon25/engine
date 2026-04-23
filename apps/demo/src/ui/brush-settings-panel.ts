@@ -1037,7 +1037,7 @@ export const wireBrushSettingsPanel = (deps: {
       'How fast pigment drifts through standing water. Low holds its shape; high visibly flows across the wet area.',
     ))
     g.appendChild(sliderRow(
-      'Soft-edge width', matParam('capillaryRadius', 1.5), 0.5, 4, 0.05,
+      'Soft-edge width', matParam('capillaryRadius', 1.5), 0, 4, 0.05,
       v => mutate(setMatParam('capillaryRadius', v)),
       v => `${v.toFixed(2)}px`,
       'Feather width of the wet halo at the stroke\'s edge, in pixels. Low = tight edge; high = broad fuzzy halo.',

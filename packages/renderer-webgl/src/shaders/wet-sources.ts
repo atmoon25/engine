@@ -264,7 +264,7 @@ void main() {
   // (losing the silhouette) so we keep it off until water is present.
   if (wetness < 0.01 || u_diffuseRate < 0.001) { fragColor = c; return; }
 
-  vec2 d = u_texelSize * max(u_capillaryRadius * max(u_cellScale, 0.25), 0.5);
+  vec2 d = u_texelSize * max(u_capillaryRadius * max(u_cellScale, 0.25), 0.0);
   vec4 l = texture(u_pigmentA, v_uv - vec2(d.x, 0.0));
   vec4 r = texture(u_pigmentA, v_uv + vec2(d.x, 0.0));
   vec4 u = texture(u_pigmentA, v_uv - vec2(0.0, d.y));
