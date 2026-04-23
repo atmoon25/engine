@@ -699,9 +699,10 @@ export const wireBrushSettingsPanel = (deps: {
 
   const shapeGroup = (): HTMLElement => {
     const g = sectionGroup('Shape', 'shape')
+    const shapeKind = workingDef!.shape.kind
     g.appendChild(selectRow(
       'Silhouette',
-      workingDef!.shape.kind,
+      shapeKind,
       [
         { value: 'soft-circle', label: 'Soft circle' },
         { value: 'circle', label: 'Circle (hard)' },
@@ -709,23 +710,30 @@ export const wireBrushSettingsPanel = (deps: {
         { value: 'ring', label: 'Ring' },
         { value: 'custom', label: 'Custom (PNG)' },
       ],
-      v => mutate(d => ({
-        ...d,
-        shape: { ...d.shape, kind: v as BrushDefinition['shape']['kind'] },
-      })),
+      v => {
+        mutate(d => ({
+          ...d,
+          shape: { ...d.shape, kind: v as BrushDefinition['shape']['kind'] },
+        }))
+        renderControls()
+      },
       'Stamp outline. Soft/hard circle, rectangle, ring, or your own PNG mask.',
     ))
-    g.appendChild(uploadRow(
-      'Upload shape PNG',
-      workingDef!.shape.kind === 'custom' ? workingDef!.shape.assetRef : undefined,
-      file => uploadAndApply(file, 'shape'),
-    ))
-    g.appendChild(sliderRow(
-      'Hardness', workingDef!.shape.hardness ?? 0.5, 0, 1, 0.01,
-      v => mutate(d => ({ ...d, shape: { ...d.shape, hardness: v } })),
-      v => v.toFixed(2),
-      'Edge falloff for soft-circle shapes. 0 = fully blurred halo, 1 = sharp disc.',
-    ))
+    if (shapeKind === 'custom') {
+      g.appendChild(uploadRow(
+        'Upload shape PNG',
+        workingDef!.shape.assetRef,
+        file => uploadAndApply(file, 'shape'),
+      ))
+    }
+    if (shapeKind === 'soft-circle') {
+      g.appendChild(sliderRow(
+        'Hardness', workingDef!.shape.hardness ?? 0.5, 0, 1, 0.01,
+        v => mutate(d => ({ ...d, shape: { ...d.shape, hardness: v } })),
+        v => v.toFixed(2),
+        'Edge falloff for soft-circle shapes. 0 = fully blurred halo, 1 = sharp disc.',
+      ))
+    }
     g.appendChild(sliderRow(
       'Roundness', workingDef!.shape.aspectRatio ?? 1, 0.1, 1, 0.01,
       v => mutate(d => ({ ...d, shape: { ...d.shape, aspectRatio: v } })),
@@ -1057,7 +1065,10 @@ export const wireBrushSettingsPanel = (deps: {
         { value: 'natural', label: 'Natural (smooth)' },
         { value: 'geometric', label: 'Geometric (islands)' },
       ],
-      v => mutate(setMatParam('cellMode', v)),
+      v => {
+        mutate(setMatParam('cellMode', v))
+        renderControls()
+      },
       'How hard the boundary is between wet and drying zones. Natural blends them; Geometric restores the classic hard-edged "islands" look.',
     ))
     g.appendChild(sliderRow(
@@ -1072,18 +1083,22 @@ export const wireBrushSettingsPanel = (deps: {
       v => v.toFixed(2),
       'How wet a region must be to count as part of a cell. Lower = broader active zones; higher = tighter separated islands.',
     ))
-    g.appendChild(sliderRow(
-      'Cell softness', matParam('cellSoftness', 0.12), 0.01, 0.35, 0.01,
-      v => mutate(setMatParam('cellSoftness', v)),
-      v => v.toFixed(2),
-      'How gradually cells fade into their surroundings. Low = crisp edges; high = soft fades. Only meaningful in Natural mode.',
-    ))
-    g.appendChild(sliderRow(
-      'Cell definition', matParam('cellDepth', 1.0), 0, 1, 0.01,
-      v => mutate(setMatParam('cellDepth', v)),
-      v => v.toFixed(2),
-      'How hard the geometric islands are enforced. 1 keeps them sharply separated; lower values let neighbors bleed together. Only meaningful in Geometric mode.',
-    ))
+    const cellMode = matString('cellMode', 'natural')
+    if (cellMode === 'natural') {
+      g.appendChild(sliderRow(
+        'Cell softness', matParam('cellSoftness', 0.12), 0.01, 0.35, 0.01,
+        v => mutate(setMatParam('cellSoftness', v)),
+        v => v.toFixed(2),
+        'How gradually cells fade into their surroundings. Low = crisp edges; high = soft fades.',
+      ))
+    } else {
+      g.appendChild(sliderRow(
+        'Cell definition', matParam('cellDepth', 1.0), 0, 1, 0.01,
+        v => mutate(setMatParam('cellDepth', v)),
+        v => v.toFixed(2),
+        'How hard geometric islands are enforced. 1 keeps them sharply separated; lower values let neighbors bleed together.',
+      ))
+    }
 
     // ---- Drying & edges --------------------------------------------------
     g.appendChild(subHeader('Drying & edges'))
