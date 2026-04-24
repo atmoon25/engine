@@ -413,23 +413,28 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       // amplified the per-stamp pattern into visible interior mottling.
       const hardness = activeConfig?.brush.shape.hardness ?? 0.55
 
-      // Phase 4 — snapshot pigmentA → pigmentB before the deposit batch so
-      // the shader can sample "what was there a moment ago" without
-      // feedback. Binding pigmentA as both sampler and render target is
-      // undefined behaviour; the pre-batch copy gives every stamp a
-      // stable view of the stroke's prior deposits to blend pickup K
-      // against. Same-format float copy via blitFramebuffer.
-      if (params.pickup > 0.001) {
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, entry.pigmentAFbo.handle)
-        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, entry.pigmentBFbo.handle)
-        gl.blitFramebuffer(
-          0, 0, entry.size.width, entry.size.height,
-          0, 0, entry.size.width, entry.size.height,
-          gl.COLOR_BUFFER_BIT, gl.NEAREST,
-        )
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
-        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
-      }
+      // Snapshot pigmentA → pigmentB before the deposit batch. Two
+      // consumers need this:
+      //   1. Deposit shader's pickup path (when params.pickup > 0) reads
+      //      prior-batch K/mass without feedback from binding pigmentA
+      //      as both sampler and render target.
+      //   2. Seed shader reads (pigmentA, pigmentB) and ramps wetness on
+      //      the MASS DELTA. Without the snapshot the seed was a
+      //      fullscreen pass over accumulated mass, which rewetted every
+      //      earlier stroke on the layer whenever a new batch landed —
+      //      the exact "I drew stroke 2 on the other side and stroke 1
+      //      changed" bug.
+      // So snapshot unconditionally. Same-format float copy via
+      // blitFramebuffer, same cost as the previous conditional path.
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, entry.pigmentAFbo.handle)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, entry.pigmentBFbo.handle)
+      gl.blitFramebuffer(
+        0, 0, entry.size.width, entry.size.height,
+        0, 0, entry.size.width, entry.size.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      )
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
 
       // Rewetting reads the layer's existing RGBA8 — dry pigment the brush
       // can lift back into the wet simulation. Null when rewetting is off
@@ -445,20 +450,25 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         paperTexture: paperTexture ?? null,
         paperScale: params.paperScale,
         paperGrainStrength: params.paperGrainStrength,
-        previousPigment: params.pickup > 0.001 ? entry.pigmentB : null,
+        // Always hand the snapshot; the deposit shader's pickup branch
+        // short-circuits internally when u_pickup < 0.001.
+        previousPigment: entry.pigmentB,
         substrate,
         pickup: params.pickup,
         rewetting: params.rewetting,
         pigmentStaining: params.pigmentStaining,
       })
-      // Seed wetMap from the just-deposited pigment so diffusion has
-      // somewhere to spread from. The seed program uses a MAX blend so
-      // overlapping wet strokes accumulate wetness rather than fighting.
+      // Seed wetMap from the mass DELTA (pigmentA - pigmentB snapshot)
+      // so only texels this batch actually painted receive the current
+      // brush's wetness / flow. MAX blend still lets overlapping
+      // wet-on-wet strokes accumulate, but earlier strokes on a
+      // different part of the layer stay at their existing wetness.
       if (wetSeed) {
         entry.wetMapFbo.bind()
         gl.viewport(0, 0, entry.size.width, entry.size.height)
         wetSeed.draw({
           pigmentA: entry.pigmentA,
+          previousPigment: entry.pigmentB,
           wetness: params.wetness,
           flow: params.flow,
         })

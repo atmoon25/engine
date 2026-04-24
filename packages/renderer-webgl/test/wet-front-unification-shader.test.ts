@@ -15,10 +15,19 @@ import {
  * pigment mass envelope.
  */
 describe('wet-front smoothing (Phase 2)', () => {
-  it('seed pass uses a smoothstep ramp on pigment mass', () => {
-    // Previously: step(0.005, pig.a). The hard step created a razor edge
-    // that the downstream sim amplified into a visible phantom rim.
-    expect(WET_SEED_FRAG).toContain('smoothstep(0.002, 0.06, pig.a)')
+  it('seed pass uses a smoothstep ramp on the mass delta, not accumulated mass', () => {
+    // Previously: `smoothstep(0.002, 0.06, pig.a)`. That was a fullscreen
+    // pass over ACCUMULATED mass, so every deposit batch re-wetted every
+    // earlier stroke's pigment with the current brush's wetness — drawing
+    // stroke 2 on the other side of the canvas visibly changed stroke 1.
+    // The fix samples pigmentA (post-deposit) AND u_previousPigment (the
+    // pre-batch snapshot) and ramps on `max(pig.a - prev.a, 0)` so only
+    // cells that actually received paint this batch get seeded.
+    expect(WET_SEED_FRAG).toContain('sampler2D u_previousPigment')
+    expect(WET_SEED_FRAG).toContain('max(pig.a - prev.a, 0.0)')
+    expect(WET_SEED_FRAG).toContain('smoothstep(0.002, 0.06, delta)')
+    // Must not use the old accumulated-mass seed anywhere in control flow.
+    expect(WET_SEED_FRAG).not.toContain('smoothstep(0.002, 0.06, pig.a)')
     expect(WET_SEED_FRAG).not.toContain('step(0.005, pig.a)')
   })
 

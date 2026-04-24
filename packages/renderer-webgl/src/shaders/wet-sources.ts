@@ -191,20 +191,25 @@ precision highp float;
 in vec2 v_uv;
 layout(location = 0) out vec4 outWet;
 
-uniform sampler2D u_pigmentA;
+uniform sampler2D u_pigmentA;       // pigmentA AFTER this batch's deposit
+uniform sampler2D u_previousPigment; // pigmentA BEFORE this batch's deposit
 uniform float u_wetness;   // brush wetness param (0..1)
 uniform float u_flow;      // brush flow — adds to standing water R channel
 
 void main() {
   vec4 pig = texture(u_pigmentA, v_uv);
-  // Smooth seed ramp instead of the previous binary step(0.005, mass).
-  // The hard step produced a razor-sharp wet/dry boundary at the stamp
-  // footprint's edge, which the capillary + diffusion passes then
-  // amplified into a visible phantom rim that didn't track the visible
-  // pigment silhouette. A smoothstep over a narrow mass band lets the
-  // wet front fade continuously so transport gates see the same gradient
-  // the silhouette reads visually.
-  float seed = smoothstep(0.002, 0.06, pig.a);
+  vec4 prev = texture(u_previousPigment, v_uv);
+  // Seed wetness on the MASS DELTA, not the accumulated mass. The old
+  // shader used pig.a directly, which meant a fullscreen seed pass
+  // re-wetted every prior stroke on the layer with the current brush's
+  // wetness whenever a new batch landed — visibly "un-drying" strokes
+  // you never touched. Using max(pig.a - prev.a, 0) scopes the seed
+  // strictly to texels where THIS batch actually added pigment.
+  float delta = max(pig.a - prev.a, 0.0);
+  // Smooth seed ramp on the delta. Thresholds match the transport
+  // gate in diffuse / capillary so the three passes see one coherent
+  // wet-front envelope. (Phase 2 of the watercolor polish pass.)
+  float seed = smoothstep(0.002, 0.06, delta);
   // R = standing water depth, scales with brush flow so a washy brush
   // pools more. G = paper moisture, scales with brush wetness directly.
   outWet = vec4(seed * u_flow, seed * u_wetness, 0.0, 1.0);
