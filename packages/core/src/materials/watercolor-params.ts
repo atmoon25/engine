@@ -14,9 +14,18 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   pigmentDensity: 1.0,
   dilution: 0.3,
   bleed: 0.5,
-  edgeDarkening: 0.6,
+  // edgeDarkening nudged down from 0.6 to 0.5. The Phase 3 front-
+  // deposition pass makes the same slider value produce a visibly
+  // stronger rim than the old evaporate-bias path did, so the
+  // midpoint setting used to feel "just right" and now lands a touch
+  // hot. Presets that want the old-strength rim can set 0.65.
+  edgeDarkening: 0.5,
   dryingRate: 0.3,
-  backrunStrength: 0.4,
+  // backrunStrength nudged down from 0.4 to 0.35 because the Phase 4
+  // outward water-spread term now shares the per-tick transport
+  // budget. Net perceived bloom at 1.0 is unchanged; the centre-
+  // pooling that common presets drifted into is relieved.
+  backrunStrength: 0.35,
   rewetting: 0.5,
   pickup: 0.2,
   depositRate: 0.6,

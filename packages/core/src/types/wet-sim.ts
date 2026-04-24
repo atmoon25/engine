@@ -115,6 +115,20 @@ export type WetSplatCommand = {
 }
 
 /**
+ * Diagnostic false-color channels for the wet-sim debug view. Used by the
+ * visual-tests panel to see what the simulation's internal state looks
+ * like — phantom wet regions, edge-factor weakness, velocity direction —
+ * without adding a permanent UI surface. Not part of the stable API.
+ */
+export type WetDebugViewChannel =
+  | 'wetness'
+  | 'water'
+  | 'velocity'
+  | 'mass'
+  | 'edge-factor'
+  | 'mask-mismatch'
+
+/**
  * Compressed snapshot of a layer's wet-state (wetMap + pigmentA) over the
  * stroke's dirty rect. Written by the renderer on stroke finalize so the
  * wet-simulation module can attach it to the history entry for undo/redo.

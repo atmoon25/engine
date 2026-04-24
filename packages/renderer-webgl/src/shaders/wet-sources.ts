@@ -197,10 +197,17 @@ uniform float u_flow;      // brush flow — adds to standing water R channel
 
 void main() {
   vec4 pig = texture(u_pigmentA, v_uv);
-  float hasMass = step(0.005, pig.a);
+  // Smooth seed ramp instead of the previous binary step(0.005, mass).
+  // The hard step produced a razor-sharp wet/dry boundary at the stamp
+  // footprint's edge, which the capillary + diffusion passes then
+  // amplified into a visible phantom rim that didn't track the visible
+  // pigment silhouette. A smoothstep over a narrow mass band lets the
+  // wet front fade continuously so transport gates see the same gradient
+  // the silhouette reads visually.
+  float seed = smoothstep(0.002, 0.06, pig.a);
   // R = standing water depth, scales with brush flow so a washy brush
   // pools more. G = paper moisture, scales with brush wetness directly.
-  outWet = vec4(hasMass * u_flow, hasMass * u_wetness, 0.0, 1.0);
+  outWet = vec4(seed * u_flow, seed * u_wetness, 0.0, 1.0);
 }
 `
 
@@ -262,10 +269,15 @@ float cellWeight(float wetness) {
 void main() {
   vec4 c = texture(u_pigmentA, v_uv);
   float wetness = texture(u_wetMap, v_uv).g;
-  // Drying / dry regions don't diffuse. Below a small threshold the
-  // Jacobi step would smear pigment into paper-dry neighbourhoods
-  // (losing the silhouette) so we keep it off until water is present.
-  if (wetness < 0.01 || u_diffuseRate < 0.001) { fragColor = c; return; }
+  if (u_diffuseRate < 0.001) { fragColor = c; return; }
+  // Smooth wet-front gate. Replaces the previous wetness < 0.01 hard
+  // cutoff which produced a sudden "island" where diffusion simply
+  // switched off — the boundary became a step, which the downstream
+  // K-M compositor then rendered as a visible phantom rim. A
+  // smoothstep lets pigment transport fade out continuously so the
+  // visible silhouette and the transport envelope track together.
+  float wetGate = smoothstep(0.002, 0.08, wetness);
+  if (wetGate < 0.001) { fragColor = c; return; }
 
   vec2 d = u_texelSize * max(u_capillaryRadius * max(u_cellScale, 0.25), 0.0);
   vec4 l = texture(u_pigmentA, v_uv - vec2(d.x, 0.0));
@@ -279,8 +291,10 @@ void main() {
   float wsum = wl + wr + wu + wd;
   vec4 avg = (wsum > 0.0) ? ((l * wl + r * wr + u * wu + dn * wd) / wsum) : c;
 
-  // Mix toward local neighbourhood average, weighted by wetness × rate.
-  float k = clamp(u_diffuseRate * wetness, 0.0, 0.5);
+  // Mix toward local neighbourhood average, weighted by the smooth gate.
+  // Using wetGate instead of raw wetness keeps the mix continuous through
+  // the drying front — no sudden jump from "full diffusion" to "none".
+  float k = clamp(u_diffuseRate * wetGate, 0.0, 0.5);
   fragColor = mix(c, avg, k);
 }
 `
@@ -333,7 +347,14 @@ void main() {
   float wd = texture(u_wetMap, v_uv + vec2(0.0, u_texelSize.y)).g;
   float neighbourWet = (wl + wr + wu + wd) * 0.25;
   float edgeFactor = clamp((w.g - neighbourWet) / max(w.g, 1e-3), 0.0, 1.0);
-  float edgeBoost = 1.0 + edgeFactor * clamp(u_edgeDarkening, 0.0, 1.0) * 2.0;
+  // Secondary edge enhancer. The primary rim look now comes from the
+  // front-coupled pigment deposit pass (wet-edge-deposit.frag), which
+  // accumulates actual pigment mass at the silhouette rather than
+  // merely biasing drying. Keeping a mild evaporate-side boost lets
+  // edgeDarkening still shape drying cadence (rim dries a touch
+  // faster), but the 2× coefficient that carried the original look is
+  // replaced with 0.6× so the two mechanisms don't double up.
+  float edgeBoost = 1.0 + edgeFactor * clamp(u_edgeDarkening, 0.0, 1.0) * 0.6;
 
   float water = max(w.r - decay * edgeBoost, 0.0);
   // Paper-held moisture (G) drains more slowly than standing water (R)
@@ -429,10 +450,13 @@ float samplePaper(vec2 uv) {
 void main() {
   float wetness = sampleWetness(v_uv);
   vec2 v = sampleVel(v_uv);
-  // Outside the wet region: decay aggressively and output. Keeps velocity
-  // from leaking outside the stroke footprint where there's no water to
-  // support it.
-  if (wetness < 0.005) {
+  // Smooth wet-front gate mirrors the diffuse + seed passes so all three
+  // transport passes share one shape of boundary. The previous
+  // wetness < 0.005 hard cutoff produced a step-function in the
+  // velocity field right at the drying edge; that step showed up as a
+  // phantom rim in the mask-mismatch diagnostic (red = wet without mass).
+  float wetGate = smoothstep(0.002, 0.08, wetness);
+  if (wetGate < 0.001) {
     outVelocity = vec4(v * 0.5, 0.0, 1.0);
     return;
   }
@@ -453,14 +477,40 @@ void main() {
   float wD = sampleWetness(v_uv + vec2(0.0, d3.y));
   vec2 gradWet = vec2(wR - wL, wD - wU) * 0.5;
 
+  // Gradient of standing water (wetMap.r, not .g). Used to push pigment
+  // OUTWARD at the wet front: where the interior pools water, the edge
+  // naturally receives the overflow. Negating the gradient points the
+  // term from high-water interior toward low-water edges. The polish
+  // plan (§4) specifically calls for rebalancing the inward backrun
+  // pull with an outward spread source; previously pigment only had
+  // capillary (into paper valleys) and backrun (inward) as horizontal
+  // terms, which biased common presets toward center-pooling.
+  float rC = texture(u_wetMap, v_uv).r;
+  float rL = texture(u_wetMap, v_uv - vec2(d3.x, 0.0)).r;
+  float rR = texture(u_wetMap, v_uv + vec2(d3.x, 0.0)).r;
+  float rU = texture(u_wetMap, v_uv - vec2(0.0, d3.y)).r;
+  float rD = texture(u_wetMap, v_uv + vec2(0.0, d3.y)).r;
+  vec2 gradWater = vec2(rR - rL, rD - rU) * 0.5;
+
   // Scale to pixels-per-tick using dtMs so capillary speed is framerate-
   // independent. The tuning constants are chosen so at dt=16ms the
   // strongest flow is ~1 texel/tick — advect then moves pigment at a
   // visible rate without overshooting and introducing feedback.
   float dtScale = clamp(u_dtMs / 16.0, 0.1, 4.0);
-  vec2 capillary = -gradPaper * u_capillaryGain * wetness * dtScale;
-  vec2 backrun = gradWet * u_backrunStrength * dtScale;
-  vec2 vNext = v * clamp(u_damping, 0.0, 1.0) + capillary + backrun;
+  // Scale the source terms by wetGate so boundary transitions stay
+  // continuous. Using wetGate instead of raw wetness also means the
+  // capillary push saturates sooner — water fully engaged once the
+  // paper is reliably wet, not a linear ramp that accidentally
+  // disadvantages thin edges over thick interiors.
+  vec2 capillary = -gradPaper * u_capillaryGain * wetGate * dtScale;
+  vec2 backrun = gradWet * u_backrunStrength * wetGate * dtScale;
+  // Outward water-spread. Coefficient tied to backrunStrength with a
+  // 0.5 ratio so a brush authored for strong blooms still looks like
+  // a backrun, not a gentle bleed — backrun dominates at peak but the
+  // outward term shaves off the "center pool" that earlier versions
+  // tended to produce in the soft-bloom parity swatch.
+  vec2 outward = -gradWater * u_backrunStrength * 0.5 * wetGate * dtScale;
+  vec2 vNext = v * clamp(u_damping, 0.0, 1.0) + capillary + backrun + outward;
 
   // Reflective wet/dry boundary: suppress velocity components that would
   // push pigment across a dry neighbour.
@@ -551,6 +601,193 @@ void main() {
   float srcWet = texture(u_wetMap, srcUv).g;
   float wetBlend = cellWeight(srcWet);
   fragColor = mix(c, texture(u_pigmentA, srcUv), wetBlend);
+}
+`
+
+/**
+ * Debug-view pass. Samples the sim's internal state (wetMap, velocity,
+ * pigmentA) and paints it into an RGBA8 target so the visual-tests panel
+ * can capture what the diffusion/capillary/evaporate chain is actually
+ * doing. Not part of the render path — invoked by `bakeWetDebugView` to
+ * replace a tile's baked content with a diagnostic image.
+ *
+ * Channels:
+ *   - wetness:    wetMap.g (paper moisture)        → magenta ramp
+ *   - water:      wetMap.r (standing water)        → cyan ramp
+ *   - velocity:   |velocity|, dir(velocity)        → hue+magnitude
+ *   - mass:       pigmentA.a (accumulated mass)    → white ramp
+ *   - edge-factor: local wetness vs neighbours     → red ramp
+ *   - mask-mismatch: wetMap.g vs pigmentA.a mass   → red where wet without
+ *                 pigment (phantom boundary), green where pigment without
+ *                 wetness (isolated island), yellow where both coincide.
+ */
+export const WET_DEBUG_VIEW_VERT = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 a_position;
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_position * 0.5 + 0.5;
+  gl_Position = vec4(a_position, 0.0, 1.0);
+}
+`
+
+export const WET_DEBUG_VIEW_FRAG = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_wetMap;
+uniform sampler2D u_velocity;
+uniform sampler2D u_pigmentA;
+uniform vec2 u_texelSize;
+// 0 = wetness, 1 = water, 2 = velocity, 3 = mass, 4 = edge-factor,
+// 5 = mask-mismatch
+uniform int u_channel;
+uniform float u_edgeDarkening;
+
+void main() {
+  if (u_channel == 0) {
+    float w = texture(u_wetMap, v_uv).g;
+    // Magenta ramp so wetness reads distinct from raw pigment.
+    fragColor = vec4(w, 0.0, w, 1.0);
+    return;
+  }
+  if (u_channel == 1) {
+    float r = texture(u_wetMap, v_uv).r;
+    fragColor = vec4(0.0, r, r, 1.0);
+    return;
+  }
+  if (u_channel == 2) {
+    vec2 v = texture(u_velocity, v_uv).rg;
+    float mag = clamp(length(v) * 0.5, 0.0, 1.0);
+    // Encode direction as hue via a cheap two-axis split; magnitude is alpha.
+    float ax = v.x * 0.5 + 0.5;
+    float ay = v.y * 0.5 + 0.5;
+    fragColor = vec4(ax * mag, ay * mag, (1.0 - ax) * mag, mag);
+    return;
+  }
+  if (u_channel == 3) {
+    float m = texture(u_pigmentA, v_uv).a;
+    float t = clamp(m * 0.5, 0.0, 1.0);
+    fragColor = vec4(t, t, t, 1.0);
+    return;
+  }
+  if (u_channel == 4) {
+    // Reproduce the evaporate shader's edge-factor formula so callers can
+    // see what drives the current (subtle) edge-darkening pass.
+    float wc = texture(u_wetMap, v_uv).g;
+    float wl = texture(u_wetMap, v_uv - vec2(u_texelSize.x, 0.0)).g;
+    float wr = texture(u_wetMap, v_uv + vec2(u_texelSize.x, 0.0)).g;
+    float wu = texture(u_wetMap, v_uv - vec2(0.0, u_texelSize.y)).g;
+    float wd = texture(u_wetMap, v_uv + vec2(0.0, u_texelSize.y)).g;
+    float neigh = (wl + wr + wu + wd) * 0.25;
+    float edge = clamp((wc - neigh) / max(wc, 1e-3), 0.0, 1.0);
+    float boost = edge * clamp(u_edgeDarkening, 0.0, 1.0) * 2.0;
+    fragColor = vec4(boost, 0.0, 0.0, 1.0);
+    return;
+  }
+  // mask-mismatch: show where wet-sim "thinks" paint should live vs. where
+  // pigment actually landed. Red = wet map says wet, pigment missing.
+  // Green = pigment is present but the wet map has dried below threshold
+  // (silhouette "stuck" without moisture to let it move). Yellow = both.
+  float wet = texture(u_wetMap, v_uv).g;
+  float mass = texture(u_pigmentA, v_uv).a;
+  float phantom = step(0.08, wet) * (1.0 - smoothstep(0.0, 0.06, mass));
+  float island = step(0.12, mass) * (1.0 - smoothstep(0.0, 0.05, wet));
+  fragColor = vec4(phantom, island, 0.0, max(phantom, island));
+}
+`
+
+/**
+ * Front-coupled pigment deposition pass. The previous edge-darkening
+ * mechanism (evaporate.frag's `edgeBoost`) only biased drying rate — so
+ * the rim look came indirectly from a wetMap gradient and didn't deposit
+ * any actual pigment at the silhouette. This pass fixes that: at a
+ * receding wet front (wetness-gradient magnitude high) with meaningful
+ * local mass, accumulate a little extra pigment into pigmentA. Physically:
+ * evaporating water can't carry suspended pigment over the dry neighbour,
+ * so it deposits there — the Curtis 1997 boundary-layer behaviour.
+ *
+ * Reads pigmentA + wetMap, writes pigmentB (same-format ping-pong) so the
+ * caller swaps after this pass. Because we multiply pig.rgb and pig.a by
+ * the same factor, K_eff is unchanged — only thickness rises, which the
+ * K-M compositor renders as a darker rim that tracks the visible pigment
+ * silhouette (not the wetMap).
+ */
+export const WET_EDGE_DEPOSIT_VERT = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 a_position;
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_position * 0.5 + 0.5;
+  gl_Position = vec4(a_position, 0.0, 1.0);
+}
+`
+
+export const WET_EDGE_DEPOSIT_FRAG = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_pigmentA;
+uniform sampler2D u_wetMap;
+uniform vec2 u_texelSize;
+uniform float u_edgeDarkening;   // 0..1 user slider
+uniform float u_rimIntensity;    // scale on the per-pass mass boost
+uniform float u_rimWidth;        // smoothstep band width on gradient magnitude
+uniform float u_dtMs;
+
+void main() {
+  vec4 pig = texture(u_pigmentA, v_uv);
+  // No pigment means nothing to deposit. Leave the texel alone so the
+  // pass is strictly additive on inhabited pixels.
+  if (pig.a < 0.01 || u_edgeDarkening < 0.001) { fragColor = pig; return; }
+
+  // Central-difference wetness gradient. The magnitude spikes where the
+  // drying front is receding, which is exactly the band where the real
+  // watercolor boundary-layer deposition happens.
+  float wC = texture(u_wetMap, v_uv).g;
+  float wL = texture(u_wetMap, v_uv - vec2(u_texelSize.x, 0.0)).g;
+  float wR = texture(u_wetMap, v_uv + vec2(u_texelSize.x, 0.0)).g;
+  float wU = texture(u_wetMap, v_uv - vec2(0.0, u_texelSize.y)).g;
+  float wD = texture(u_wetMap, v_uv + vec2(0.0, u_texelSize.y)).g;
+  vec2 gradWet = vec2(wR - wL, wD - wU) * 0.5;
+  float gradMag = length(gradWet);
+
+  // Rim factor: smooth ramp on gradient magnitude × user slider. The
+  // smoothstep band width is exposed as u_rimWidth so tuning can
+  // trade crispness (narrow band, high contrast) against softness
+  // (wide band, subtle boost). The default values come from the
+  // renderer side so preset authors can override without touching
+  // the shader.
+  float rimBand = max(u_rimWidth, 0.005);
+  float rimCurve = smoothstep(rimBand * 0.25, rimBand, gradMag);
+  // Only deposit where there is still some water left — dry cells get
+  // no further motion, and the deposition physics requires water to
+  // actually be receding. Using wC directly (not the smooth gate from
+  // the transport passes) so the rim can persist even once the cell's
+  // wetness has dropped into the transition band.
+  float stillWet = smoothstep(0.01, 0.12, wC);
+
+  float dtScale = clamp(u_dtMs / 16.0, 0.1, 4.0);
+  float boost = rimCurve * stillWet
+    * clamp(u_edgeDarkening, 0.0, 1.0)
+    * max(u_rimIntensity, 0.0)
+    * dtScale;
+
+  // Cap per-pass boost so two neighbouring ticks don't double-deposit
+  // into a halo. 0.25 == "+25 percent mass per tick at peak"; in
+  // practice the rimCurve only fires in a 1-3 texel band so the
+  // integrated effect over the drying window is a darker silhouette,
+  // not a runaway rim.
+  float factor = 1.0 + min(boost, 0.25);
+  fragColor = vec4(pig.rgb * factor, pig.a * factor);
 }
 `
 

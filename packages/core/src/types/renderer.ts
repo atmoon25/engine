@@ -5,7 +5,7 @@ import type { LockedStrokeConfig } from './stroke.js'
 import type { ViewportTransform, ViewportState } from './viewport.js'
 import type { Size, ColorRGBA, DocumentPoint } from './primitives.js'
 import type { FlatExportOptions, FlatExportResult } from './export.js'
-import type { ResolvedWatercolorParams, WetSplatCommand } from './wet-sim.js'
+import type { ResolvedWatercolorParams, WetDebugViewChannel, WetSplatCommand } from './wet-sim.js'
 
 export type StampCommand = {
   readonly position: DocumentPoint
@@ -110,6 +110,14 @@ export interface DrawingRenderer {
   tickWetSimulation?(layerId: LayerId, dtMs: number, params: ResolvedWatercolorParams): void
   /** Bake the K-M display output back into the layer's RGBA8 texture on full dry. */
   bakeDryWetLayer?(layerId: LayerId): void
+  /**
+   * Diagnostic: replace the layer's visible RGBA8 with a false-color view of
+   * the wet simulation's internal state — wetness / water / velocity /
+   * accumulated pigment mass / evaporate-edge factor / wet-vs-mass mismatch.
+   * Used by the visual-tests harness to capture the specific regressions the
+   * watercolor polish pass is chasing; production code should never call this.
+   */
+  bakeWetDebugView?(layerId: LayerId, channel: WetDebugViewChannel): void
   /** Discard the wet-sim state for a layer without baking (stroke cancel). */
   discardWetLayer?(layerId: LayerId): void
   /** Introspection: is the layer currently participating in wet simulation? */

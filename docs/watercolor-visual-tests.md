@@ -165,6 +165,40 @@ into its wet deposit. Expected: 0.00 = wet brush ignores dry pigment;
 1.00 = wet brush lifts the dry base's color into its own, muddying the
 overlay.
 
+## Wet-Debug (sim-internal diagnostics)
+
+The Wet-Debug rows don't sweep a parameter — each tile bakes a false-
+color view of one wet-sim internal channel in place of the K-M composite.
+They exist so the specific regressions the watercolor polish plan is
+chasing (center-pooling, weak rim, phantom boundary) have a capturable
+signal, not a subjective judgement call.
+
+### `center-pooling diagnostic`
+Same wet stroke rendered five times at the same tick count, swapping
+what gets baked at the end:
+- `normal (K-M)` — the production K-M output for context.
+- `wetness map` — wetMap.g painted as a magenta ramp.
+- `pigment mass` — pigmentA.a painted as a white ramp.
+- `mask-mismatch` — red where wet without pigment, green where pigment
+  without wet. Should be near-black on a healthy run.
+- `velocity` — velocity-field direction + magnitude as a false-color
+  image. Arrows pointing outward at the stroke edge prove the outward
+  water-spread term is carrying pigment, not just backrun pulling it in.
+
+### `edge-darkening diagnostic`
+Drying stroke with `edgeDarkening=1.0` viewed through four channels
+plus the normal K-M output. The `edge factor` tile is the evaporate
+shader's live edge calculation; the `pigment mass` tile is the
+front-deposition pass output. These two bands should align with the
+visible silhouette in the `normal (K-M)` tile — Phase 3 of the polish
+plan was about making them align.
+
+### `phantom boundary diagnostic`
+Late-dry stroke captured at increasing tick counts. The mask-mismatch
+overlay should stay almost black across `@10t / @25t / @45t`; a
+growing red band means the wet front has decoupled from the visible
+silhouette and Phase 2 unification is broken.
+
 ## Wet-Edge
 
 ### `edge darkening` (0.00 → 1.00)
@@ -205,9 +239,44 @@ test coverage will be added then.
 
 ## What still looks wrong
 
-- `edge darkening` — effect is monotonic but subtle at row-crop scale.
-  Real Fresco-class rim requires wetness-gradient capillary deposition
-  which is partially in place but not tied to edge-darken yet.
 - `B+R → violet` in `mix-pairs` — requires the mid-saturation primaries
   chosen in the row; at fully-saturated primaries it collapses to grey
   (single-constant K-M limitation).
+
+## Capture runtime
+
+`pnpm capture:visual-tests` renders the full grid for one preset
+(default) or all nine (`ALL_PRESETS=1`). The wait-for-`ok=N` timeout
+was raised from 30s to 600s so the script survives heavy wet-sim
+rows on slow GL backends (swiftshader in CI / sandboxes). On a real
+GPU the single-preset run still lands well under 60s; on
+swiftshader it can take 6+ minutes because every tick is 5+
+full-screen shader passes.
+
+## What changed in the watercolor polish pass
+
+Branch `claude/watercolor-simulation-audit-mUouF` replaced three
+behaviours that were producing the "phantom boundary" and "weak rim"
+regressions the plan audit surfaced. Downstream tiles now read:
+
+- `edge darkening` — the rim is stronger than before at the same
+  slider value. A Phase 3 front-coupled deposition pass now
+  accumulates actual pigment mass at the receding wet front, so the
+  rim darkening tracks the visible silhouette instead of coming from
+  a drying-rate bias in the evaporate shader.
+- `backrun strength` — the centre-pooling tendency that common
+  presets used to exhibit has eased up. Phase 4 added an outward
+  water-spread term that shares transport budget with backrun, so at
+  peak bloom the perceived cauliflower is similar but quieter
+  interior pooling.
+- `spread over time` / `drying rate` — wet front is continuous, not
+  binary. Phase 2 replaced the `step(0.005, mass)` seed and the
+  `wetness < 0.01` / `< 0.005` hard cutoffs in diffuse / capillary
+  with a shared smoothstep gate. The drying transition no longer
+  produces a visible phantom boundary where the wet map freezes but
+  mass has moved on.
+- New `Wet-Debug` rows — false-color views of wetMap, velocity,
+  pigmentA mass, the evaporate edge factor, and a wet-vs-mass mask
+  mismatch overlay. These are the acceptance signals for the polish
+  pass; regressions in the structural checks show up here long
+  before the K-M swatches read wrong.

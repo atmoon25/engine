@@ -127,6 +127,18 @@ export const ROW_DESCRIPTIONS: ReadonlyMap<string, string> = new Map([
   ['Wet-Reference::parity swatches',
     'Five canonical Fresco signatures (one per tile). See docs/watercolor-parity.md for target appearance.'],
 
+  // ----- Wet-Debug --------------------------------------------------------
+  // Diagnostic rows for the watercolor polish pass. Each tile bakes a
+  // false-color view of the wet-sim's internal state so regressions
+  // (center-pooling, weak edge rim, phantom wet-vs-mass boundary) have a
+  // capturable signal instead of being inferred from the K-M composite.
+  ['Wet-Debug::center-pooling diagnostic',
+    'Soft-bloom scenario. Left: normal K-M. Then: wetness · pigment mass · mask-mismatch · velocity field.'],
+  ['Wet-Debug::edge-darkening diagnostic',
+    'Drying stroke. Normal · wetness · edge-factor (current) · mass · mask-mismatch. Rim should align with silhouette.'],
+  ['Wet-Debug::phantom boundary diagnostic',
+    'Late-dry stroke. Normal · mask-mismatch 10t · 25t · 45t · wetness@45t. Red = wet without pigment.'],
+
   // ----- Stamp -------------------------------------------------------------
   ['Stamp::size',
     'Single centered stamp per tile. Left: tiny dot. Right: fills the cell.'],
@@ -1225,6 +1237,198 @@ export const ROWS: readonly Row[] = [
     ],
   },
 
+  // ----- Wet-Debug (Phase 1 instrumentation) --------------------------------
+  // Diagnostic rows that replace the K-M composite output with a false-color
+  // view of the simulation's internal textures. The point is to make the
+  // specific regressions the watercolor polish is targeting visible and
+  // capturable:
+  //   1. `center-pooling` — see whether mass is stuck in the interior vs.
+  //      carried outward by the capillary/backrun pair.
+  //   2. `edge-darkening` — see what `edgeDarkening` is actually doing
+  //      (currently: a subtle dry-rate bias, not a rim deposition).
+  //   3. `phantom boundary` — see wet regions that persist after pigment
+  //      mass has already dissipated, producing a sim mask that no longer
+  //      matches the visible silhouette.
+  //
+  // Each tile's first slot is the normal K-M bake for context; the rest use
+  // `debugWetView` to swap the bake for a diagnostic channel.
+  {
+    section: 'Wet-Debug',
+    name: 'center-pooling diagnostic',
+    stroke: 'straight',
+    // Match the soft-bloom scenario from Wet-Reference but with milder
+    // backrun so pooling is easier to read at 50px.
+    override: compose(sized(50), asWatercolor('custom-rgb'),
+      withWatercolorParam('flow', 0.9),
+      withWatercolorParam('wetness', 1.0),
+      withWatercolorParam('pigmentLoad', 0.5),
+      withWatercolorParam('bleed', 0.8),
+      withWatercolorParam('backrunStrength', 0.8),
+      withWatercolorParam('capillaryRadius', 2.5),
+      withWatercolorParam('dryingRate', 0.2),
+      withWatercolorParam('paperGrainStrength', 0.2),
+      withWatercolorParam('edgeDarkening', 0.5),
+      withWatercolorParam('pickup', 0.1)),
+    tiles: [
+      {
+        label: 'normal (K-M)',
+        strokeColors: [{ r: 0.55, g: 0.25, b: 0.12, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 18,
+      },
+      {
+        label: 'wetness map',
+        strokeColors: [{ r: 0.55, g: 0.25, b: 0.12, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 18,
+        debugWetView: 'wetness',
+      },
+      {
+        label: 'pigment mass',
+        strokeColors: [{ r: 0.55, g: 0.25, b: 0.12, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 18,
+        debugWetView: 'mass',
+      },
+      {
+        label: 'mask-mismatch',
+        strokeColors: [{ r: 0.55, g: 0.25, b: 0.12, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 18,
+        debugWetView: 'mask-mismatch',
+      },
+      {
+        label: 'velocity',
+        strokeColors: [{ r: 0.55, g: 0.25, b: 0.12, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 18,
+        debugWetView: 'velocity',
+      },
+    ],
+  },
+  {
+    section: 'Wet-Debug',
+    name: 'edge-darkening diagnostic',
+    stroke: 'straight',
+    // Drying stroke with strong edgeDarkening so the current
+    // evaporate-side edge factor is at its most expressive; the visual
+    // test then shows how indirect that path is (the factor lives in
+    // the wetMap gradient, not in the visible pigment silhouette).
+    override: compose(sized(46), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('pigmentLoad', 0.3),
+      withWatercolorParam('flow', 0.5),
+      withWatercolorParam('wetness', 0.9),
+      withWatercolorParam('bleed', 0.4),
+      withWatercolorParam('dryingRate', 0.35),
+      withWatercolorParam('edgeDarkening', 1.0),
+      withWatercolorParam('pickup', 0)),
+    tiles: [
+      {
+        label: 'normal (K-M)',
+        strokeColors: [{ r: 0.30, g: 0.45, b: 0.75, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 22,
+      },
+      {
+        label: 'wetness @ 22t',
+        strokeColors: [{ r: 0.30, g: 0.45, b: 0.75, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 22,
+        debugWetView: 'wetness',
+      },
+      {
+        label: 'edge factor',
+        strokeColors: [{ r: 0.30, g: 0.45, b: 0.75, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 22,
+        debugWetView: 'edge-factor',
+      },
+      {
+        label: 'pigment mass',
+        strokeColors: [{ r: 0.30, g: 0.45, b: 0.75, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 22,
+        debugWetView: 'mass',
+      },
+      {
+        label: 'mask-mismatch',
+        strokeColors: [{ r: 0.30, g: 0.45, b: 0.75, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 22,
+        debugWetView: 'mask-mismatch',
+      },
+    ],
+  },
+  {
+    section: 'Wet-Debug',
+    name: 'phantom boundary diagnostic',
+    stroke: 'straight',
+    // Slow drying + moderate bleed so the wetMap lingers after the
+    // pigment footprint has dispersed, which is the geometry that
+    // produces the phantom-boundary artifact the polish plan targets.
+    override: compose(sized(44), asWatercolor('custom-rgb'),
+      withWatercolorParam('paperGrainStrength', 0),
+      withWatercolorParam('pigmentLoad', 0.35),
+      withWatercolorParam('flow', 0.7),
+      withWatercolorParam('wetness', 0.95),
+      withWatercolorParam('bleed', 0.7),
+      withWatercolorParam('dryingRate', 0.12),
+      withWatercolorParam('edgeDarkening', 0.3),
+      withWatercolorParam('pickup', 0)),
+    tiles: [
+      {
+        label: 'normal @ 25t',
+        strokeColors: [{ r: 0.45, g: 0.20, b: 0.60, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 25,
+      },
+      {
+        label: 'mismatch @ 10t',
+        strokeColors: [{ r: 0.45, g: 0.20, b: 0.60, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 10,
+        debugWetView: 'mask-mismatch',
+      },
+      {
+        label: 'mismatch @ 25t',
+        strokeColors: [{ r: 0.45, g: 0.20, b: 0.60, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 25,
+        debugWetView: 'mask-mismatch',
+      },
+      {
+        label: 'mismatch @ 45t',
+        strokeColors: [{ r: 0.45, g: 0.20, b: 0.60, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 45,
+        debugWetView: 'mask-mismatch',
+      },
+      {
+        label: 'wetness @ 45t',
+        strokeColors: [{ r: 0.45, g: 0.20, b: 0.60, a: 1 }],
+        targetLayerKind: 'material_raster',
+        mutate: d => d,
+        tickCount: 45,
+        debugWetView: 'wetness',
+      },
+    ],
+  },
+
   // ----- Stamp --------------------------------------------------------------
   // Size: one centered stamp per tile so the difference reads as "tiny dot →
   // fills the cell" rather than a thin line's thickness changing subtly.
@@ -1960,7 +2164,14 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
           for (let t = 0; t < (tile.tickCount ?? 0); t++) {
             renderer.tickWetSimulation(wetLayerId, 16, params)
           }
-          renderer.bakeDryWetLayer(wetLayerId)
+          if (tile.debugWetView && renderer.bakeWetDebugView) {
+            // Diagnostic swap: render the chosen sim channel into the layer
+            // instead of the K-M composite. Same bake-then-clear semantics
+            // as the normal path so the next tile starts clean.
+            renderer.bakeWetDebugView(wetLayerId, tile.debugWetView)
+          } else {
+            renderer.bakeDryWetLayer(wetLayerId)
+          }
           wetSimModule.notifyLayerBaked(wetLayerId)
         }
       }
