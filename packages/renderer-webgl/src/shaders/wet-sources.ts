@@ -681,8 +681,12 @@ void main() {
     return;
   }
   if (u_channel == 4) {
-    // Reproduce the evaporate shader's edge-factor formula so callers can
-    // see what drives the current (subtle) edge-darkening pass.
+    // Mirror the evaporate shader's edge-factor formula exactly so this
+    // channel is a ground-truth view of what drives the secondary
+    // edge-darkening bias. Coefficient must stay in lockstep with
+    // WET_EVAPORATE_FRAG's edgeBoost (0.6 after the Phase 3 demotion
+    // from 2.0). A mismatched gain would overstate the rim by 3x+ and
+    // defeat the whole point of the diagnostic.
     float wc = texture(u_wetMap, v_uv).g;
     float wl = texture(u_wetMap, v_uv - vec2(u_texelSize.x, 0.0)).g;
     float wr = texture(u_wetMap, v_uv + vec2(u_texelSize.x, 0.0)).g;
@@ -690,7 +694,7 @@ void main() {
     float wd = texture(u_wetMap, v_uv + vec2(0.0, u_texelSize.y)).g;
     float neigh = (wl + wr + wu + wd) * 0.25;
     float edge = clamp((wc - neigh) / max(wc, 1e-3), 0.0, 1.0);
-    float boost = edge * clamp(u_edgeDarkening, 0.0, 1.0) * 2.0;
+    float boost = edge * clamp(u_edgeDarkening, 0.0, 1.0) * 0.6;
     fragColor = vec4(boost, 0.0, 0.0, 1.0);
     return;
   }

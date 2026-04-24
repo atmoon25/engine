@@ -195,6 +195,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       wetEvaporate = createWetEvaporateProgram(gl)
       wetCapillary = createWetCapillaryProgram(gl)
       wetAdvect = createWetAdvectProgram(gl)
+      wetDebugView = createWetDebugViewProgram(gl)
+      wetEdgeDeposit = createWetEdgeDepositProgram(gl)
       capabilities = introspectCapabilities(gl)
       // Internal self-healing: mark all GPU-backed fields invalid on context
       // loss and rebuild them on restore. Runs BEFORE subscriber handlers so
