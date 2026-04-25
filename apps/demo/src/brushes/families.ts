@@ -87,9 +87,10 @@ const watercolorRound: BrushDefinition = {
     spacing: { base: 0.12, minDistance: 0.5 },
     smoothing: { mode: 'ema', amount: 0.5 },
   },
-  shape: { kind: 'soft-circle', hardness: 0.45 },
+  shape: { kind: 'soft-circle', hardness: 0.45, aspectRatio: 0.92 },
   dynamics: {
     pressure: { sizeInfluence: 0.4, opacityInfluence: 0.5 },
+    jitter: { position: 1.2, size: 0.08, rotation: 0.15 },
   },
   composite: { strokeOpacity: 1 },
   material: {
@@ -119,6 +120,7 @@ const watercolorFlat: BrushDefinition = {
   shape: { kind: 'soft-circle', hardness: 0.55, aspectRatio: 0.3 },
   dynamics: {
     pressure: { sizeInfluence: 0.35, opacityInfluence: 0.35 },
+    jitter: { position: 1.0, size: 0.06, rotation: 0.08 },
   },
   composite: { strokeOpacity: 1 },
   material: {
@@ -145,9 +147,10 @@ const watercolorWash: BrushDefinition = {
     spacing: { base: 0.35, minDistance: 1.5 },
     smoothing: { mode: 'ema', amount: 0.65 },
   },
-  shape: { kind: 'soft-circle', hardness: 0.1 },
+  shape: { kind: 'soft-circle', hardness: 0.1, aspectRatio: 0.88 },
   dynamics: {
     pressure: { sizeInfluence: 0.25, opacityInfluence: 0.6 },
+    jitter: { position: 2.5, size: 0.1, rotation: 0.2 },
   },
   composite: { strokeOpacity: 1 },
   material: {
@@ -174,9 +177,10 @@ const watercolorDetail: BrushDefinition = {
     spacing: { base: 0.08, minDistance: 0.3 },
     smoothing: { mode: 'ema', amount: 0.35 },
   },
-  shape: { kind: 'soft-circle', hardness: 0.75 },
+  shape: { kind: 'soft-circle', hardness: 0.75, aspectRatio: 0.95 },
   dynamics: {
     pressure: { sizeInfluence: 0.55, opacityInfluence: 0.45 },
+    jitter: { position: 0.35, size: 0.05, rotation: 0.1 },
   },
   composite: { strokeOpacity: 1 },
   material: {
@@ -203,9 +207,10 @@ const watercolorBloom: BrushDefinition = {
     spacing: { base: 0.22, minDistance: 1 },
     smoothing: { mode: 'ema', amount: 0.5 },
   },
-  shape: { kind: 'soft-circle', hardness: 0.3 },
+  shape: { kind: 'soft-circle', hardness: 0.3, aspectRatio: 0.85 },
   dynamics: {
     pressure: { sizeInfluence: 0.35, opacityInfluence: 0.4 },
+    jitter: { position: 2.0, size: 0.12, rotation: 0.25 },
   },
   composite: { strokeOpacity: 1 },
   material: {
