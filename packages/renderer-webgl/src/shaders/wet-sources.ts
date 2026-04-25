@@ -528,13 +528,7 @@ void main() {
   // a backrun, not a gentle bleed — backrun dominates at peak but the
   // outward term shaves off the "center pool" that earlier versions
   // tended to produce in the soft-bloom parity swatch.
-  // standingGate fades the term out as the standing-water pool (R) collapses.
-  // Without it, gradWater stays sharp around a shrinking centre pool while
-  // wetGate (G channel) decays more slowly, so -gradWater squirts pigment
-  // outward from the middle during the final drying ticks — reading as a
-  // second darker pass sweeping outward across the stroke.
-  float standingGate = smoothstep(0.02, 0.08, rC);
-  vec2 outward = -gradWater * u_backrunStrength * 0.5 * wetGate * standingGate * dtScale;
+  vec2 outward = -gradWater * u_backrunStrength * 0.5 * wetGate * dtScale;
   vec2 vNext = v * clamp(u_damping, 0.0, 1.0) + capillary + backrun + outward;
 
   // Wet-edge cohesion. Discrete 5-point Laplacian of wetness reuses the
@@ -868,7 +862,19 @@ void main() {
   // unbounded mass even at very high rimIntensity values.
   float maxBoost = clamp(0.10 * max(u_rimIntensity, 0.0), 0.0, 1.0);
   float factor = 1.0 + min(boost, maxBoost);
-  fragColor = vec4(pig.rgb * factor, pig.a * factor);
+  // Cap accumulated mass to stay safely inside fp16 range. pigmentA is
+  // RGBA16F (max ~65504); without this cap a wide brush + many drying ticks
+  // can drive pig.a past fp16 max while pig.rgb (smaller for K<1 colours
+  // like purple) stays finite, collapsing K = pig.rgb / pig.a to ~0. The
+  // K-M compositor then renders K=0 as pure white (R = (1-Rg)/(1-Rg) = 1),
+  // which gets baked into the substrate and propagates via rewetting —
+  // visible as the late-drying white-spread "infection" on overlapping
+  // saturated strokes. effFactor scales rgb by the SAME ratio as the
+  // capped alpha so the K invariant is preserved.
+  const float MAX_MASS = 32.0;
+  float newAlpha = min(pig.a * factor, MAX_MASS);
+  float effFactor = newAlpha / pig.a;
+  fragColor = vec4(pig.rgb * effFactor, newAlpha);
 }
 `
 
@@ -957,6 +963,19 @@ float kmOverSubstrate(float K, float Rg, float t) {
 void main() {
   vec4 pig = texture(u_pigmentA, v_uv);
   vec4 sub = texture(u_substrate, v_uv);
+
+  // Defensive cap: pigmentA is RGBA16F (max ~65504). Additive deposit
+  // blending of many overlapping stamps (gl.blendFunc(ONE, ONE)) plus the
+  // multiplicative WET_EDGE_DEPOSIT boost can saturate pig.a to fp16 max
+  // while pig.rgb stays finite for K<1 colours, which makes K = rgb/a
+  // collapse to 0 and renders as pure white through the K-M math below.
+  // Cap here so the compositor produces a sane K even if upstream lets
+  // mass run away. Scale rgb by the same ratio to preserve K.
+  const float MAX_MASS = 32.0;
+  if (pig.a > MAX_MASS) {
+    pig.rgb *= MAX_MASS / pig.a;
+    pig.a = MAX_MASS;
+  }
 
   float mass = pig.a;
   if (mass < EPS) {
