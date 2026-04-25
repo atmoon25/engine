@@ -78,6 +78,21 @@ describe('wet-edge-deposit pass (Phase 3)', () => {
     expect(WET_EDGE_DEPOSIT_FRAG).not.toContain('min(boost, 0.25)')
   })
 
+  it('rim is gated on wet-on-dry transitions, not wet-on-wet', () => {
+    // A wetness gradient can exist between two actively-wet regions
+    // (a stroke doubling back into its own wet area, two overlapping
+    // stamps at different wetness levels). Physically no rim forms
+    // there — there's no drying boundary, just adjacent pools. Require
+    // at least one neighbour to be near-dry paper so the rim only
+    // fires at genuine wet→dry transitions.
+    expect(WET_EDGE_DEPOSIT_FRAG).toMatch(/minNeighborWet\s*=\s*min\(min\(wL,\s*wR\),\s*min\(wU,\s*wD\)\)/)
+    expect(WET_EDGE_DEPOSIT_FRAG).toMatch(/wetOnDryGate\s*=\s*1\.0\s*-\s*smoothstep\(\s*0\.02\s*,\s*0\.10\s*,\s*minNeighborWet\s*\)/)
+    // The gate must be folded into rimBoost, alongside rimCurve and
+    // stillWet, so all three constraints have to be satisfied for
+    // the rim to deposit.
+    expect(WET_EDGE_DEPOSIT_FRAG).toContain('rimCurve * stillWet * wetOnDryGate')
+  })
+
   it('granulation is additive, not multiplicative', () => {
     // Granulation has no wetness-gradient gate (paper texture reads
     // through the entire wet body, not just the receding front), so

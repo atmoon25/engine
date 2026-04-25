@@ -832,13 +832,25 @@ void main() {
   // wetness has dropped into the transition band.
   float stillWet = smoothstep(0.01, 0.12, wC);
 
+  // Wet-on-dry gate: a wetness gradient also exists between two
+  // actively-wet regions (e.g. a stroke doubling back into its own
+  // wet area, or two overlapping stamps with slightly different
+  // wetness levels), but no rim should form there — physically,
+  // there's no drying boundary, just two pools at different depths.
+  // Require at least one neighbour to be near-dry paper so the rim
+  // fires only at genuine wet→dry transitions.
+  float minNeighborWet = min(min(wL, wR), min(wU, wD));
+  float wetOnDryGate = 1.0 - smoothstep(0.02, 0.10, minNeighborWet);
+
   float dtScale = clamp(u_dtMs / 16.0, 0.1, 4.0);
   // Rim term: multiplicative on existing mass, gated by rimCurve so it
   // only fires inside the narrow band where the wetness gradient peaks
   // (the receding wet front). Each texel sits in that band briefly as
   // the front sweeps past, so cumulative compounding is bounded by
-  // front-traversal time, not by the full drying window.
-  float rimBoost = rimCurve * stillWet
+  // front-traversal time, not by the full drying window. wetOnDryGate
+  // additionally suppresses the rim where the gradient runs between
+  // two wet regions instead of into dry paper.
+  float rimBoost = rimCurve * stillWet * wetOnDryGate
     * clamp(u_edgeDarkening, 0.0, 1.0)
     * dtScale;
 
