@@ -116,4 +116,24 @@ describe('watercolor params resolver', () => {
     expect(resolved.flow).toBe(WATERCOLOR_DEFAULTS.flow)
     expect(resolved.bleed).toBe(WATERCOLOR_DEFAULTS.bleed)
   })
+
+  it('resolves the front-deposition rim params on the brush + layer paths', () => {
+    // rimIntensity scales the per-pass mass-boost cap inside the
+    // wet-edge-deposit shader; rimWidth shapes the gradient band
+    // smoothstep. Both promoted from hardcoded renderer values to
+    // brush/layer params so presets can tune rim ceiling vs softness.
+    const resolved = resolveWatercolorParams(
+      { rimIntensity: 1.6, rimWidth: 0.08 },
+      { rimIntensity: 0.4, rimWidth: 0.4 },
+    )
+    expect(resolved.rimIntensity).toBe(1.6)
+    expect(resolved.rimWidth).toBe(0.08)
+    // And layer-only fallback when the brush omits them.
+    const layerOnly = resolveWatercolorParams(
+      undefined,
+      { rimIntensity: 0.5 },
+    )
+    expect(layerOnly.rimIntensity).toBe(0.5)
+    expect(layerOnly.rimWidth).toBe(WATERCOLOR_DEFAULTS.rimWidth)
+  })
 })

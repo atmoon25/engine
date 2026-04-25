@@ -51,11 +51,17 @@ describe('wet-edge-deposit pass (Phase 3)', () => {
     expect(WET_EDGE_DEPOSIT_FRAG).toContain('u_rimIntensity')
   })
 
-  it('caps the per-pass boost so successive ticks do not runaway', () => {
+  it('caps the per-pass boost via a rimIntensity-scaled ceiling', () => {
     // Without the cap, a 1-texel band gets exponentially darker as the
     // pass re-applies across ticks — the mask-mismatch diagnostic
     // would then light up with an island that has no wet support.
-    expect(WET_EDGE_DEPOSIT_FRAG).toContain('min(boost, 0.25)')
+    // rimIntensity scales the cap directly so the user-facing knob
+    // means "rim ceiling" rather than "an extra multiplier the cap
+    // ignores". Baseline is 0.10 (= +10 percent peak per tick).
+    expect(WET_EDGE_DEPOSIT_FRAG).toContain('0.10 * max(u_rimIntensity, 0.0)')
+    expect(WET_EDGE_DEPOSIT_FRAG).toContain('min(boost, maxBoost)')
+    // Old hardcoded 0.25 cap must be gone.
+    expect(WET_EDGE_DEPOSIT_FRAG).not.toContain('min(boost, 0.25)')
   })
 })
 

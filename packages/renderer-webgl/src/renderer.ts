@@ -584,12 +584,13 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           wetMap: entry.wetMap,
           texelSize,
           edgeDarkening: params.edgeDarkening,
-          // Defaults chosen so the combined effect at edgeDarkening=1.0
-          // reads as a classic Curtis boundary rim without looking
-          // cartoonish. Phase 5 may expose rimIntensity / rimWidth as
-          // per-brush params if presets need per-stroke control.
-          rimIntensity: 1.0,
-          rimWidth: 0.18,
+          // rimIntensity scales the per-pass mass-boost cap directly;
+          // rimWidth is the smoothstep upper bound on the wetness-
+          // gradient magnitude. Both promoted to the brush schema in
+          // place of the previous hardcoded 1.0 / 0.18 so presets and
+          // power users can tune rim ceiling vs band width.
+          rimIntensity: params.rimIntensity,
+          rimWidth: params.rimWidth,
           dtMs,
         })
         wetSim.swapPigment(layerId)

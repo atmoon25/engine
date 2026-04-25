@@ -263,7 +263,17 @@ regressions the plan audit surfaced. Downstream tiles now read:
   slider value. A Phase 3 front-coupled deposition pass now
   accumulates actual pigment mass at the receding wet front, so the
   rim darkening tracks the visible silhouette instead of coming from
-  a drying-rate bias in the evaporate shader.
+  a drying-rate bias in the evaporate shader. Two new brush params
+  shape the rim alongside the headline `edgeDarkening` slider:
+  - `rimIntensity` (default 1.0) scales the per-pass mass-boost
+    ceiling inside `wet-edge-deposit.frag`. 1.0 = +10% mass at the
+    peak texel per tick; raise for stronger rims, lower for subtler
+    ones. Acts as the "ceiling" knob; `edgeDarkening` is the
+    "intensity" knob.
+  - `rimWidth` (default 0.18) sets the upper smoothstep bound on the
+    wetness-gradient magnitude. Narrow (~0.08) gives a crisp rim that
+    only fires at sharp drying fronts; wide (~0.35) gives a soft halo
+    over a broader transition.
 - `backrun strength` — the centre-pooling tendency that common
   presets used to exhibit has eased up. Phase 4 added an outward
   water-spread term that shares transport budget with backrun, so at

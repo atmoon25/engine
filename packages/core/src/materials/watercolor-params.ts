@@ -14,12 +14,13 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   pigmentDensity: 1.0,
   dilution: 0.3,
   bleed: 0.5,
-  // edgeDarkening nudged down from 0.6 to 0.5. The Phase 3 front-
-  // deposition pass makes the same slider value produce a visibly
-  // stronger rim than the old evaporate-bias path did, so the
-  // midpoint setting used to feel "just right" and now lands a touch
-  // hot. Presets that want the old-strength rim can set 0.65.
-  edgeDarkening: 0.5,
+  // edgeDarkening tuned to 0.3 once the Phase 3 front-deposition pass
+  // actually started running (the prior init bug had been masking it).
+  // With the dedicated deposit accumulating mass at the rim every
+  // tick, 0.5 produced a visibly heavy outline and 0.3 reads as the
+  // "subtle Curtis rim" the polish plan was after. Presets that want
+  // a heavier rim can override per-brush via `material.params`.
+  edgeDarkening: 0.3,
   dryingRate: 0.3,
   // backrunStrength nudged down from 0.4 to 0.35 because the Phase 4
   // outward water-spread term now shares the per-tick transport
@@ -33,6 +34,14 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   pigmentStaining: 0.4,
   pigmentKS: 'generic',
   capillaryRadius: 1.5,
+  // Front-deposition rim ceiling. 1.0 == the shader's baseline
+  // 10%-per-peak-tick cap; raise above 1.0 for power users who want a
+  // stronger rim, lower for a subtler one.
+  rimIntensity: 1.0,
+  // Front-deposition gradient band width. Was hardcoded inside the
+  // renderer's tickWetSimulation; promoted to a brush-level param so
+  // presets can tune the rim's crispness vs softness directly.
+  rimWidth: 0.18,
   cellMode: 'natural',
   cellThreshold: 0.5,
   cellSoftness: 0.12,
@@ -85,7 +94,8 @@ export const resolveWatercolorParams = (
     'flow', 'wetness', 'pigmentLoad', 'pigmentDensity', 'dilution', 'bleed',
     'edgeDarkening', 'dryingRate', 'backrunStrength', 'rewetting',
     'pickup', 'depositRate', 'paperGrainStrength', 'pigmentStaining',
-    'capillaryRadius', 'cellThreshold', 'cellSoftness',
+    'capillaryRadius', 'rimIntensity', 'rimWidth',
+    'cellThreshold', 'cellSoftness',
     'cellScale', 'cellDepth',
   ]
 

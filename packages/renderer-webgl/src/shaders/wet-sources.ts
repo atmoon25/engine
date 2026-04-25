@@ -785,17 +785,24 @@ void main() {
   float stillWet = smoothstep(0.01, 0.12, wC);
 
   float dtScale = clamp(u_dtMs / 16.0, 0.1, 4.0);
+  // Boost magnitude before capping. rimCurve and stillWet shape WHERE
+  // mass accumulates (the receding-front band); edgeDarkening shapes
+  // the user-facing intensity of the effect.
   float boost = rimCurve * stillWet
     * clamp(u_edgeDarkening, 0.0, 1.0)
-    * max(u_rimIntensity, 0.0)
     * dtScale;
 
-  // Cap per-pass boost so two neighbouring ticks don't double-deposit
-  // into a halo. 0.25 == "+25 percent mass per tick at peak"; in
-  // practice the rimCurve only fires in a 1-3 texel band so the
-  // integrated effect over the drying window is a darker silhouette,
-  // not a runaway rim.
-  float factor = 1.0 + min(boost, 0.25);
+  // Cap per-pass boost so successive ticks don't compound into a
+  // runaway halo. 0.10 baseline = "at most +10 percent mass per tick
+  // at the peak texel"; integrated over a 30-tick drying window that's
+  // a couple of stops darker at the silhouette without saturating.
+  // u_rimIntensity scales the cap directly so a power-user knob of
+  // 2.0 means "let the rim go up to +20 percent per tick" while
+  // values below 1.0 ratchet the ceiling down for subtler rims.
+  // The hard cap at 1.0 prevents a single bad tick from depositing
+  // unbounded mass even at very high rimIntensity values.
+  float maxBoost = clamp(0.10 * max(u_rimIntensity, 0.0), 0.0, 1.0);
+  float factor = 1.0 + min(boost, maxBoost);
   fragColor = vec4(pig.rgb * factor, pig.a * factor);
 }
 `
