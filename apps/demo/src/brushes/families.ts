@@ -103,6 +103,13 @@ const watercolorRound: BrushDefinition = {
       paperGrainStrength: 0.5, pigmentStaining: 0.4,
       pigmentKS: 'custom-rgb',
       capillaryRadius: 1.5,
+      // Phase 3 shape knobs. paperTooth injects asymmetry (channelised
+      // capillary flow along paper grain); surfaceTension keeps the
+      // resulting front coherent rather than fingered; granulation adds
+      // light interior speckle in paper troughs as the stroke dries.
+      paperTooth: 0.45,
+      surfaceTension: 0.55,
+      granulation: 0.25,
     },
   },
 }
