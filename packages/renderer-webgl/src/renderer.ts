@@ -521,6 +521,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           cellSoftness: params.cellSoftness,
           cellScale: params.cellScale,
           cellDepth: params.cellDepth,
+          paperTooth: params.paperTooth,
           dtMs,
         })
         wetSim.swapVelocity(layerId)

@@ -63,10 +63,20 @@ export type WatercolorParams = {
    * (~0.35) = soft halo across a broader transition.
    */
   readonly rimWidth?: number
+  /**
+   * Peak-resistance vs trough-pooling bias on the paper height field used
+   * by the capillary pass. 0 = paper height is sampled flat (current
+   * baseline behaviour); 1 = profile is contrast-stretched so peaks read
+   * as resistance and troughs as channels. Higher values let paper grain
+   * drive an irregular, channelized wet front instead of a circular one.
+   * Distinct from `paperGrainStrength`, which controls *coverage*
+   * modulation at deposit time, not flow geometry.
+   */
+  readonly paperTooth?: number
   // Phase 3 planned additions (see WATERCOLOR_DEFAULTS comment block):
-  //   granulation, paperTooth, surfaceTension — deferred until the
-  //   respective shader passes are wired. Keep presets/docs consistent
-  //   with this set before reintroducing them.
+  //   granulation, surfaceTension — deferred until the respective shader
+  //   passes are wired. Keep presets/docs consistent with this set before
+  //   reintroducing them.
   /**
    * Wet/dry boundary shaping mode for the simulation neighborhood gates.
    * - natural: smooth transitions at the drying edge

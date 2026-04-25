@@ -422,6 +422,7 @@ uniform float u_cellThreshold;       // wetness threshold
 uniform float u_cellSoftness;        // transition width
 uniform float u_cellScale;           // gradient footprint scale
 uniform float u_cellDepth;           // geometric gate strength
+uniform float u_paperTooth;          // 0 = flat profile, 1 = max contrast
 uniform float u_dtMs;
 
 const float PAPER_PITCH_PX = 256.0;
@@ -432,6 +433,17 @@ vec2 sampleVel(vec2 uv) {
 
 float sampleWetness(vec2 uv) {
   return texture(u_wetMap, uv).g;
+}
+
+// Contrast-stretch the paper height around 0.5 by tooth. At tooth=0 the
+// profile is unchanged so the capillary gradient matches pre-Phase 3
+// behaviour exactly. At tooth=1 peaks rise toward 1 and troughs fall toward
+// 0, sharpening the gradient and channelising flow into valleys.
+float toothShape(float h, float tooth) {
+  float t = clamp(tooth, 0.0, 1.0);
+  if (t < 0.001) return h;
+  float sharp = smoothstep(0.3, 0.7, h);
+  return mix(h, sharp, t);
 }
 
 float cellWeight(float wetness) {
@@ -449,7 +461,8 @@ float samplePaper(vec2 uv) {
   if (u_paperReady == 0) return 0.0;
   float scale = max(u_paperScale, 0.01);
   vec2 puv = (uv * u_documentSize) * scale / PAPER_PITCH_PX;
-  return texture(u_paperTexture, puv).r;
+  float h = texture(u_paperTexture, puv).r;
+  return toothShape(h, u_paperTooth);
 }
 
 void main() {
