@@ -73,10 +73,20 @@ export type WatercolorParams = {
    * modulation at deposit time, not flow geometry.
    */
   readonly paperTooth?: number
+  /**
+   * Wet-edge cohesion in the capillary pass. Damps capillary velocity in
+   * proportion to the local curvature of the wet front (Laplacian of
+   * wetMap.g). 0 = no cohesion, the wet front is free to develop fingers
+   * and scallops driven by paperTooth and capillary flow; 1 = strong
+   * cohesion, high-curvature regions are pulled back so the front stays
+   * smooth. Acts as the smoothness counterweight to paperTooth's
+   * channelisation — high tooth + low surfaceTension produces the most
+   * irregular silhouette.
+   */
+  readonly surfaceTension?: number
   // Phase 3 planned additions (see WATERCOLOR_DEFAULTS comment block):
-  //   granulation, surfaceTension — deferred until the respective shader
-  //   passes are wired. Keep presets/docs consistent with this set before
-  //   reintroducing them.
+  //   granulation — deferred until its shader pass is wired. Keep
+  //   presets/docs consistent before reintroducing it.
   /**
    * Wet/dry boundary shaping mode for the simulation neighborhood gates.
    * - natural: smooth transitions at the drying edge

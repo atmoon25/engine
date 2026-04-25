@@ -46,6 +46,11 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   // Default 0 → capillary pass samples paper height as-is, matching the
   // pre-Phase 3 behaviour exactly. Presets opt in to channelize flow.
   paperTooth: 0,
+  // Default 0 → wet front has no curvature-driven damping, matching the
+  // pre-Phase 3 behaviour exactly. Presets that opt into paperTooth
+  // typically also raise surfaceTension to keep the channelisation from
+  // running away into incoherent fingers.
+  surfaceTension: 0,
   cellMode: 'natural',
   cellThreshold: 0.5,
   cellSoftness: 0.12,
@@ -63,9 +68,9 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
 //                     Intended to modulate deposit by paper height during the
 //                     evaporate pass. Note: `PigmentPreset.granulation` is a
 //                     separate, implemented pigment property and stays.
-//   - surfaceTension  wet-edge cohesion term for the capillary pass.
 //
-// `paperTooth` shipped in Phase 3 — see WATERCOLOR_DEFAULTS above.
+// `paperTooth` and `surfaceTension` shipped in Phase 3 — see
+// WATERCOLOR_DEFAULTS above.
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   typeof v === 'object' && v !== null
@@ -98,7 +103,7 @@ export const resolveWatercolorParams = (
     'edgeDarkening', 'dryingRate', 'backrunStrength', 'rewetting',
     'pickup', 'depositRate', 'paperGrainStrength', 'pigmentStaining',
     'capillaryRadius', 'rimIntensity', 'rimWidth', 'paperTooth',
-    'cellThreshold', 'cellSoftness',
+    'surfaceTension', 'cellThreshold', 'cellSoftness',
     'cellScale', 'cellDepth',
   ]
 

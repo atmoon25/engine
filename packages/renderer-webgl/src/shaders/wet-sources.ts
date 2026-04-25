@@ -423,6 +423,7 @@ uniform float u_cellSoftness;        // transition width
 uniform float u_cellScale;           // gradient footprint scale
 uniform float u_cellDepth;           // geometric gate strength
 uniform float u_paperTooth;          // 0 = flat profile, 1 = max contrast
+uniform float u_surfaceTension;      // 0 = no cohesion, 1 = strong damping at high curvature
 uniform float u_dtMs;
 
 const float PAPER_PITCH_PX = 256.0;
@@ -529,6 +530,20 @@ void main() {
   // tended to produce in the soft-bloom parity swatch.
   vec2 outward = -gradWater * u_backrunStrength * 0.5 * wetGate * dtScale;
   vec2 vNext = v * clamp(u_damping, 0.0, 1.0) + capillary + backrun + outward;
+
+  // Wet-edge cohesion. Discrete 5-point Laplacian of wetness reuses the
+  // four wL/wR/wU/wD samples already loaded for gradWet (no extra texture
+  // taps). |Lap| spikes at the wet front where wetness is locally
+  // bulging or pinching; multiplying by u_surfaceTension gives a
+  // velocity damping factor that smooths high-curvature regions back
+  // toward the bulk shape. Capped at 0.85 so the front can never be
+  // fully frozen — capillary transport stays alive even at peak
+  // cohesion. At u_surfaceTension=0 the factor collapses to 1.0 and
+  // vNext is unchanged (matches pre-Phase 3 behaviour byte-for-byte
+  // when the param defaults to 0).
+  float lapWet = (wL + wR + wU + wD) - 4.0 * wetness;
+  float cohesion = clamp(u_surfaceTension * abs(lapWet) * 12.0, 0.0, 0.85);
+  vNext *= (1.0 - cohesion);
 
   // Reflective wet/dry boundary: suppress velocity components that would
   // push pigment across a dry neighbour.
