@@ -46,7 +46,7 @@ describe('wet-edge-deposit pass (Phase 3)', () => {
     // propagates via rewetting). MAX_MASS = 32 leaves visual headroom
     // since outA = 1 - exp(-mass·0.7) saturates well below this.
     expect(WET_EDGE_DEPOSIT_FRAG).toContain('MAX_MASS')
-    expect(WET_EDGE_DEPOSIT_FRAG).toMatch(/min\(\s*pig\.a\s*\*\s*factor\s*,\s*MAX_MASS\s*\)/)
+    expect(WET_EDGE_DEPOSIT_FRAG).toMatch(/min\(\s*pig\.a\s*\*\s*factor\s*\+\s*granDeposit\s*,\s*MAX_MASS\s*\)/)
   })
 
   it('gates on wetness-gradient magnitude, not wetness itself', () => {
@@ -65,7 +65,7 @@ describe('wet-edge-deposit pass (Phase 3)', () => {
     expect(WET_EDGE_DEPOSIT_FRAG).toContain('u_rimIntensity')
   })
 
-  it('caps the per-pass boost via a rimIntensity-scaled ceiling', () => {
+  it('caps the per-pass rim boost via a rimIntensity-scaled ceiling', () => {
     // Without the cap, a 1-texel band gets exponentially darker as the
     // pass re-applies across ticks — the mask-mismatch diagnostic
     // would then light up with an island that has no wet support.
@@ -73,9 +73,30 @@ describe('wet-edge-deposit pass (Phase 3)', () => {
     // means "rim ceiling" rather than "an extra multiplier the cap
     // ignores". Baseline is 0.10 (= +10 percent peak per tick).
     expect(WET_EDGE_DEPOSIT_FRAG).toContain('0.10 * max(u_rimIntensity, 0.0)')
-    expect(WET_EDGE_DEPOSIT_FRAG).toContain('min(boost, maxBoost)')
+    expect(WET_EDGE_DEPOSIT_FRAG).toContain('min(rimBoost, maxBoost)')
     // Old hardcoded 0.25 cap must be gone.
     expect(WET_EDGE_DEPOSIT_FRAG).not.toContain('min(boost, 0.25)')
+  })
+
+  it('granulation is additive, not multiplicative', () => {
+    // Granulation has no wetness-gradient gate (paper texture reads
+    // through the entire wet body, not just the receding front), so
+    // when it was folded into rimBoost as `boost += trough * ... `
+    // the multiplicative per-tick factor compounded across the full
+    // drying window and saturated any wash to alpha=1 regardless of
+    // opacity / dilution / pigment-load. Switching granulation to an
+    // additive deposit keeps the trough texture readout while
+    // bounding total contribution by per-tick rate × drying-window
+    // length. Lock that in here so a future refactor doesn't quietly
+    // re-introduce multiplicative granulation.
+    expect(WET_EDGE_DEPOSIT_FRAG).toMatch(/granDeposit\s*=\s*trough\s*\*\s*stillWet/)
+    // The granulation block must NOT add into the rim's multiplicative
+    // boost — that was the bug.
+    expect(WET_EDGE_DEPOSIT_FRAG).not.toMatch(/boost\s*\+=\s*trough/)
+    expect(WET_EDGE_DEPOSIT_FRAG).not.toMatch(/rimBoost\s*\+=\s*trough/)
+    // Final mass update folds in granDeposit additively, after the
+    // rim multiplier has been applied and capped.
+    expect(WET_EDGE_DEPOSIT_FRAG).toContain('pig.a * factor + granDeposit')
   })
 })
 

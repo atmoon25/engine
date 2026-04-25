@@ -833,21 +833,24 @@ void main() {
   float stillWet = smoothstep(0.01, 0.12, wC);
 
   float dtScale = clamp(u_dtMs / 16.0, 0.1, 4.0);
-  // Boost magnitude before capping. rimCurve and stillWet shape WHERE
-  // mass accumulates (the receding-front band); edgeDarkening shapes
-  // the user-facing intensity of the effect.
-  float boost = rimCurve * stillWet
+  // Rim term: multiplicative on existing mass, gated by rimCurve so it
+  // only fires inside the narrow band where the wetness gradient peaks
+  // (the receding wet front). Each texel sits in that band briefly as
+  // the front sweeps past, so cumulative compounding is bounded by
+  // front-traversal time, not by the full drying window.
+  float rimBoost = rimCurve * stillWet
     * clamp(u_edgeDarkening, 0.0, 1.0)
     * dtScale;
 
-  // Granulation: heavy pigment settles into paper troughs as water
-  // evaporates. Fires throughout the wet stamp body (gated by stillWet
-  // so it tracks the drying front rather than the flat interior of a
-  // soaked stroke), biased toward low paper-height texels. Reuses the
-  // same per-tick scale + cap mechanism as the rim term so the two
-  // never compound into a runaway halo. At u_granulation=0 the term
-  // vanishes; at high paper height it vanishes too — only troughs
-  // accept the extra deposit.
+  // Granulation: paper-trough texture revealed by sedimenting pigment.
+  // Was previously folded into rimBoost as a multiplicative term, but
+  // unlike the rim it has no gradient gate — it fires across the entire
+  // wet body for the entire drying window. Multiplied per tick, that
+  // compounded any wash to alpha=1 regardless of opacity / dilution /
+  // pigment-load settings. Switching to an additive deposit keeps the
+  // paper-texture readout (troughs darken, peaks don't) while bounding
+  // total contribution by the per-tick rate × drying-window length.
+  float granDeposit = 0.0;
   if (granOn) {
     float scale = max(u_paperScale, 0.01);
     vec2 puv = (v_uv * u_documentSize) * scale / EDGE_DEPOSIT_PAPER_PITCH_PX;
@@ -857,20 +860,21 @@ void main() {
     // wash of extra mass.
     float trough = (1.0 - clamp(h, 0.0, 1.0));
     trough = trough * trough;
-    boost += trough * stillWet * clamp(u_granulation, 0.0, 1.0) * dtScale;
+    // 0.015 per-tick coefficient: at granulation=0.25 over a 60-tick
+    // drying window, the deepest troughs accumulate ~0.225 mass —
+    // visible paper texture without driving K-M alpha toward 1.
+    granDeposit = trough * stillWet * clamp(u_granulation, 0.0, 1.0) * dtScale * 0.015;
   }
 
-  // Cap per-pass boost so successive ticks don't compound into a
+  // Cap per-pass rim boost so successive ticks don't compound into a
   // runaway halo. 0.10 baseline = "at most +10 percent mass per tick
-  // at the peak texel"; integrated over a 30-tick drying window that's
-  // a couple of stops darker at the silhouette without saturating.
-  // u_rimIntensity scales the cap directly so a power-user knob of
-  // 2.0 means "let the rim go up to +20 percent per tick" while
-  // values below 1.0 ratchet the ceiling down for subtler rims.
-  // The hard cap at 1.0 prevents a single bad tick from depositing
+  // at the peak texel". u_rimIntensity scales the cap directly so a
+  // power-user knob of 2.0 means "let the rim go up to +20 percent
+  // per tick"; values below 1.0 ratchet the ceiling down for subtler
+  // rims. Hard cap at 1.0 prevents a single bad tick from depositing
   // unbounded mass even at very high rimIntensity values.
   float maxBoost = clamp(0.10 * max(u_rimIntensity, 0.0), 0.0, 1.0);
-  float factor = 1.0 + min(boost, maxBoost);
+  float factor = 1.0 + min(rimBoost, maxBoost);
   // Cap accumulated mass to stay safely inside fp16 range. pigmentA is
   // RGBA16F (max ~65504); without this cap a wide brush + many drying ticks
   // can drive pig.a past fp16 max while pig.rgb (smaller for K<1 colours
@@ -879,9 +883,11 @@ void main() {
   // which gets baked into the substrate and propagates via rewetting —
   // visible as the late-drying white-spread "infection" on overlapping
   // saturated strokes. effFactor scales rgb by the SAME ratio as the
-  // capped alpha so the K invariant is preserved.
+  // capped alpha so the K invariant is preserved (granDeposit inherits
+  // the existing K_eff at this texel — granulation is the same pigment
+  // settling further, not a new colour).
   const float MAX_MASS = 32.0;
-  float newAlpha = min(pig.a * factor, MAX_MASS);
+  float newAlpha = min(pig.a * factor + granDeposit, MAX_MASS);
   float effFactor = newAlpha / pig.a;
   fragColor = vec4(pig.rgb * effFactor, newAlpha);
 }
