@@ -84,9 +84,17 @@ export type WatercolorParams = {
    * irregular silhouette.
    */
   readonly surfaceTension?: number
-  // Phase 3 planned additions (see WATERCOLOR_DEFAULTS comment block):
-  //   granulation — deferred until its shader pass is wired. Keep
-  //   presets/docs consistent before reintroducing it.
+  /**
+   * Pigment settling into paper troughs as water evaporates. Acts during
+   * the front-coupled deposition pass: where wetness is receding AND the
+   * paper height is in a trough, accumulate a small extra mass to model
+   * heavy pigment falling out of suspension into the valley. Produces
+   * the speckled / sedimenting look of granulating pigments on rough
+   * paper. Distinct from `PigmentPreset.granulation`, which is a per-
+   * pigment K/S-table property; this is the per-brush user knob layered
+   * on top of that baseline character.
+   */
+  readonly granulation?: number
   /**
    * Wet/dry boundary shaping mode for the simulation neighborhood gates.
    * - natural: smooth transitions at the drying edge

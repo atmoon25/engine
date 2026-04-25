@@ -774,17 +774,28 @@ out vec4 fragColor;
 
 uniform sampler2D u_pigmentA;
 uniform sampler2D u_wetMap;
+uniform sampler2D u_paperTexture;
+uniform int u_paperReady;
+uniform vec2 u_documentSize;
+uniform float u_paperScale;
 uniform vec2 u_texelSize;
 uniform float u_edgeDarkening;   // 0..1 user slider
 uniform float u_rimIntensity;    // scale on the per-pass mass boost
 uniform float u_rimWidth;        // smoothstep band width on gradient magnitude
+uniform float u_granulation;     // 0..1 paper-trough sedimentation deposit
 uniform float u_dtMs;
+
+const float EDGE_DEPOSIT_PAPER_PITCH_PX = 256.0;
 
 void main() {
   vec4 pig = texture(u_pigmentA, v_uv);
   // No pigment means nothing to deposit. Leave the texel alone so the
-  // pass is strictly additive on inhabited pixels.
-  if (pig.a < 0.01 || u_edgeDarkening < 0.001) { fragColor = pig; return; }
+  // pass is strictly additive on inhabited pixels. Run when either the
+  // edge-darkening rim or the granulation term is active — both share
+  // the front-coupled drying mechanism.
+  bool rimOn = u_edgeDarkening > 0.001;
+  bool granOn = u_granulation > 0.001 && u_paperReady == 1;
+  if (pig.a < 0.01 || (!rimOn && !granOn)) { fragColor = pig; return; }
 
   // Central-difference wetness gradient. The magnitude spikes where the
   // drying front is receding, which is exactly the band where the real
@@ -819,6 +830,26 @@ void main() {
   float boost = rimCurve * stillWet
     * clamp(u_edgeDarkening, 0.0, 1.0)
     * dtScale;
+
+  // Granulation: heavy pigment settles into paper troughs as water
+  // evaporates. Fires throughout the wet stamp body (gated by stillWet
+  // so it tracks the drying front rather than the flat interior of a
+  // soaked stroke), biased toward low paper-height texels. Reuses the
+  // same per-tick scale + cap mechanism as the rim term so the two
+  // never compound into a runaway halo. At u_granulation=0 the term
+  // vanishes; at high paper height it vanishes too — only troughs
+  // accept the extra deposit.
+  if (granOn) {
+    float scale = max(u_paperScale, 0.01);
+    vec2 puv = (v_uv * u_documentSize) * scale / EDGE_DEPOSIT_PAPER_PITCH_PX;
+    float h = texture(u_paperTexture, puv).r;
+    // 1 - h: troughs read 1, peaks read 0. Power-of-2 sharpens the
+    // bias so the speckle reads as "valley pooling", not a uniform
+    // wash of extra mass.
+    float trough = (1.0 - clamp(h, 0.0, 1.0));
+    trough = trough * trough;
+    boost += trough * stillWet * clamp(u_granulation, 0.0, 1.0) * dtScale;
+  }
 
   // Cap per-pass boost so successive ticks don't compound into a
   // runaway halo. 0.10 baseline = "at most +10 percent mass per tick

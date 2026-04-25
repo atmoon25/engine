@@ -51,6 +51,10 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   // typically also raise surfaceTension to keep the channelisation from
   // running away into incoherent fingers.
   surfaceTension: 0,
+  // Default 0 → no per-brush granulation deposit (the pigment-preset
+  // granulation character via pigmentKS is unaffected). Raise to add
+  // sedimenting speckle in paper troughs as wetness recedes.
+  granulation: 0,
   cellMode: 'natural',
   cellThreshold: 0.5,
   cellSoftness: 0.12,
@@ -62,15 +66,12 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   initialWetness: 0,
 }
 
-// Phase 3 (planned, not yet wired to any shader — removed from WatercolorParams
-// to stop them shipping as placebo UI controls):
-//   - granulation     pigment settling into paper troughs as water evaporates.
-//                     Intended to modulate deposit by paper height during the
-//                     evaporate pass. Note: `PigmentPreset.granulation` is a
-//                     separate, implemented pigment property and stays.
-//
-// `paperTooth` and `surfaceTension` shipped in Phase 3 — see
-// WATERCOLOR_DEFAULTS above.
+// Phase 3 shipped: paperTooth, surfaceTension, granulation are all wired
+// into the wet-sim shaders. See WATERCOLOR_DEFAULTS above for defaults
+// and the `WatercolorParams` doc comments for what each knob does.
+// `PigmentPreset.granulation` (per-pigment K/S-table property) remains a
+// separate, untouched property — `granulation` here is the per-brush user
+// knob layered on top of that baseline character.
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   typeof v === 'object' && v !== null
@@ -103,7 +104,7 @@ export const resolveWatercolorParams = (
     'edgeDarkening', 'dryingRate', 'backrunStrength', 'rewetting',
     'pickup', 'depositRate', 'paperGrainStrength', 'pigmentStaining',
     'capillaryRadius', 'rimIntensity', 'rimWidth', 'paperTooth',
-    'surfaceTension', 'cellThreshold', 'cellSoftness',
+    'surfaceTension', 'granulation', 'cellThreshold', 'cellSoftness',
     'cellScale', 'cellDepth',
   ]
 
