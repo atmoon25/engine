@@ -160,6 +160,15 @@ void main() {
   // Re-premultiply by mass and apply shape coverage + paper modulation.
   // Additive blend in the draw call accumulates across stamps exactly as
   // before; this pass just swapped "stamp K" for "brush-aware K".
+  // Cap effectiveK at MAX_K so high-K colours (pure black derives K~5000
+  // via ksFromReflectance's clamp at R=0.0001) can't drive pig.rgb past
+  // fp16 max under additive accumulation. K=64 already produces R~0
+  // (visually pure black), and limiting K here also caps the rewetting
+  // back-solve (subK = (1-R)^2/(2R) reaches ~500 on a near-black
+  // substrate) so an "infected" black region can't keep amplifying its
+  // own K through repeated rewet-bake cycles.
+  const float MAX_K = 64.0;
+  effectiveK = min(effectiveK, vec3(MAX_K));
   float outMass = stampMass * coverage * paper;
   fragColor = vec4(effectiveK * outMass, outMass);
 }
@@ -999,6 +1008,15 @@ void main() {
   vec3 subLinearRgb = mix(linRgb(u_paperRgba.rgb), linRgb(subRgbUnpremul), sub.a);
 
   vec3 K = pig.rgb / max(mass, EPS);     // K_eff per channel
+  // Defensive K cap. If anything upstream lets pig.rgb saturate to fp16
+  // +Inf (additive accumulation of high-K colours like pure black, where
+  // ksFromReflectance produces K~5000), K = rgb/mass collapses to Inf,
+  // K-M math yields NaN, and hardware clamping gives pure black — which
+  // bakes into substrate and propagates the same way the K=0 white case
+  // did before MAX_MASS. K=64 already produces R~0; clamping here is
+  // visually neutral and prevents the runaway.
+  const float MAX_K = 64.0;
+  K = min(K, vec3(MAX_K));
   // Density scales K quadratically — same pigment mass absorbs more light
   // per unit thickness at higher concentrations. At density 0.3 absorption
   // drops ~10× vs. nominal (light wash reads transparent); at density 2.0
