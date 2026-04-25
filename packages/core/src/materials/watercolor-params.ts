@@ -28,7 +28,15 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   // budget. Net perceived bloom at 1.0 is unchanged; the centre-
   // pooling that common presets drifted into is relieved.
   backrunStrength: 0.35,
-  rewetting: 0.5,
+  // rewetting was 0.5; layering colours over a baked stroke barely shifted
+  // the visible colour because the deposit-time K mix (effectiveK pulled
+  // toward the substrate's back-solved K) compounded with the K-M
+  // compositor's substrate term and the bake-over Porter-Duff pass. K-space
+  // mixing is biased toward whichever K is larger — for dark substrates
+  // subK can hit ~500 (or up to MAX_K=64 after the cap), so even a small
+  // rewetting weight overwhelms the new stamp's K. 0.15 keeps a subtle
+  // wet-brush lifting feel without preventing colour layering on dry layers.
+  rewetting: 0.15,
   pickup: 0.2,
   depositRate: 0.6,
   paperGrainStrength: 0.5,
