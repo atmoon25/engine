@@ -1035,6 +1035,18 @@ export const wireBrushSettingsPanel = (deps: {
       v => v.toFixed(2),
       'How much the paper\'s peaks and valleys show through the stroke. 0 looks like smooth hot-press; 1 is full rough-paper tooth.',
     ))
+    g.appendChild(sliderRow(
+      'Paper bite', matParam('paperTooth', 0), 0, 1, 0.01,
+      v => mutate(setMatParam('paperTooth', v)),
+      v => v.toFixed(2),
+      'How much the paper\'s peaks resist the stroke and its valleys channel it. 0 ignores the grain when spreading; high lets the grain steer the wet front into irregular, paper-driven shapes.',
+    ))
+    g.appendChild(sliderRow(
+      'Granulation', matParam('granulation', 0), 0, 1, 0.01,
+      v => mutate(setMatParam('granulation', v)),
+      v => v.toFixed(2),
+      'Heavy pigment settling into paper troughs as the stroke dries. 0 leaves the interior smooth; high adds the speckled, sedimenting look of granulating pigments. Layers on top of the pigment preset\'s own granulation character.',
+    ))
 
     // ---- How it spreads --------------------------------------------------
     g.appendChild(subHeader('How it spreads'))
@@ -1055,6 +1067,12 @@ export const wireBrushSettingsPanel = (deps: {
       v => mutate(setMatParam('backrunStrength', v)),
       v => v.toFixed(2),
       'How strongly water pushes back into drying zones to form cauliflower blooms. Combine with slow drying for dramatic blooms.',
+    ))
+    g.appendChild(sliderRow(
+      'Edge cohesion', matParam('surfaceTension', 0), 0, 1, 0.01,
+      v => mutate(setMatParam('surfaceTension', v)),
+      v => v.toFixed(2),
+      'How tightly the wet edge holds itself together. 0 lets the front wander into fingers and scallops; high pulls bulges back so the edge stays smooth. The counterweight to Paper bite.',
     ))
 
     // ---- Cell shaping (bloom structure) ---------------------------------
