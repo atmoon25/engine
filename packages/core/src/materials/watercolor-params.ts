@@ -14,13 +14,14 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   pigmentDensity: 1.0,
   dilution: 0.3,
   bleed: 0.5,
-  // edgeDarkening tuned to 0.3 once the Phase 3 front-deposition pass
+  // edgeDarkening tuned to 0.1 once the Phase 3 front-deposition pass
   // actually started running (the prior init bug had been masking it).
   // With the dedicated deposit accumulating mass at the rim every
-  // tick, 0.5 produced a visibly heavy outline and 0.3 reads as the
-  // "subtle Curtis rim" the polish plan was after. Presets that want
-  // a heavier rim can override per-brush via `material.params`.
-  edgeDarkening: 0.3,
+  // tick, anything above ~0.15 reads as a heavy outline rather than
+  // the subtle Curtis-style boundary the polish plan was after.
+  // Presets that want a more pronounced rim can override per-brush
+  // via `material.params`.
+  edgeDarkening: 0.1,
   dryingRate: 0.3,
   // backrunStrength nudged down from 0.4 to 0.35 because the Phase 4
   // outward water-spread term now shares the per-tick transport
