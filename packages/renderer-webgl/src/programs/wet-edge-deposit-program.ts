@@ -11,15 +11,20 @@ const QUAD = new Float32Array([
 export type WetEdgeDepositOptions = {
   readonly pigmentA: Texture2D
   readonly wetMap: Texture2D
+  readonly paperTexture?: Texture2D | null
   readonly texelSize: { readonly x: number; readonly y: number }
-  /** User slider 0..1. 0 disables the pass. */
+  readonly documentSize: { readonly width: number; readonly height: number }
+  readonly paperScale: number
+  /** User slider 0..1. 0 disables the rim deposit. */
   readonly edgeDarkening: number
-  /** Per-tick mass-boost scale. Callers typically pass `1.0` and let
-   *  `rimWidth` + `dtMs` do the shaping. */
+  /** Per-tick mass-boost scale. Callers typically pass 1.0 and let
+   *  rimWidth + dtMs do the shaping. */
   readonly rimIntensity: number
   /** Smoothstep band width on the wetness-gradient magnitude. Narrow =
    *  crisp rim; wide = soft halo. */
   readonly rimWidth: number
+  /** Paper-trough sedimentation deposit 0..1. 0 disables granulation. */
+  readonly granulation: number
   readonly dtMs: number
 }
 
@@ -50,10 +55,17 @@ export const createWetEdgeDepositProgram = (gl: WebGL2RenderingContext): WetEdge
       gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, options.wetMap.handle)
       gl.uniform1i(program.uniform('u_wetMap'), 1)
+      gl.activeTexture(gl.TEXTURE2)
+      gl.bindTexture(gl.TEXTURE_2D, options.paperTexture ? options.paperTexture.handle : null)
+      gl.uniform1i(program.uniform('u_paperTexture'), 2)
+      gl.uniform1i(program.uniform('u_paperReady'), options.paperTexture ? 1 : 0)
+      gl.uniform2f(program.uniform('u_documentSize'), options.documentSize.width, options.documentSize.height)
+      gl.uniform1f(program.uniform('u_paperScale'), options.paperScale)
       gl.uniform2f(program.uniform('u_texelSize'), options.texelSize.x, options.texelSize.y)
       gl.uniform1f(program.uniform('u_edgeDarkening'), options.edgeDarkening)
       gl.uniform1f(program.uniform('u_rimIntensity'), options.rimIntensity)
       gl.uniform1f(program.uniform('u_rimWidth'), options.rimWidth)
+      gl.uniform1f(program.uniform('u_granulation'), options.granulation)
       gl.uniform1f(program.uniform('u_dtMs'), options.dtMs)
       gl.disable(gl.BLEND)
       gl.drawArrays(gl.TRIANGLES, 0, 6)

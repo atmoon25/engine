@@ -23,6 +23,8 @@ export type WetCapillaryOptions = {
   readonly cellSoftness: number
   readonly cellScale: number
   readonly cellDepth: number
+  readonly paperTooth: number
+  readonly surfaceTension: number
   readonly dtMs: number
 }
 
@@ -68,6 +70,8 @@ export const createWetCapillaryProgram = (gl: WebGL2RenderingContext): WetCapill
       gl.uniform1f(program.uniform('u_cellSoftness'), options.cellSoftness)
       gl.uniform1f(program.uniform('u_cellScale'), options.cellScale)
       gl.uniform1f(program.uniform('u_cellDepth'), options.cellDepth)
+      gl.uniform1f(program.uniform('u_paperTooth'), options.paperTooth)
+      gl.uniform1f(program.uniform('u_surfaceTension'), options.surfaceTension)
       gl.uniform1f(program.uniform('u_dtMs'), options.dtMs)
       gl.disable(gl.BLEND)
       gl.drawArrays(gl.TRIANGLES, 0, 6)

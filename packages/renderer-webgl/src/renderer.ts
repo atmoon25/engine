@@ -521,6 +521,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           cellSoftness: params.cellSoftness,
           cellScale: params.cellScale,
           cellDepth: params.cellDepth,
+          paperTooth: params.paperTooth,
+          surfaceTension: params.surfaceTension,
           dtMs,
         })
         wetSim.swapVelocity(layerId)
@@ -576,13 +578,16 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       //     peaks. Unlike the old edge-darkening path (a drying-rate
       //     bias in the evaporate shader), this bumps the actual pigment
       //     silhouette so the rim tracks visible mass, not the wetMap.
-      if (wetEdgeDeposit && params.edgeDarkening > 0.001) {
+      if (wetEdgeDeposit && (params.edgeDarkening > 0.001 || params.granulation > 0.001)) {
         entry.pigmentBFbo.bind()
         gl.viewport(0, 0, entry.size.width, entry.size.height)
         wetEdgeDeposit.draw({
           pigmentA: entry.pigmentA,
           wetMap: entry.wetMap,
+          paperTexture: paperTex,
           texelSize,
+          documentSize: entry.size,
+          paperScale: params.paperScale,
           edgeDarkening: params.edgeDarkening,
           // rimIntensity scales the per-pass mass-boost cap directly;
           // rimWidth is the smoothstep upper bound on the wetness-
@@ -591,6 +596,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           // power users can tune rim ceiling vs band width.
           rimIntensity: params.rimIntensity,
           rimWidth: params.rimWidth,
+          granulation: params.granulation,
           dtMs,
         })
         wetSim.swapPigment(layerId)

@@ -422,6 +422,8 @@ uniform float u_cellThreshold;       // wetness threshold
 uniform float u_cellSoftness;        // transition width
 uniform float u_cellScale;           // gradient footprint scale
 uniform float u_cellDepth;           // geometric gate strength
+uniform float u_paperTooth;          // 0 = flat profile, 1 = max contrast
+uniform float u_surfaceTension;      // 0 = no cohesion, 1 = strong damping at high curvature
 uniform float u_dtMs;
 
 const float PAPER_PITCH_PX = 256.0;
@@ -432,6 +434,17 @@ vec2 sampleVel(vec2 uv) {
 
 float sampleWetness(vec2 uv) {
   return texture(u_wetMap, uv).g;
+}
+
+// Contrast-stretch the paper height around 0.5 by tooth. At tooth=0 the
+// profile is unchanged so the capillary gradient matches pre-Phase 3
+// behaviour exactly. At tooth=1 peaks rise toward 1 and troughs fall toward
+// 0, sharpening the gradient and channelising flow into valleys.
+float toothShape(float h, float tooth) {
+  float t = clamp(tooth, 0.0, 1.0);
+  if (t < 0.001) return h;
+  float sharp = smoothstep(0.3, 0.7, h);
+  return mix(h, sharp, t);
 }
 
 float cellWeight(float wetness) {
@@ -449,7 +462,8 @@ float samplePaper(vec2 uv) {
   if (u_paperReady == 0) return 0.0;
   float scale = max(u_paperScale, 0.01);
   vec2 puv = (uv * u_documentSize) * scale / PAPER_PITCH_PX;
-  return texture(u_paperTexture, puv).r;
+  float h = texture(u_paperTexture, puv).r;
+  return toothShape(h, u_paperTooth);
 }
 
 void main() {
@@ -516,6 +530,20 @@ void main() {
   // tended to produce in the soft-bloom parity swatch.
   vec2 outward = -gradWater * u_backrunStrength * 0.5 * wetGate * dtScale;
   vec2 vNext = v * clamp(u_damping, 0.0, 1.0) + capillary + backrun + outward;
+
+  // Wet-edge cohesion. Discrete 5-point Laplacian of wetness reuses the
+  // four wL/wR/wU/wD samples already loaded for gradWet (no extra texture
+  // taps). |Lap| spikes at the wet front where wetness is locally
+  // bulging or pinching; multiplying by u_surfaceTension gives a
+  // velocity damping factor that smooths high-curvature regions back
+  // toward the bulk shape. Capped at 0.85 so the front can never be
+  // fully frozen — capillary transport stays alive even at peak
+  // cohesion. At u_surfaceTension=0 the factor collapses to 1.0 and
+  // vNext is unchanged (matches pre-Phase 3 behaviour byte-for-byte
+  // when the param defaults to 0).
+  float lapWet = (wL + wR + wU + wD) - 4.0 * wetness;
+  float cohesion = clamp(u_surfaceTension * abs(lapWet) * 12.0, 0.0, 0.85);
+  vNext *= (1.0 - cohesion);
 
   // Reflective wet/dry boundary: suppress velocity components that would
   // push pigment across a dry neighbour.
@@ -746,17 +774,28 @@ out vec4 fragColor;
 
 uniform sampler2D u_pigmentA;
 uniform sampler2D u_wetMap;
+uniform sampler2D u_paperTexture;
+uniform int u_paperReady;
+uniform vec2 u_documentSize;
+uniform float u_paperScale;
 uniform vec2 u_texelSize;
 uniform float u_edgeDarkening;   // 0..1 user slider
 uniform float u_rimIntensity;    // scale on the per-pass mass boost
 uniform float u_rimWidth;        // smoothstep band width on gradient magnitude
+uniform float u_granulation;     // 0..1 paper-trough sedimentation deposit
 uniform float u_dtMs;
+
+const float EDGE_DEPOSIT_PAPER_PITCH_PX = 256.0;
 
 void main() {
   vec4 pig = texture(u_pigmentA, v_uv);
   // No pigment means nothing to deposit. Leave the texel alone so the
-  // pass is strictly additive on inhabited pixels.
-  if (pig.a < 0.01 || u_edgeDarkening < 0.001) { fragColor = pig; return; }
+  // pass is strictly additive on inhabited pixels. Run when either the
+  // edge-darkening rim or the granulation term is active — both share
+  // the front-coupled drying mechanism.
+  bool rimOn = u_edgeDarkening > 0.001;
+  bool granOn = u_granulation > 0.001 && u_paperReady == 1;
+  if (pig.a < 0.01 || (!rimOn && !granOn)) { fragColor = pig; return; }
 
   // Central-difference wetness gradient. The magnitude spikes where the
   // drying front is receding, which is exactly the band where the real
@@ -791,6 +830,26 @@ void main() {
   float boost = rimCurve * stillWet
     * clamp(u_edgeDarkening, 0.0, 1.0)
     * dtScale;
+
+  // Granulation: heavy pigment settles into paper troughs as water
+  // evaporates. Fires throughout the wet stamp body (gated by stillWet
+  // so it tracks the drying front rather than the flat interior of a
+  // soaked stroke), biased toward low paper-height texels. Reuses the
+  // same per-tick scale + cap mechanism as the rim term so the two
+  // never compound into a runaway halo. At u_granulation=0 the term
+  // vanishes; at high paper height it vanishes too — only troughs
+  // accept the extra deposit.
+  if (granOn) {
+    float scale = max(u_paperScale, 0.01);
+    vec2 puv = (v_uv * u_documentSize) * scale / EDGE_DEPOSIT_PAPER_PITCH_PX;
+    float h = texture(u_paperTexture, puv).r;
+    // 1 - h: troughs read 1, peaks read 0. Power-of-2 sharpens the
+    // bias so the speckle reads as "valley pooling", not a uniform
+    // wash of extra mass.
+    float trough = (1.0 - clamp(h, 0.0, 1.0));
+    trough = trough * trough;
+    boost += trough * stillWet * clamp(u_granulation, 0.0, 1.0) * dtScale;
+  }
 
   // Cap per-pass boost so successive ticks don't compound into a
   // runaway halo. 0.10 baseline = "at most +10 percent mass per tick

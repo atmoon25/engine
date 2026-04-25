@@ -63,10 +63,38 @@ export type WatercolorParams = {
    * (~0.35) = soft halo across a broader transition.
    */
   readonly rimWidth?: number
-  // Phase 3 planned additions (see WATERCOLOR_DEFAULTS comment block):
-  //   granulation, paperTooth, surfaceTension — deferred until the
-  //   respective shader passes are wired. Keep presets/docs consistent
-  //   with this set before reintroducing them.
+  /**
+   * Peak-resistance vs trough-pooling bias on the paper height field used
+   * by the capillary pass. 0 = paper height is sampled flat (current
+   * baseline behaviour); 1 = profile is contrast-stretched so peaks read
+   * as resistance and troughs as channels. Higher values let paper grain
+   * drive an irregular, channelized wet front instead of a circular one.
+   * Distinct from `paperGrainStrength`, which controls *coverage*
+   * modulation at deposit time, not flow geometry.
+   */
+  readonly paperTooth?: number
+  /**
+   * Wet-edge cohesion in the capillary pass. Damps capillary velocity in
+   * proportion to the local curvature of the wet front (Laplacian of
+   * wetMap.g). 0 = no cohesion, the wet front is free to develop fingers
+   * and scallops driven by paperTooth and capillary flow; 1 = strong
+   * cohesion, high-curvature regions are pulled back so the front stays
+   * smooth. Acts as the smoothness counterweight to paperTooth's
+   * channelisation — high tooth + low surfaceTension produces the most
+   * irregular silhouette.
+   */
+  readonly surfaceTension?: number
+  /**
+   * Pigment settling into paper troughs as water evaporates. Acts during
+   * the front-coupled deposition pass: where wetness is receding AND the
+   * paper height is in a trough, accumulate a small extra mass to model
+   * heavy pigment falling out of suspension into the valley. Produces
+   * the speckled / sedimenting look of granulating pigments on rough
+   * paper. Distinct from `PigmentPreset.granulation`, which is a per-
+   * pigment K/S-table property; this is the per-brush user knob layered
+   * on top of that baseline character.
+   */
+  readonly granulation?: number
   /**
    * Wet/dry boundary shaping mode for the simulation neighborhood gates.
    * - natural: smooth transitions at the drying edge

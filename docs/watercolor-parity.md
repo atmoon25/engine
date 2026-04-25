@@ -240,10 +240,12 @@ acceptance bar.
   primaries because the single-constant K-M back-solve at pure-primary
   saturation pushes mixed K past R∞. The Wet-Reference swatches avoid
   this by using muted primaries where the math stays in-regime.
-- `granulation`, `paperTooth`, and `surfaceTension` have been removed
-  from the param schema until their shader wirings land (Phase 3). The
-  granulating-wash swatch now relies on ultramarine's preset-level
-  granulation character plus `paperGrainStrength`.
+- `granulation`, `paperTooth`, and `surfaceTension` shipped in Phase 3
+  with shader wirings in the capillary and front-deposition passes.
+  All three default to 0 so the parity swatches keep their original
+  tuning; presets opt in per-brush. The granulating-wash swatch still
+  relies on ultramarine's preset-level granulation character plus
+  `paperGrainStrength` — the new `granulation` knob layers on top.
 - Low-tier devices bypass the wet sim entirely — watercolor brushes
   fall back to classic stamps. These swatches are only meaningful on
   `medium` / `high` tiers.
