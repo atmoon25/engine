@@ -59,6 +59,9 @@ wins for every per-brush field, layer wins for paper identity.
 | `pigmentStaining`    | 0–1   | 0.4    | brush | Fraction of dried pigment that resists `rewetting`. High for phthalo, low for cobalt. |
 | `pigmentKS`          | enum  | `custom-rgb` | brush | K/S preset id. See *Pigment presets* below. `custom-rgb` derives K/S from the stroke color. |
 | `capillaryRadius`    | 0.5–4 | 1.5    | brush | Diffusion kernel radius in pixels. Feather width. |
+| `paperTooth`         | 0–1   | 0      | brush | Peak-resistance vs trough-pooling bias on the paper height field used by the capillary pass. 0 = paper sampled flat. Higher = sharper peak/valley contrast → channelised, irregular flow. Distinct from `paperGrainStrength` (coverage modulation, not flow geometry). |
+| `surfaceTension`     | 0–1   | 0      | brush | Wet-edge cohesion. Damps capillary velocity in proportion to the local Laplacian of wetness, smoothing high-curvature regions of the wet front. Counterweight to `paperTooth` — pair them to land between "perfect circle" and "incoherent fingering". |
+| `granulation`        | 0–1   | 0      | brush | Pigment settling into paper troughs as water evaporates, on top of the front-deposition pass. Adds interior speckle/sediment. Distinct from `PigmentPreset.granulation` (per-pigment K/S character, untouched). |
 | `absorbency`         | 0–1   | 0.5    | layer | Paper water capacity — hot-press (low) vs cold-press (medium) vs rough (high). |
 | `paperId`            | asset ref | `cold-press-140` | layer | Which paper height-map to sample. |
 | `paperScale`         | 0.5–4 | 1.0    | layer | Paper tile frequency multiplier. |
@@ -73,23 +76,31 @@ paper identity, even if ten different brushes paint into it.
 
 Per-brush fields go on `BrushDefinition.material.params`.
 
-### Deferred to Phase 3
+### Phase 3 shape knobs (shipped)
 
-Three params that were previously declared as forward-compat placeholders
-have been **removed** from the schema until their shader wirings land.
-Authors should not set them on presets today — the runtime will ignore
-unknown keys, but they clutter preset files and mislead UI authors.
+`paperTooth`, `surfaceTension`, and `granulation` were forward-compat
+placeholders for several milestones; their shader wirings landed in
+Phase 3 (capillary pass for the first two, front-deposition pass for
+the third). All three default to **0** so existing presets and the
+five `Wet-Reference` parity swatches see no behavioural drift on
+upgrade — opt in per-preset when you want the effect.
 
-- `granulation` — pigment settling into paper troughs as water evaporates.
-  (Note: `PigmentPreset.granulation` is a separate, implemented pigment
-  property and remains available via `pigmentKS`.)
-- `paperTooth` — peak-resistance vs trough-pooling bias on the paper
-  height field, distinct from `paperGrainStrength` which controls coverage
-  modulation.
-- `surfaceTension` — wet-edge cohesion term for the capillary pass.
+Authoring guidance:
 
-When these ship, the schema additions will be announced here and presets
-can opt in.
+- **`paperTooth` is the asymmetry source.** It sharpens the
+  paper-height profile sampled by the capillary pass, which steepens
+  the gradient driving flow into troughs. Without it the wet front
+  has no symmetry-breaking signal and reads as a circle regardless of
+  bleed/capillary tuning.
+- **`surfaceTension` is its counterweight.** A `paperTooth > 0` brush
+  with `surfaceTension = 0` produces wild fingers; raising
+  surfaceTension restores coherence. Tune them together — Round
+  ships at `(0.45, 0.55)` as a sane starting point.
+- **`granulation` is independent.** It deposits extra pigment in
+  paper valleys during the drying window. Visually orthogonal to the
+  silhouette knobs — works fine without paperTooth/surfaceTension and
+  composites cleanly with `pigmentKS` presets that carry their own
+  granulation character.
 
 ---
 
