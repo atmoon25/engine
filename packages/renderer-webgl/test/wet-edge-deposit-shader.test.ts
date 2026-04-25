@@ -28,11 +28,25 @@ describe('wet-edge-deposit pass (Phase 3)', () => {
   it('takes pigmentA and wetMap as inputs and writes mass-scaled output', () => {
     expect(WET_EDGE_DEPOSIT_FRAG).toContain('sampler2D u_pigmentA')
     expect(WET_EDGE_DEPOSIT_FRAG).toContain('sampler2D u_wetMap')
-    // Must scale both K·c and c by the same factor so K_eff stays the
-    // pigment's own; only thickness (mass) rises and the K-M
-    // compositor reads that as a deeper rim.
-    expect(WET_EDGE_DEPOSIT_FRAG).toContain('pig.rgb * factor')
-    expect(WET_EDGE_DEPOSIT_FRAG).toContain('pig.a * factor')
+    // Must scale both K·c and c by the same effective factor so K_eff
+    // stays the pigment's own; only thickness (mass) rises and the K-M
+    // compositor reads that as a deeper rim. effFactor = newAlpha /
+    // pig.a is the alpha boost ratio after the MAX_MASS cap, applied
+    // identically to rgb so the K invariant is preserved even when the
+    // raw factor would have blown past fp16 range.
+    expect(WET_EDGE_DEPOSIT_FRAG).toContain('pig.rgb * effFactor')
+    expect(WET_EDGE_DEPOSIT_FRAG).toMatch(/effFactor\s*=\s*newAlpha\s*\/\s*pig\.a/)
+  })
+
+  it('caps accumulated mass to stay inside fp16 range', () => {
+    // pigmentA is RGBA16F; without this cap, large brush + many drying
+    // ticks let pig.a overflow to Inf while pig.rgb stays finite for
+    // K<1 colours, collapsing K = rgb/a to 0 and rendering pure white
+    // through the K-M compositor (which then bakes into substrate and
+    // propagates via rewetting). MAX_MASS = 32 leaves visual headroom
+    // since outA = 1 - exp(-mass·0.7) saturates well below this.
+    expect(WET_EDGE_DEPOSIT_FRAG).toContain('MAX_MASS')
+    expect(WET_EDGE_DEPOSIT_FRAG).toMatch(/min\(\s*pig\.a\s*\*\s*factor\s*,\s*MAX_MASS\s*\)/)
   })
 
   it('gates on wetness-gradient magnitude, not wetness itself', () => {

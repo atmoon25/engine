@@ -160,6 +160,15 @@ void main() {
   // Re-premultiply by mass and apply shape coverage + paper modulation.
   // Additive blend in the draw call accumulates across stamps exactly as
   // before; this pass just swapped "stamp K" for "brush-aware K".
+  // Cap effectiveK at MAX_K so high-K colours (pure black derives K~5000
+  // via ksFromReflectance's clamp at R=0.0001) can't drive pig.rgb past
+  // fp16 max under additive accumulation. K=64 already produces R~0
+  // (visually pure black), and limiting K here also caps the rewetting
+  // back-solve (subK = (1-R)^2/(2R) reaches ~500 on a near-black
+  // substrate) so an "infected" black region can't keep amplifying its
+  // own K through repeated rewet-bake cycles.
+  const float MAX_K = 64.0;
+  effectiveK = min(effectiveK, vec3(MAX_K));
   float outMass = stampMass * coverage * paper;
   fragColor = vec4(effectiveK * outMass, outMass);
 }
@@ -862,7 +871,19 @@ void main() {
   // unbounded mass even at very high rimIntensity values.
   float maxBoost = clamp(0.10 * max(u_rimIntensity, 0.0), 0.0, 1.0);
   float factor = 1.0 + min(boost, maxBoost);
-  fragColor = vec4(pig.rgb * factor, pig.a * factor);
+  // Cap accumulated mass to stay safely inside fp16 range. pigmentA is
+  // RGBA16F (max ~65504); without this cap a wide brush + many drying ticks
+  // can drive pig.a past fp16 max while pig.rgb (smaller for K<1 colours
+  // like purple) stays finite, collapsing K = pig.rgb / pig.a to ~0. The
+  // K-M compositor then renders K=0 as pure white (R = (1-Rg)/(1-Rg) = 1),
+  // which gets baked into the substrate and propagates via rewetting —
+  // visible as the late-drying white-spread "infection" on overlapping
+  // saturated strokes. effFactor scales rgb by the SAME ratio as the
+  // capped alpha so the K invariant is preserved.
+  const float MAX_MASS = 32.0;
+  float newAlpha = min(pig.a * factor, MAX_MASS);
+  float effFactor = newAlpha / pig.a;
+  fragColor = vec4(pig.rgb * effFactor, newAlpha);
 }
 `
 
@@ -952,6 +973,19 @@ void main() {
   vec4 pig = texture(u_pigmentA, v_uv);
   vec4 sub = texture(u_substrate, v_uv);
 
+  // Defensive cap: pigmentA is RGBA16F (max ~65504). Additive deposit
+  // blending of many overlapping stamps (gl.blendFunc(ONE, ONE)) plus the
+  // multiplicative WET_EDGE_DEPOSIT boost can saturate pig.a to fp16 max
+  // while pig.rgb stays finite for K<1 colours, which makes K = rgb/a
+  // collapse to 0 and renders as pure white through the K-M math below.
+  // Cap here so the compositor produces a sane K even if upstream lets
+  // mass run away. Scale rgb by the same ratio to preserve K.
+  const float MAX_MASS = 32.0;
+  if (pig.a > MAX_MASS) {
+    pig.rgb *= MAX_MASS / pig.a;
+    pig.a = MAX_MASS;
+  }
+
   float mass = pig.a;
   if (mass < EPS) {
     // No wet pigment at this pixel — pass the substrate through unchanged.
@@ -974,6 +1008,15 @@ void main() {
   vec3 subLinearRgb = mix(linRgb(u_paperRgba.rgb), linRgb(subRgbUnpremul), sub.a);
 
   vec3 K = pig.rgb / max(mass, EPS);     // K_eff per channel
+  // Defensive K cap. If anything upstream lets pig.rgb saturate to fp16
+  // +Inf (additive accumulation of high-K colours like pure black, where
+  // ksFromReflectance produces K~5000), K = rgb/mass collapses to Inf,
+  // K-M math yields NaN, and hardware clamping gives pure black — which
+  // bakes into substrate and propagates the same way the K=0 white case
+  // did before MAX_MASS. K=64 already produces R~0; clamping here is
+  // visually neutral and prevents the runaway.
+  const float MAX_K = 64.0;
+  K = min(K, vec3(MAX_K));
   // Density scales K quadratically — same pigment mass absorbs more light
   // per unit thickness at higher concentrations. At density 0.3 absorption
   // drops ~10× vs. nominal (light wash reads transparent); at density 2.0
