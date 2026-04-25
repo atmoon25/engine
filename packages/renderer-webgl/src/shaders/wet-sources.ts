@@ -528,7 +528,13 @@ void main() {
   // a backrun, not a gentle bleed — backrun dominates at peak but the
   // outward term shaves off the "center pool" that earlier versions
   // tended to produce in the soft-bloom parity swatch.
-  vec2 outward = -gradWater * u_backrunStrength * 0.5 * wetGate * dtScale;
+  // standingGate fades the term out as the standing-water pool (R) collapses.
+  // Without it, gradWater stays sharp around a shrinking centre pool while
+  // wetGate (G channel) decays more slowly, so -gradWater squirts pigment
+  // outward from the middle during the final drying ticks — reading as a
+  // second darker pass sweeping outward across the stroke.
+  float standingGate = smoothstep(0.02, 0.08, rC);
+  vec2 outward = -gradWater * u_backrunStrength * 0.5 * wetGate * standingGate * dtScale;
   vec2 vNext = v * clamp(u_damping, 0.0, 1.0) + capillary + backrun + outward;
 
   // Wet-edge cohesion. Discrete 5-point Laplacian of wetness reuses the
