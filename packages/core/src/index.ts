@@ -59,7 +59,7 @@ export type {
 } from './types/renderer.js'
 export type {
   PigmentPresetId, WatercolorParams, WatercolorLayerParams, ResolvedWatercolorParams,
-  WetSplatCommand, WetKeyframe,
+  WetSplatCommand, WetKeyframe, WetDebugViewChannel,
 } from './types/wet-sim.js'
 export {
   srgbToLinear, linearToSrgb, srgbToLinearTriplet, linearToSrgbTriplet,

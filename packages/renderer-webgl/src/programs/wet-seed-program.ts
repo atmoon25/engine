@@ -10,6 +10,14 @@ const QUAD = new Float32Array([
 
 export type WetSeedOptions = {
   readonly pigmentA: Texture2D
+  /**
+   * Snapshot of pigmentA taken BEFORE this batch's deposit. The seed
+   * shader reads both textures and ramps wetness on `pig.a - prev.a`,
+   * which scopes the seed to cells where this batch actually added
+   * pigment. Without the snapshot the fullscreen pass re-wetted every
+   * earlier stroke on the layer with the current brush's wetness.
+   */
+  readonly previousPigment: Texture2D
   readonly wetness: number
   readonly flow: number
 }
@@ -38,6 +46,9 @@ export const createWetSeedProgram = (gl: WebGL2RenderingContext): WetSeedProgram
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, options.pigmentA.handle)
       gl.uniform1i(program.uniform('u_pigmentA'), 0)
+      gl.activeTexture(gl.TEXTURE1)
+      gl.bindTexture(gl.TEXTURE_2D, options.previousPigment.handle)
+      gl.uniform1i(program.uniform('u_previousPigment'), 1)
       gl.uniform1f(program.uniform('u_wetness'), options.wetness)
       gl.uniform1f(program.uniform('u_flow'), options.flow)
       // MAX blend so existing wet regions stay wet even when a drier

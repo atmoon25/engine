@@ -47,6 +47,22 @@ export type WatercolorParams = {
   readonly pigmentStaining?: number
   readonly pigmentKS?: PigmentPresetId
   readonly capillaryRadius?: number
+  /**
+   * Front-deposition rim intensity ceiling. Scales the per-pass mass
+   * boost cap inside `wet-edge-deposit.frag`. 1.0 = the default 10%
+   * per peak tick; values above 1.0 raise the cap for stronger rims;
+   * values below 1.0 hold the rim back even when `edgeDarkening` is
+   * high. Acts as a power-user knob that shapes the rim ceiling without
+   * touching the headline `edgeDarkening` slider.
+   */
+  readonly rimIntensity?: number
+  /**
+   * Front-deposition gradient band width. Smoothstep upper bound on the
+   * wetness-gradient magnitude in `wet-edge-deposit.frag`. Narrow
+   * (~0.08) = crisp rim that fires only at sharp drying fronts; wide
+   * (~0.35) = soft halo across a broader transition.
+   */
+  readonly rimWidth?: number
   // Phase 3 planned additions (see WATERCOLOR_DEFAULTS comment block):
   //   granulation, paperTooth, surfaceTension — deferred until the
   //   respective shader passes are wired. Keep presets/docs consistent
@@ -113,6 +129,20 @@ export type WetSplatCommand = {
   readonly kmColor: { readonly r: number; readonly g: number; readonly b: number; readonly a: number }
   readonly texStrokeSeed: number
 }
+
+/**
+ * Diagnostic false-color channels for the wet-sim debug view. Used by the
+ * visual-tests panel to see what the simulation's internal state looks
+ * like — phantom wet regions, edge-factor weakness, velocity direction —
+ * without adding a permanent UI surface. Not part of the stable API.
+ */
+export type WetDebugViewChannel =
+  | 'wetness'
+  | 'water'
+  | 'velocity'
+  | 'mass'
+  | 'edge-factor'
+  | 'mask-mismatch'
 
 /**
  * Compressed snapshot of a layer's wet-state (wetMap + pigmentA) over the

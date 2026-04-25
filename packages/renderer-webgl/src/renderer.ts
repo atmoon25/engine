@@ -2,7 +2,8 @@ import type {
   AffineMatrix, BlendMode, BrushTextureSource, DocumentSnapshot, DrawingRenderer,
   FlatExportOptions, FlatExportResult, GroupLayer, Layer, LayerId, LockedStrokeConfig,
   RendererCapabilities, RendererMemoryStats, ResolvedWatercolorParams, Size,
-  StampCommand, StrokeId, ViewportState, ViewportTransform, WetSplatCommand,
+  StampCommand, StrokeId, ViewportState, ViewportTransform, WetDebugViewChannel,
+  WetSplatCommand,
 } from '@drawtopia/engine-core'
 import { acquireContext, attachLossHandlers, type ContextLossHandlers } from './gl/context.js'
 import { GLState } from './gl/state.js'
@@ -21,6 +22,8 @@ import { createWetDiffuseProgram, type WetDiffuseProgram } from './programs/wet-
 import { createWetEvaporateProgram, type WetEvaporateProgram } from './programs/wet-evaporate-program.js'
 import { createWetCapillaryProgram, type WetCapillaryProgram } from './programs/wet-capillary-program.js'
 import { createWetAdvectProgram, type WetAdvectProgram } from './programs/wet-advect-program.js'
+import { createWetDebugViewProgram, type WetDebugViewProgram } from './programs/wet-debug-view-program.js'
+import { createWetEdgeDepositProgram, type WetEdgeDepositProgram } from './programs/wet-edge-deposit-program.js'
 import { exportFlat } from './export/flat-export.js'
 
 const texturesEnabledForTier = (tier: 'low' | 'medium' | 'high'): boolean => tier !== 'low'
@@ -103,6 +106,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   let wetEvaporate: WetEvaporateProgram | null = null
   let wetCapillary: WetCapillaryProgram | null = null
   let wetAdvect: WetAdvectProgram | null = null
+  let wetDebugView: WetDebugViewProgram | null = null
+  let wetEdgeDeposit: WetEdgeDepositProgram | null = null
   let loss: ContextLossHandlers | null = null
   let snapshot: DocumentSnapshot | null = null
   let activeConfig: LockedStrokeConfig | null = null
@@ -159,6 +164,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     wetEvaporate = createWetEvaporateProgram(gl)
     wetCapillary = createWetCapillaryProgram(gl)
     wetAdvect = createWetAdvectProgram(gl)
+    wetDebugView = createWetDebugViewProgram(gl)
+    wetEdgeDeposit = createWetEdgeDepositProgram(gl)
     capabilities = introspectCapabilities(gl)
     if (snapshot) {
       active.ensure(snapshot.size)
@@ -188,6 +195,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       wetEvaporate = createWetEvaporateProgram(gl)
       wetCapillary = createWetCapillaryProgram(gl)
       wetAdvect = createWetAdvectProgram(gl)
+      wetDebugView = createWetDebugViewProgram(gl)
+      wetEdgeDeposit = createWetEdgeDepositProgram(gl)
       capabilities = introspectCapabilities(gl)
       // Internal self-healing: mark all GPU-backed fields invalid on context
       // loss and rebuild them on restore. Runs BEFORE subscriber handlers so
@@ -201,7 +210,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         stamp = null; composite = null; present = null
         wetDeposit = null; kmComposite = null
         wetSeed = null; wetDiffuse = null; wetEvaporate = null
-        wetCapillary = null; wetAdvect = null
+        wetCapillary = null; wetAdvect = null; wetDebugView = null
+        wetEdgeDeposit = null
         layers = null; active = null; scratch = null; brushTextures = null
         wetSim = null
         state = null; gl = null
@@ -223,6 +233,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       wetEvaporate?.dispose(); wetEvaporate = null
       wetCapillary?.dispose(); wetCapillary = null
       wetAdvect?.dispose(); wetAdvect = null
+      wetDebugView?.dispose(); wetDebugView = null
+      wetEdgeDeposit?.dispose(); wetEdgeDeposit = null
       layers?.disposeAll(); layers = null
       active?.dispose(); active = null
       scratch?.dispose(); scratch = null
@@ -403,23 +415,28 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       // amplified the per-stamp pattern into visible interior mottling.
       const hardness = activeConfig?.brush.shape.hardness ?? 0.55
 
-      // Phase 4 — snapshot pigmentA → pigmentB before the deposit batch so
-      // the shader can sample "what was there a moment ago" without
-      // feedback. Binding pigmentA as both sampler and render target is
-      // undefined behaviour; the pre-batch copy gives every stamp a
-      // stable view of the stroke's prior deposits to blend pickup K
-      // against. Same-format float copy via blitFramebuffer.
-      if (params.pickup > 0.001) {
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, entry.pigmentAFbo.handle)
-        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, entry.pigmentBFbo.handle)
-        gl.blitFramebuffer(
-          0, 0, entry.size.width, entry.size.height,
-          0, 0, entry.size.width, entry.size.height,
-          gl.COLOR_BUFFER_BIT, gl.NEAREST,
-        )
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
-        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
-      }
+      // Snapshot pigmentA → pigmentB before the deposit batch. Two
+      // consumers need this:
+      //   1. Deposit shader's pickup path (when params.pickup > 0) reads
+      //      prior-batch K/mass without feedback from binding pigmentA
+      //      as both sampler and render target.
+      //   2. Seed shader reads (pigmentA, pigmentB) and ramps wetness on
+      //      the MASS DELTA. Without the snapshot the seed was a
+      //      fullscreen pass over accumulated mass, which rewetted every
+      //      earlier stroke on the layer whenever a new batch landed —
+      //      the exact "I drew stroke 2 on the other side and stroke 1
+      //      changed" bug.
+      // So snapshot unconditionally. Same-format float copy via
+      // blitFramebuffer, same cost as the previous conditional path.
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, entry.pigmentAFbo.handle)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, entry.pigmentBFbo.handle)
+      gl.blitFramebuffer(
+        0, 0, entry.size.width, entry.size.height,
+        0, 0, entry.size.width, entry.size.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      )
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
 
       // Rewetting reads the layer's existing RGBA8 — dry pigment the brush
       // can lift back into the wet simulation. Null when rewetting is off
@@ -435,20 +452,25 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         paperTexture: paperTexture ?? null,
         paperScale: params.paperScale,
         paperGrainStrength: params.paperGrainStrength,
-        previousPigment: params.pickup > 0.001 ? entry.pigmentB : null,
+        // Always hand the snapshot; the deposit shader's pickup branch
+        // short-circuits internally when u_pickup < 0.001.
+        previousPigment: entry.pigmentB,
         substrate,
         pickup: params.pickup,
         rewetting: params.rewetting,
         pigmentStaining: params.pigmentStaining,
       })
-      // Seed wetMap from the just-deposited pigment so diffusion has
-      // somewhere to spread from. The seed program uses a MAX blend so
-      // overlapping wet strokes accumulate wetness rather than fighting.
+      // Seed wetMap from the mass DELTA (pigmentA - pigmentB snapshot)
+      // so only texels this batch actually painted receive the current
+      // brush's wetness / flow. MAX blend still lets overlapping
+      // wet-on-wet strokes accumulate, but earlier strokes on a
+      // different part of the layer stay at their existing wetness.
       if (wetSeed) {
         entry.wetMapFbo.bind()
         gl.viewport(0, 0, entry.size.width, entry.size.height)
         wetSeed.draw({
           pigmentA: entry.pigmentA,
+          previousPigment: entry.pigmentB,
           wetness: params.wetness,
           flow: params.flow,
         })
@@ -487,7 +509,13 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           // subordinate to the diffusion one — advect displaces along
           // a few texels per tick, diffusion handles the rest.
           capillaryGain: params.bleed * 0.7,
-          backrunStrength: params.backrunStrength * 0.6,
+          // Slightly lower backrun scale (was 0.6) to prevent the
+          // center-pooling bias common presets were developing — the
+          // outward water-spread term now shares the load so the
+          // perceived bloom strength at u_backrunStrength = 1.0 is
+          // unchanged while quiescent presets spend less pigment time
+          // migrating inward.
+          backrunStrength: params.backrunStrength * 0.45,
           cellMode,
           cellThreshold: params.cellThreshold,
           cellSoftness: params.cellSoftness,
@@ -537,6 +565,33 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           cellSoftness: params.cellSoftness,
           cellScale: params.cellScale,
           cellDepth: params.cellDepth,
+        })
+        wetSim.swapPigment(layerId)
+      }
+
+      // 3b. Front-coupled pigment deposition. The receding wet front
+      //     physically drags suspended pigment to the silhouette; this
+      //     pass reads pigmentA + wetMap and writes a slightly higher
+      //     mass into pigmentB at texels where the wetness gradient
+      //     peaks. Unlike the old edge-darkening path (a drying-rate
+      //     bias in the evaporate shader), this bumps the actual pigment
+      //     silhouette so the rim tracks visible mass, not the wetMap.
+      if (wetEdgeDeposit && params.edgeDarkening > 0.001) {
+        entry.pigmentBFbo.bind()
+        gl.viewport(0, 0, entry.size.width, entry.size.height)
+        wetEdgeDeposit.draw({
+          pigmentA: entry.pigmentA,
+          wetMap: entry.wetMap,
+          texelSize,
+          edgeDarkening: params.edgeDarkening,
+          // rimIntensity scales the per-pass mass-boost cap directly;
+          // rimWidth is the smoothstep upper bound on the wetness-
+          // gradient magnitude. Both promoted to the brush schema in
+          // place of the previous hardcoded 1.0 / 0.18 so presets and
+          // power users can tune rim ceiling vs band width.
+          rimIntensity: params.rimIntensity,
+          rimWidth: params.rimWidth,
+          dtMs,
         })
         wetSim.swapPigment(layerId)
       }
@@ -603,6 +658,35 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       // (col, 0.5) gave col·1.5 instead of col, so paper-grain valleys
       // got lifted back to opaque). blitFramebuffer skips the shader
       // entirely and copies bytes 1:1.
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, wetEntry.displayFbo.handle)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, layerEntry.framebuffer.handle)
+      gl.blitFramebuffer(
+        0, 0, wetEntry.size.width, wetEntry.size.height,
+        0, 0, layerEntry.texture.width, layerEntry.texture.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      )
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
+      wetSim.clearEntry(layerId)
+    },
+
+    bakeWetDebugView(layerId: LayerId, channel: WetDebugViewChannel) {
+      if (!gl || !wetSim || !wetDebugView || !layers) return
+      const wetEntry = wetSim.get(layerId)
+      if (!wetEntry) return
+      const layerEntry = layers.get(layerId)
+      if (!layerEntry) return
+      const wetParams = wetLayerParams.get(layerId) ?? null
+      wetEntry.displayFbo.bind()
+      gl.viewport(0, 0, wetEntry.size.width, wetEntry.size.height)
+      wetDebugView.draw({
+        wetMap: wetEntry.wetMap,
+        velocity: wetEntry.velocityA,
+        pigmentA: wetEntry.pigmentA,
+        texelSize: { x: 1 / wetEntry.size.width, y: 1 / wetEntry.size.height },
+        channel,
+        edgeDarkening: wetParams?.edgeDarkening ?? 0,
+      })
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, wetEntry.displayFbo.handle)
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, layerEntry.framebuffer.handle)
       gl.blitFramebuffer(

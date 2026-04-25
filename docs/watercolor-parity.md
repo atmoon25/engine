@@ -180,6 +180,52 @@ saturation.
 
 ---
 
+## Boundary alignment (Phase 2+ acceptance)
+
+Independent of the five canonical swatches, every wet stroke must also
+pass two structural checks introduced by the watercolor polish pass
+(branch `claude/watercolor-simulation-audit-mUouF`). If either check
+regresses, the sim has slipped back toward the phantom-boundary state
+the unification work was designed to fix.
+
+### Wet mask / pigment mass coherence
+
+**What it shows**: the wetMap envelope (green channel of `wetMap`) must
+track the visible K-M silhouette over the drying window. A wet cell
+with no pigment mass is a "phantom wet" pixel — transport still fires
+there, but nothing deposits, which produces drifting boundaries that
+confuse downstream mask-based tools.
+
+**How to verify**: use the `Wet-Debug › phantom boundary diagnostic`
+row in the visual-tests panel. The three `mask-mismatch` tiles (at 10,
+25, 45 ticks) should be almost black. Red pixels = wet without mass;
+those should be ≤1 texel wide on a healthy run.
+
+**Regression signal**: visible red band growing over time → the wet
+front has decoupled from the pigment silhouette. Check:
+- Seed shader uses a `smoothstep` ramp, not `step(0.005, pig.a)`.
+- Diffuse shader gates on a wet-gate smoothstep, not a hard
+  `wetness < 0.01` cutoff.
+- Capillary shader gates its source terms by the same wet-gate.
+
+### Edge-darkening rim placement
+
+**What it shows**: the rim darkening produced by `edgeDarkening`
+should land on the visible pigment silhouette, not on an offset band.
+Previous versions drove the rim through evaporate-shader drying bias,
+which made the rim track the wetMap gradient — visibly offset from
+the K-M silhouette.
+
+**How to verify**: use `Wet-Debug › edge-darkening diagnostic`. The
+`edge factor` tile (red channel overlay) should light up in the same
+band the `pigment mass` tile shows as the silhouette's outer edge,
+not one step inward.
+
+**Regression signal**: edge-factor band sits one or two texels inside
+the mass band → the front-deposition pass (`wet-edge-deposit.frag`)
+isn't running, or the evaporate shader's edge coefficient has crept
+back above 0.6.
+
 ## Determinism
 
 All five swatches are stable under `?deterministic=1`. Tick counts are

@@ -12,6 +12,7 @@ import type {
   ColorRGBA,
   LayerId,
   NormalizedInputSample,
+  WetDebugViewChannel,
 } from '@drawtopia/engine-core'
 
 export type StrokePattern =
@@ -31,6 +32,14 @@ export type Tile = {
   readonly targetLayerKind?: 'paint_raster' | 'material_raster'
   readonly tickCount?: number
   readonly bakeBetweenColors?: boolean
+  /**
+   * Diagnostic: after strokes + ticks run on a watercolor tile, swap the
+   * normal K-M bake for a false-color view of the simulation's internal
+   * state (wetness map, velocity field, wet-vs-mass mismatch). Used by
+   * the Wet-Debug rows in the visual-tests panel to make regressions
+   * visible during the watercolor polish pass.
+   */
+  readonly debugWetView?: WetDebugViewChannel
 }
 
 export type Row = {

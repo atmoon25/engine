@@ -72,7 +72,8 @@ const main = async (): Promise<void> => {
     // "ok=<N>" once renderGrid finishes the first pass.
     await page.waitForFunction(
       () => /ok=\d+/.test(document.getElementById('vt-status')?.textContent ?? ''),
-      { timeout: 30_000 },
+      undefined,
+      { timeout: 600_000 },
     )
 
     const allPresetIds = await page.$$eval(
@@ -129,7 +130,8 @@ const capturePreset = async (page: import('playwright').Page, presetId: string):
   // valid completion signal.
   await page.waitForFunction(
     () => /ok=\d+/.test(document.getElementById('vt-status')?.textContent ?? ''),
-    { timeout: 30_000 },
+    undefined,
+    { timeout: 600_000 },
   )
   // One more rAF to guarantee the WebGL frame has presented.
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
