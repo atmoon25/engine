@@ -136,9 +136,9 @@ export const fillAtPointOp = (
   const layer = findLayer(snapshot, targetLayerId)
   if (!layer) return err('missing_target', `layer ${targetLayerId} not found`)
   if (layer.locked) return err('blocked', `layer ${targetLayerId} is locked`)
-  if (layer.kind !== 'paint_raster') {
+  if (layer.kind !== 'paint_raster' && layer.kind !== 'material_raster') {
     return err('invalid_argument',
-      `layer ${targetLayerId} is not a paint_raster layer (kind: ${layer.kind})`)
+      `layer ${targetLayerId} is not a raster-editable layer (kind: ${layer.kind})`)
   }
 
   const { width, height } = snapshot.size

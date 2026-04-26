@@ -184,7 +184,11 @@ pixels. The fill never:
 - No document is open.
 - The target layer is missing.
 - The target layer is locked.
-- The target layer is not `paint_raster` (v1 limitation).
+- The target layer is not `paint_raster` or `material_raster`. (Group and
+  live_fx layers are rejected.) On a `material_raster` watercolor layer
+  fill writes to the RGBA8 substrate; if a wet stroke is currently
+  composited via the wet-sim's display texture, the fill becomes visible
+  again only once that wet activity is dry-baked into the substrate.
 - A stroke session is currently active.
 - The seed coordinates are NaN / non-finite or outside the document.
 - The mask dimensions do not match the document.
@@ -221,5 +225,8 @@ engine defaults. Selecting Draw or Erase exits bucket mode.
 - No automatic line-art detection.
 - Mask dimensions must exactly match the document dimensions.
 - Eight-way is opt-in, not the default.
-- Targets `paint_raster` layers only — material_raster (watercolor / wet)
-  and live_fx layers are not supported in v1.
+- Targets raster-editable layers (`paint_raster` and `material_raster`).
+  Group and `live_fx` layers are rejected.
+- On wet `material_raster` (watercolor) layers, fill writes to the RGBA8
+  substrate. While the wet-sim's display texture is overlaid, the fill is
+  not visible until the wet stroke dry-bakes back into the substrate.

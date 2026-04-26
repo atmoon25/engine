@@ -183,11 +183,10 @@ describe('engine.fillAtPoint — primitive integration', () => {
     engine.cancelStroke(stroke.value.strokeId)
   })
 
-  it('rejects fills targeting non-paint_raster layers', () => {
+  it('rejects fills targeting group / live_fx layers', () => {
     const { engine } = makeEngine({ width: 4, height: 4 })
     const group = engine.addLayer({ kind: 'group', name: 'G' })
     if (!group.ok) throw new Error('addLayer group failed')
-    engine.setActiveLayer(group.value.layerId)
 
     const r = engine.fillAtPoint({
       layerId: group.value.layerId,
@@ -197,6 +196,29 @@ describe('engine.fillAtPoint — primitive integration', () => {
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('accepts fills on material_raster layers (substrate of the wet pipeline)', () => {
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({ renderer })
+    engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: 4, height: 4 }, background: 'transparent',
+    })
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'M', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer material_raster failed')
+    seedRenderer(renderer, lr.value.layerId, 4, 4)
+
+    const r = engine.fillAtPoint({
+      layerId: lr.value.layerId,
+      point: { x: 1, y: 1 },
+      paint: { kind: 'solid', color: SOLID_RED },
+    })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.changedPixelCount).toBe(16)
   })
 
   it('rejects fills on locked layers', () => {
