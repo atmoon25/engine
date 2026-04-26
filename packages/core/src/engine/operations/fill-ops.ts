@@ -20,7 +20,7 @@ import {
   TILE_SIZE, tilesForRect,
 } from '../../history/payloads/paint-raster-tile-delta.js'
 import {
-  colorRGBAToBytes, runScanlineFill,
+  colorRGBAToBytes, computeLineGapMask, runScanlineFill,
 } from './fill-algorithm.js'
 
 export type FillOpsContext = {
@@ -186,6 +186,18 @@ export const fillAtPointOp = (
   // `maxPixels` is exceeded we discard the working copy without writing.
   const working = new Uint8Array(buffer)
 
+  // Optional pre-pass: identify bright pixels surrounded by dark
+  // (line) neighbors and lock them off, so fill cannot consume the
+  // sub-pixel gaps a sketchy / pencil brush leaves inside its strokes.
+  const lineGapPasses = Math.max(0, Math.floor(input.lineGapClose ?? 0))
+  const lockedPixels = lineGapPasses > 0
+    ? computeLineGapMask(buffer, width, height, {
+        passes: lineGapPasses,
+        ...(input.lineGapDarkThreshold !== undefined
+          ? { darkThreshold: input.lineGapDarkThreshold } : {}),
+      })
+    : null
+
   const algoResult = runScanlineFill({
     pixels: working,
     width, height,
@@ -199,6 +211,7 @@ export const fillAtPointOp = (
     ...(input.edgeExpand !== undefined ? { edgeExpand: input.edgeExpand } : {}),
     ...(input.edgeExpandTolerance !== undefined
       ? { edgeExpandTolerance: input.edgeExpandTolerance } : {}),
+    ...(lockedPixels !== null ? { lockedPixels } : {}),
   })
 
   if (algoResult.changedPixelCount === 0) {

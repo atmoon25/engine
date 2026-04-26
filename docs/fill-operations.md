@@ -129,6 +129,39 @@ Strict rules in v1:
 - Mask data uses one byte per pixel laid out in row-major order
   (`alpha[y * width + x]`).
 
+## Line-gap closure (sketchy / pencil strokes)
+
+A sketchy or pencil brush leaves bright dots inside its strokes — the
+brush spacing pattern produces 1–2 px gaps where pixels are bright
+instead of dark. To strict tolerance these look like fillable interior,
+so fill leaks straight through and floods the whole layer.
+
+The optional `lineGapClose` pre-pass identifies bright pixels that are
+mostly surrounded by dark neighbors and locks them off so fill treats
+them as line, not as fillable area:
+
+```ts
+engine.fillAtPoint({
+  point, paint,
+  lineGapClose: 1,                 // 0 default; 1 closes 1-px gaps; 2+ chains
+  lineGapDarkThreshold: 128,       // pixel < this on every channel = "line"
+})
+```
+
+Heuristic: a pixel is "dark" when every RGB channel is below
+`lineGapDarkThreshold` (default 128 ≈ 50% gray). A bright pixel is
+locked when at least 4 of its 8 cardinal+diagonal neighbors are dark
+(or already-locked from a prior pass). The threshold of 4/8 catches
+single bright dots and short 1–2 px streaks inside a line without
+locking AA-halo pixels at the boundary (those typically only have 2–3
+dark neighbors).
+
+`passes >= 2` chains the heuristic through already-locked pixels, which
+closes wider 2-pixel-thick gaps in the same line.
+
+The demo passes `lineGapClose: 1` so pencil strokes don't leak. Pure
+ink artwork (no spacing gaps) doesn't need it.
+
 ## Edge expansion (anti-aliased halo)
 
 Strict tolerance against an anti-aliased boundary leaves a 1–3 px halo of

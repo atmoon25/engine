@@ -55,11 +55,12 @@ export const wireBucketTool = (deps: {
     const result = engine.fillAtPoint({
       point: docPt,
       paint: { kind: 'solid', color: getColor() },
-      // Two forgiving dilation passes with a wider secondary tolerance
-      // (128 ≈ pixels within 50% gray of the target) eat the AA halo
-      // that pen / pencil brushes leave at line boundaries. Primary
-      // tolerance stays at the engine default (24), so thin lines are
-      // still safe from leaking.
+      // 1. Close sub-pixel gaps inside sketchy / pencil strokes BEFORE
+      //    the fill runs — bright pixels surrounded by dark neighbors
+      //    get locked so fill treats them as line, not as fillable.
+      lineGapClose: 1,
+      // 2. After the strict fill, two forgiving dilation passes with a
+      //    wider secondary tolerance eat the AA halo at line edges.
       edgeExpand: 2,
       edgeExpandTolerance: 128,
     })

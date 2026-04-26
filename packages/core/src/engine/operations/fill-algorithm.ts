@@ -3,6 +3,7 @@ import type {
 } from '../../types/fill.js'
 import {
   DEFAULT_ALPHA_MASK_THRESHOLD, DEFAULT_EDGE_EXPAND_TOLERANCE,
+  DEFAULT_LINE_GAP_DARK_NEIGHBORS, DEFAULT_LINE_GAP_DARK_THRESHOLD,
   DEFAULT_QUEUE_GROWTH_CHUNK,
 } from '../../types/fill.js'
 import type { ColorRGBA, Rect } from '../../types/primitives.js'
@@ -28,6 +29,14 @@ export type FillAlgorithmInput = {
   readonly edgeExpand?: number
   /** Forgiving tolerance for edge-expand passes. Default {@link DEFAULT_EDGE_EXPAND_TOLERANCE}. */
   readonly edgeExpandTolerance?: number
+  /**
+   * Optional pre-pass binary lock mask. When provided, any pixel where
+   * `lockedPixels[idx] === 1` is treated as not-fillable: the seed
+   * lookup, the strict scan, and the edge-expand pass all skip them.
+   * Used by {@link FillAtPointInput.lineGapClose} to bridge sub-pixel
+   * gaps along sketchy / pencil strokes.
+   */
+  readonly lockedPixels?: Uint8Array | null
 }
 
 export type FillAlgorithmResult = {
@@ -112,9 +121,12 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
   const seedIdx = startY * width + startX
   const seedPx = seedIdx * 4
 
-  // Seed pixel must be allowed by the constraint — otherwise the initial
-  // tap landed outside the fillable region.
-  if (!isAllowedByConstraint(input.constraint, seedIdx, width, height)) {
+  // Seed pixel must be allowed by the constraint AND not pre-locked by a
+  // line-gap pre-pass. Either way, the initial tap landed somewhere the
+  // fill cannot consume.
+  const lockedPixels = input.lockedPixels ?? null
+  if (!isAllowedByConstraint(input.constraint, seedIdx, width, height) ||
+      (lockedPixels !== null && lockedPixels[seedIdx] === 1)) {
     return { changedPixelCount: 0, bounds: null, skippedReason: 'blocked_by_constraint' }
   }
 
@@ -162,6 +174,7 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
 
   const matches = (idx: number): boolean => {
     if (visited[idx] === 1) return false
+    if (lockedPixels !== null && lockedPixels[idx] === 1) return false
     if (!isAllowedByConstraint(constraint, idx, width, height)) return false
     return channelsWithinTolerance(pixels, idx * 4, tR, tG, tB, tA, tolerance)
   }
@@ -181,6 +194,7 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
     while (xl - 1 >= 0) {
       const leftIdx = idx - (seedX - (xl - 1))
       if (visited[leftIdx] === 1) break
+      if (lockedPixels !== null && lockedPixels[leftIdx] === 1) break
       if (!isAllowedByConstraint(constraint, leftIdx, width, height)) break
       if (!channelsWithinTolerance(pixels, leftIdx * 4, tR, tG, tB, tA, tolerance)) break
       xl--
@@ -190,6 +204,7 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
     while (xr + 1 < width) {
       const rightIdx = idx + ((xr + 1) - seedX)
       if (visited[rightIdx] === 1) break
+      if (lockedPixels !== null && lockedPixels[rightIdx] === 1) break
       if (!isAllowedByConstraint(constraint, rightIdx, width, height)) break
       if (!channelsWithinTolerance(pixels, rightIdx * 4, tR, tG, tB, tA, tolerance)) break
       xr++
@@ -301,6 +316,7 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
         for (let x = scanMinX; x <= scanMaxX; x++) {
           const idx = y * width + x
           if (visited[idx] === 1) continue
+          if (lockedPixels !== null && lockedPixels[idx] === 1) continue
           if (!isAllowedByConstraint(constraint, idx, width, height)) continue
           // Boundary check: must touch an already-filled pixel.
           const hasFilledNeighbor =
@@ -365,4 +381,78 @@ const isAllowedByConstraint = (
   }
   // binary-mask
   return constraint.data[pixelIndex] !== 0
+}
+
+/**
+ * Pre-fill helper: walk the layer and lock off bright pixels that are
+ * surrounded by dark neighbors. The result is a 1-byte-per-pixel mask
+ * suitable to pass as {@link FillAlgorithmInput.lockedPixels}.
+ *
+ * Heuristic: a pixel is "dark" if every RGB channel is below
+ * `darkThreshold`. A bright pixel becomes locked when at least
+ * `darkNeighborCount` of its 8 cardinal+diagonal neighbors are dark or
+ * already-locked. Successive passes can chain through already-locked
+ * pixels, which closes 2-pixel-wide gaps; a single pass handles
+ * isolated 1-pixel dots inside a line.
+ *
+ * Out-of-bounds neighbors are treated as bright (i.e. they don't
+ * contribute to the dark count). This means edge pixels are never
+ * accidentally locked just because the document ends next to them.
+ */
+export const computeLineGapMask = (
+  pixels: Uint8Array, width: number, height: number, opts?: {
+    readonly passes?: number
+    readonly darkThreshold?: number
+    readonly darkNeighborCount?: number
+  },
+): Uint8Array => {
+  const passes = Math.max(1, Math.floor(opts?.passes ?? 1))
+  const darkThreshold = clampTolerance(opts?.darkThreshold ?? DEFAULT_LINE_GAP_DARK_THRESHOLD)
+  const darkNeighborCount = Math.max(0, Math.floor(opts?.darkNeighborCount ?? DEFAULT_LINE_GAP_DARK_NEIGHBORS))
+  const total = width * height
+  const isDark = new Uint8Array(total)
+  for (let i = 0; i < total; i++) {
+    const px = i * 4
+    if (pixels[px]! < darkThreshold &&
+        pixels[px + 1]! < darkThreshold &&
+        pixels[px + 2]! < darkThreshold) {
+      isDark[i] = 1
+    }
+  }
+  const locked = new Uint8Array(total)
+  for (let pass = 0; pass < passes; pass++) {
+    // Snapshot the lock state at the start of each pass. Using a frozen
+    // view for the neighbor count keeps the heuristic stable: without
+    // it, pixels just locked at low (x,y) bleed into the count for
+    // pixels at higher (x,y) within the same pass, which cascades the
+    // lock through any bright region (so even pixels far from a line
+    // edge would lock after one sweep). Multi-pass propagation is the
+    // intended way to chain across wider gaps.
+    const snapshot = pass === 0 ? null : new Uint8Array(locked)
+    let added = 0
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = y * width + x
+        if (isDark[idx] === 1 || locked[idx] === 1) continue
+        let count = 0
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue
+            const nx = x + dx
+            const ny = y + dy
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue
+            const ni = ny * width + nx
+            if (isDark[ni] === 1) { count++; continue }
+            if (snapshot !== null && snapshot[ni] === 1) count++
+          }
+        }
+        if (count >= darkNeighborCount) {
+          locked[idx] = 1
+          added++
+        }
+      }
+    }
+    if (added === 0) break
+  }
+  return locked
 }

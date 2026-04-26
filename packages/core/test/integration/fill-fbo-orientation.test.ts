@@ -206,6 +206,53 @@ describe('engine.fillAtPoint — FBO y-up renderer orientation', () => {
     expect(r.value.changedPixelCount).toBe(width * 128)
   })
 
+  it('lineGapClose bridges a sub-pixel gap in a sketchy line via engine.fillAtPoint', () => {
+    // Document with a 3-px-thick black band straddling the middle row.
+    // A single 1-px bright dot is punched into the band — without
+    // lineGapClose the fill leaks straight through the gap and floods
+    // the entire layer; with lineGapClose=1 the gap is treated as line
+    // and fill stays on its side.
+    const width = 16, height = 9
+    const renderer = new FboOrientedRenderer()
+    const engine = createDrawingEngine({ renderer })
+    engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width, height }, background: 'transparent',
+    })
+    const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
+    if (!lr.ok) throw new Error('addLayer failed')
+
+    const docPixels = new Uint8Array(width * height * 4)
+    fillRect(docPixels, width, 0, 0, width, height, [255, 255, 255, 255])
+    // Black 3-pixel band at y=3..5.
+    fillRect(docPixels, width, 0, 3, width, 3, [0, 0, 0, 255])
+    // Punch a 1-pixel bright dot at (8, 4) — the middle row of the band.
+    fillRect(docPixels, width, 8, 4, 1, 1, [255, 255, 255, 255])
+    renderer.setLayerPixels(lr.value.layerId, docPixels, width, height)
+
+    const r = engine.fillAtPoint({
+      layerId: lr.value.layerId,
+      point: { x: 0, y: 0 },
+      paint: { kind: 'solid', color: SOLID_RED },
+      lineGapClose: 1,
+    })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+
+    const after = renderer.getLayerPixels(lr.value.layerId)
+    // Top half (y=0..2) is now red.
+    for (let y = 0; y <= 2; y++) {
+      expect(docPixelAt(after, width, 8, y)).toEqual([255, 0, 0, 255])
+    }
+    // The bright gap pixel at (8,4) was locked, so it stays white —
+    // critical proof that fill did NOT leak through.
+    expect(docPixelAt(after, width, 8, 4)).toEqual([255, 255, 255, 255])
+    // Bottom half (y=6..8) untouched (still white).
+    for (let y = 6; y <= 8; y++) {
+      expect(docPixelAt(after, width, 8, y)).toEqual([255, 255, 255, 255])
+    }
+  })
+
   it('round-trips through undo/redo when the renderer uses FBO y-up tiles', () => {
     const width = 16, height = 256
     const renderer = new FboOrientedRenderer()

@@ -27,6 +27,24 @@ export const DEFAULT_FILL_LABEL = 'Bucket fill'
 export const DEFAULT_EDGE_EXPAND_TOLERANCE = 96
 
 /**
+ * Brightness threshold (max-channel byte value) used by the line-gap
+ * closure pre-pass to classify a pixel as "dark" (i.e. line) vs "bright"
+ * (i.e. fillable). Pixels with all channels below this value are dark.
+ * 128 is the natural midpoint — anything brighter than 50% gray is
+ * considered fillable interior, anything darker is line.
+ */
+export const DEFAULT_LINE_GAP_DARK_THRESHOLD = 128
+
+/**
+ * Number of dark neighbors (out of 8 in a 3×3 kernel) required to
+ * classify a bright pixel as "embedded inside a line" during the
+ * line-gap closure pre-pass. 4/8 catches single bright dots and short
+ * 1–2 px bright streaks inside a line without locking off ordinary AA
+ * halo pixels (which typically have 2–3 dark neighbors at the boundary).
+ */
+export const DEFAULT_LINE_GAP_DARK_NEIGHBORS = 4
+
+/**
  * Connectivity model for flood expansion. Four-way is safer for
  * coloring-book boundaries; eight-way is opt-in only because it can
  * leak diagonally through tiny corner gaps.
@@ -103,6 +121,26 @@ export type FillAtPointInput = {
    * eat more of the AA halo but risk touching the line itself.
    */
   readonly edgeExpandTolerance?: number
+  /**
+   * Optional preprocessing: identify bright pixels that are surrounded
+   * by dark (line) neighbors and lock them off so fill cannot consume
+   * them. This bridges sub-pixel gaps along sketchy / pencil strokes
+   * where the brush leaves bright dots inside an otherwise solid line.
+   *
+   * - `0` (default) — disabled.
+   * - `1` — single closure pass.
+   * - `2+` — additional passes treat already-locked pixels as part of
+   *   the line, which closes wider gaps (chains across 2-px streaks).
+   */
+  readonly lineGapClose?: number
+  /**
+   * Per-channel byte threshold below which a pixel is considered "dark"
+   * (line) for the closure pre-pass. Defaults to
+   * {@link DEFAULT_LINE_GAP_DARK_THRESHOLD} (128). Useful to lower for
+   * artwork drawn with a soft / light pencil where line color rarely
+   * gets darker than ~80.
+   */
+  readonly lineGapDarkThreshold?: number
 }
 
 export type FillSkippedReason =
