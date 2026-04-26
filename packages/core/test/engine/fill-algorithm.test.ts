@@ -511,5 +511,50 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
       // Three pixels at x=0,1,2, y=0.
       expect(result.bounds).toEqual({ x: 0, y: 0, width: 3, height: 1 })
     })
+
+    it('absorbs a realistic pen-stroke AA gradient with the demo defaults', () => {
+      // Profile typical of a soft pen / pencil brush: the 1-px gradient
+      // fades 255 → 220 → 180 → 130 → 80 → 0. Strict tolerance=24 only
+      // matches 255 (delta 35 to 220 is already past). The demo passes
+      // edgeExpand=2 + edgeExpandTolerance=128 so we should eat the
+      // 220 and 180 halo and stop at 130 (delta 125, just inside) — wait,
+      // 255-130=125 ≤ 128, so 130 is absorbed too. Actually:
+      //   - 220: delta 35 ≤ 128 ✓
+      //   - 180: delta 75 ≤ 128 ✓
+      //   - 130: delta 125 ≤ 128 ✓
+      //   - 80: delta 175 > 128 ✗
+      //   - 0: delta 255 > 128 ✗
+      // With 2 expansion passes we reach as deep as the 4th pixel from
+      // the seed (since each pass dilates by 1).
+      const width = 7, height = 1
+      const pixels = new Uint8Array(width * height * 4)
+      const row = [255, 255, 220, 180, 130, 80, 0]
+      for (let x = 0; x < width; x++) {
+        const v = row[x]!
+        const i = x * 4
+        pixels[i] = v; pixels[i + 1] = v; pixels[i + 2] = v; pixels[i + 3] = 255
+      }
+      const result = runScanlineFill({
+        pixels, width, height,
+        startX: 0, startY: 0,
+        replacement: RED_BYTES,
+        tolerance: 24,
+        connectivity: 'four-way',
+        constraint: { kind: 'none' },
+        maxPixels: 1024,
+        edgeExpand: 2,
+        edgeExpandTolerance: 128,
+      })
+      // Strict pass fills x=0 and x=1 (both 255).
+      // Pass 1 absorbs x=2 (220, adjacent to 255).
+      // Pass 2 absorbs x=3 (180, adjacent to freshly-filled 220).
+      // x=4 (130) is reachable via tolerance but no longer adjacent
+      // until a hypothetical pass 3, so 2 passes leaves it as halo.
+      expect(result.changedPixelCount).toBe(4)
+      expect(pixelAt(pixels, width, 3, 0)).toEqual([255, 0, 0, 255])
+      expect(pixelAt(pixels, width, 4, 0)).toEqual([130, 130, 130, 255])
+      expect(pixelAt(pixels, width, 5, 0)).toEqual([80, 80, 80, 255])
+      expect(pixelAt(pixels, width, 6, 0)).toEqual([0, 0, 0, 255])
+    })
   })
 })
