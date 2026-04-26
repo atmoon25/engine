@@ -63,6 +63,11 @@ export const wireBucketTool = (deps: {
       //    wider secondary tolerance eat the AA halo at line edges.
       edgeExpand: 2,
       edgeExpandTolerance: 128,
+      // 3. Final pass absorbs any specks that survive — typically
+      //    bright pixels at inside-corners of the line that lineGapClose
+      //    locked even though they end up sitting fully inside the
+      //    fill region.
+      speckleFill: 1,
     })
     if (result.ok) {
       onFillResolved?.({

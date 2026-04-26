@@ -45,6 +45,23 @@ export const DEFAULT_LINE_GAP_DARK_THRESHOLD = 128
 export const DEFAULT_LINE_GAP_DARK_NEIGHBORS = 4
 
 /**
+ * Forgiving tolerance used by the speckle-fill post-pass. Wider than
+ * edge-expand because speckles are typically interior bright specks
+ * the line-gap pre-pass mistakenly locked, and they sit fully inside
+ * the fill region — a wide tolerance is safe here because the
+ * "surrounded by fill" check is the real gate.
+ */
+export const DEFAULT_SPECKLE_FILL_TOLERANCE = 160
+
+/**
+ * Number of filled neighbors (out of 8) a pixel needs to qualify for
+ * speckle-fill absorption. 5/8 = "more than half surrounded by fill".
+ * Higher values are more conservative but miss pixels at small notches
+ * in the line; lower values risk eating into thin lines.
+ */
+export const DEFAULT_SPECKLE_FILL_NEIGHBORS = 5
+
+/**
  * Connectivity model for flood expansion. Four-way is safer for
  * coloring-book boundaries; eight-way is opt-in only because it can
  * leak diagonally through tiny corner gaps.
@@ -141,6 +158,34 @@ export type FillAtPointInput = {
    * gets darker than ~80.
    */
   readonly lineGapDarkThreshold?: number
+  /**
+   * Optional final pass that absorbs unfilled pixels that are mostly
+   * surrounded by already-filled neighbors. This recovers specks that
+   * survive earlier passes — typically pixels that {@link lineGapClose}
+   * locked as false positives at inside-corners of the line, where
+   * after fill they end up sitting alone inside the filled region.
+   *
+   * Speckle-fill **ignores** {@link lockedPixels} (being surrounded by
+   * fill is proof the lock was wrong) but still respects
+   * {@link constraint} and the soft tolerance check, so it can't eat
+   * the line itself.
+   *
+   * - `0` (default) — disabled.
+   * - `1` is enough for almost all cases.
+   * - `2+` chains for clusters of multiple adjacent specks.
+   */
+  readonly speckleFill?: number
+  /**
+   * Forgiving tolerance for the speckle-fill pass. Defaults to
+   * {@link DEFAULT_SPECKLE_FILL_TOLERANCE} (160).
+   */
+  readonly speckleFillTolerance?: number
+  /**
+   * Filled-neighbor count (out of 8) required for a pixel to qualify
+   * for speckle-fill. Defaults to {@link DEFAULT_SPECKLE_FILL_NEIGHBORS}
+   * (5). Higher = more conservative.
+   */
+  readonly speckleFillNeighbors?: number
 }
 
 export type FillSkippedReason =

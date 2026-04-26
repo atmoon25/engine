@@ -212,6 +212,11 @@ export const fillAtPointOp = (
     ...(input.edgeExpandTolerance !== undefined
       ? { edgeExpandTolerance: input.edgeExpandTolerance } : {}),
     ...(lockedPixels !== null ? { lockedPixels } : {}),
+    ...(input.speckleFill !== undefined ? { speckleFill: input.speckleFill } : {}),
+    ...(input.speckleFillTolerance !== undefined
+      ? { speckleFillTolerance: input.speckleFillTolerance } : {}),
+    ...(input.speckleFillNeighbors !== undefined
+      ? { speckleFillNeighbors: input.speckleFillNeighbors } : {}),
   })
 
   if (algoResult.changedPixelCount === 0) {

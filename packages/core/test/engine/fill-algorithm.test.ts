@@ -611,6 +611,121 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
     })
   })
 
+  describe('speckleFill post-pass', () => {
+    it('absorbs an interior speck that lineGapClose mistakenly locked', () => {
+      // 5x5 white interior with a single locked pixel at (2,2).
+      // lineGapClose-style false positive — the speck IS interior, but
+      // the heuristic locked it. Without speckleFill the strict pass
+      // fills around it and leaves a hole. With speckleFill=1 it gets
+      // absorbed because all 8 neighbors end up filled.
+      const width = 5, height = 5
+      const pixels = new Uint8Array(width * height * 4)
+      for (let i = 0; i < pixels.length; i += 4) {
+        pixels[i] = 255; pixels[i + 1] = 255; pixels[i + 2] = 255; pixels[i + 3] = 255
+      }
+      const locked = new Uint8Array(width * height)
+      locked[2 * width + 2] = 1 // interior speck
+
+      const result = runScanlineFill({
+        pixels, width, height,
+        startX: 0, startY: 0,
+        replacement: RED_BYTES,
+        tolerance: 24,
+        connectivity: 'four-way',
+        constraint: { kind: 'none' },
+        maxPixels: 1024,
+        lockedPixels: locked,
+        speckleFill: 1,
+      })
+      expect(result.changedPixelCount).toBe(width * height)
+      expect(pixelAt(pixels, width, 2, 2)).toEqual([255, 0, 0, 255])
+    })
+
+    it('does NOT absorb specks that the strict fill never reached (no filled neighbors)', () => {
+      // Two disconnected white regions separated by a dark column.
+      // Fill seed only reaches the left region. The right region's
+      // pixels have no filled neighbors, so speckleFill leaves them.
+      const width = 5, height = 1
+      const pixels = new Uint8Array(width * height * 4)
+      const row = [255, 255, 0, 255, 255]
+      for (let x = 0; x < width; x++) {
+        const v = row[x]!
+        const i = x * 4
+        pixels[i] = v; pixels[i + 1] = v; pixels[i + 2] = v; pixels[i + 3] = 255
+      }
+      const result = runScanlineFill({
+        pixels, width, height,
+        startX: 0, startY: 0,
+        replacement: RED_BYTES,
+        tolerance: 24,
+        connectivity: 'four-way',
+        constraint: { kind: 'none' },
+        maxPixels: 1024,
+        speckleFill: 5,
+      })
+      expect(result.changedPixelCount).toBe(2)
+      expect(pixelAt(pixels, width, 3, 0)).toEqual([255, 255, 255, 255])
+      expect(pixelAt(pixels, width, 4, 0)).toEqual([255, 255, 255, 255])
+    })
+
+    it('does NOT absorb dark line pixels even when surrounded by fill', () => {
+      // 3x3 white field with a single black pixel at the center.
+      // After fill from a corner the center has 8 filled neighbors,
+      // but its color is far from target — speckleFill must not
+      // absorb it (that's the protection against eating actual line
+      // pixels in narrow notches).
+      const width = 3, height = 3
+      const pixels = new Uint8Array(width * height * 4)
+      for (let i = 0; i < pixels.length; i += 4) {
+        pixels[i] = 255; pixels[i + 1] = 255; pixels[i + 2] = 255; pixels[i + 3] = 255
+      }
+      const center = (1 * width + 1) * 4
+      pixels[center] = 0; pixels[center + 1] = 0; pixels[center + 2] = 0
+      const result = runScanlineFill({
+        pixels, width, height,
+        startX: 0, startY: 0,
+        replacement: RED_BYTES,
+        tolerance: 24,
+        connectivity: 'four-way',
+        constraint: { kind: 'none' },
+        maxPixels: 1024,
+        speckleFill: 1,
+      })
+      // Strict fill consumes the 8 white pixels, leaves the center black.
+      expect(result.changedPixelCount).toBe(8)
+      expect(pixelAt(pixels, width, 1, 1)).toEqual([0, 0, 0, 255])
+    })
+
+    it('respects the constraint mask during speckleFill', () => {
+      const width = 3, height = 3
+      const pixels = new Uint8Array(width * height * 4)
+      for (let i = 0; i < pixels.length; i += 4) {
+        pixels[i] = 255; pixels[i + 1] = 255; pixels[i + 2] = 255; pixels[i + 3] = 255
+      }
+      const locked = new Uint8Array(width * height)
+      locked[1 * width + 1] = 1
+      const data = new Uint8Array(width * height).fill(1)
+      data[1 * width + 1] = 0 // constraint blocks the center
+
+      const result = runScanlineFill({
+        pixels, width, height,
+        startX: 0, startY: 0,
+        replacement: RED_BYTES,
+        tolerance: 24,
+        connectivity: 'four-way',
+        constraint: { kind: 'binary-mask', width, height, data },
+        maxPixels: 1024,
+        lockedPixels: locked,
+        speckleFill: 1,
+      })
+      // 8 white pixels filled. Center stays white because the user-
+      // supplied constraint blocks it — speckleFill ignores the lock
+      // but still respects the constraint.
+      expect(result.changedPixelCount).toBe(8)
+      expect(pixelAt(pixels, width, 1, 1)).toEqual([255, 255, 255, 255])
+    })
+  })
+
   describe('computeLineGapMask — line-gap closure pre-pass', () => {
     // Build a 3-row band where the middle row is a black line with a
     // single bright (255) pixel embedded mid-line. The 8 neighbors of

@@ -5,6 +5,7 @@ import {
   DEFAULT_ALPHA_MASK_THRESHOLD, DEFAULT_EDGE_EXPAND_TOLERANCE,
   DEFAULT_LINE_GAP_DARK_NEIGHBORS, DEFAULT_LINE_GAP_DARK_THRESHOLD,
   DEFAULT_QUEUE_GROWTH_CHUNK,
+  DEFAULT_SPECKLE_FILL_NEIGHBORS, DEFAULT_SPECKLE_FILL_TOLERANCE,
 } from '../../types/fill.js'
 import type { ColorRGBA, Rect } from '../../types/primitives.js'
 
@@ -37,6 +38,18 @@ export type FillAlgorithmInput = {
    * gaps along sketchy / pencil strokes.
    */
   readonly lockedPixels?: Uint8Array | null
+  /**
+   * Optional final speckle-fill passes. After all other passes finish,
+   * absorbs unfilled pixels that are mostly surrounded by filled
+   * neighbors. Crucially, this pass IGNORES {@link lockedPixels} so it
+   * can recover line-gap false positives that turned out to sit fully
+   * inside the fill region.
+   */
+  readonly speckleFill?: number
+  /** Tolerance for speckle-fill. Default {@link DEFAULT_SPECKLE_FILL_TOLERANCE}. */
+  readonly speckleFillTolerance?: number
+  /** Filled-neighbor count required (out of 8). Default {@link DEFAULT_SPECKLE_FILL_NEIGHBORS}. */
+  readonly speckleFillNeighbors?: number
 }
 
 export type FillAlgorithmResult = {
@@ -357,6 +370,80 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
         changedPixelCount++
       }
       if (stopExpand) break
+    }
+  }
+
+  // Final speckle-fill pass. Walks the dirty bounds and absorbs
+  // unfilled pixels that have ≥ N filled neighbors AND match the
+  // target color under a forgiving tolerance. The point of this pass
+  // is to recover false positives from {@link lineGapClose} — bright
+  // pixels at inside corners of the line that the heuristic locked
+  // even though they turned out to be interior. We therefore ignore
+  // `lockedPixels` here: being surrounded by fill is independent
+  // proof that the lock was wrong. The constraint mask and color
+  // tolerance still apply, so this pass cannot eat actual line ink
+  // (whose colour is far from target) and respects user-supplied
+  // region limits.
+  const speckPasses = Math.max(0, Math.floor(input.speckleFill ?? 0))
+  if (speckPasses > 0 && changedPixelCount > 0) {
+    const speckTol = clampTolerance(
+      input.speckleFillTolerance ?? DEFAULT_SPECKLE_FILL_TOLERANCE,
+    )
+    const speckMin = Math.max(1, Math.min(8,
+      Math.floor(input.speckleFillNeighbors ?? DEFAULT_SPECKLE_FILL_NEIGHBORS)))
+
+    for (let pass = 0; pass < speckPasses; pass++) {
+      const scanMinX = Math.max(0, minX - 1)
+      const scanMinY = Math.max(0, minY - 1)
+      const scanMaxX = Math.min(width - 1, maxX + 1)
+      const scanMaxY = Math.min(height - 1, maxY + 1)
+
+      head = 0
+      tail = 0
+      for (let y = scanMinY; y <= scanMaxY; y++) {
+        for (let x = scanMinX; x <= scanMaxX; x++) {
+          const idx = y * width + x
+          if (visited[idx] === 1) continue
+          if (!isAllowedByConstraint(constraint, idx, width, height)) continue
+          // Count filled (visited) 8-way neighbors.
+          let filled = 0
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue
+              const nx = x + dx
+              const ny = y + dy
+              if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue
+              if (visited[ny * width + nx] === 1) filled++
+            }
+          }
+          if (filled < speckMin) continue
+          // Forgiving color match against target — protects the line.
+          if (!channelsWithinTolerance(pixels, idx * 4, tR, tG, tB, tA, speckTol)) continue
+          push(idx)
+        }
+      }
+
+      if (tail === 0) break
+
+      let stopSpeck = false
+      for (let i = 0; i < tail; i++) {
+        if (changedPixelCount >= maxPixels) { stopSpeck = true; break }
+        const idx = queue[i]!
+        const px = idx * 4
+        pixels[px] = rR
+        pixels[px + 1] = rG
+        pixels[px + 2] = rB
+        pixels[px + 3] = rA
+        visited[idx] = 1
+        const xx = idx - Math.floor(idx / width) * width
+        const yy = Math.floor(idx / width)
+        if (xx < minX) minX = xx
+        if (xx > maxX) maxX = xx
+        if (yy < minY) minY = yy
+        if (yy > maxY) maxY = yy
+        changedPixelCount++
+      }
+      if (stopSpeck) break
     }
   }
 

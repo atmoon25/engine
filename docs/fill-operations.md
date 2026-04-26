@@ -162,6 +162,36 @@ closes wider 2-pixel-thick gaps in the same line.
 The demo passes `lineGapClose: 1` so pencil strokes don't leak. Pure
 ink artwork (no spacing gaps) doesn't need it.
 
+## Speckle-fill (recovering trapped specks)
+
+Even with `lineGapClose` and `edgeExpand` running, a few stray bright
+specks can survive — typically pixels at inside corners of the line
+where `lineGapClose` happens to count ≥4 dark neighbors and locks the
+pixel even though it ends up sitting fully inside the filled region.
+Edge-expand respects the lock, so it can't recover them.
+
+The optional `speckleFill` post-pass handles exactly that case:
+
+```ts
+engine.fillAtPoint({
+  point, paint,
+  speckleFill: 1,                   // 0 default; 1 catches almost everything
+  speckleFillTolerance: 160,        // default; wider than edge-expand
+  speckleFillNeighbors: 5,          // default; out of 8
+})
+```
+
+The pass walks the dirty bounds and absorbs any unfilled pixel with at
+least `speckleFillNeighbors` filled neighbors **and** a color within
+`speckleFillTolerance` of the target. It deliberately **ignores**
+`lockedPixels` — being surrounded by fill is independent proof that
+the line-gap lock was a false positive. The user's `constraint` and
+the color tolerance still apply, so the line itself can't be eaten
+even if it happens to sit between filled regions.
+
+The demo passes `speckleFill: 1`. Pure ink artwork without the
+sketchy-line specks problem doesn't need it.
+
 ## Edge expansion (anti-aliased halo)
 
 Strict tolerance against an anti-aliased boundary leaves a 1–3 px halo of
