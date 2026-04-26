@@ -1,14 +1,28 @@
 import {
   buildViewportTransform, viewportToDocument,
-  FILL_PRESET_SKETCHY_LINE,
-  type ColorRGBA, type DrawingEngine,
+  FILL_PRESET_AGGRESSIVE_GAP_CLOSE, FILL_PRESET_COLORING_PAGE,
+  FILL_PRESET_GENERAL, FILL_PRESET_SKETCHY_LINE, FILL_PRESET_STRICT,
+  type ColorRGBA, type DrawingEngine, type FillTuning,
 } from '@drawtopia/engine-core'
+
+export type BucketPresetId =
+  | 'strict' | 'general' | 'sketchy' | 'aggressive' | 'coloring'
 
 export type BucketToolHandles = {
   isActive: () => boolean
   setActive: (active: boolean) => void
+  getPresetId: () => BucketPresetId
+  setPresetId: (id: BucketPresetId) => void
   dispose: () => void
 }
+
+const PRESETS: Readonly<Record<BucketPresetId, FillTuning>> = Object.freeze({
+  strict: FILL_PRESET_STRICT,
+  general: FILL_PRESET_GENERAL,
+  sketchy: FILL_PRESET_SKETCHY_LINE,
+  aggressive: FILL_PRESET_AGGRESSIVE_GAP_CLOSE,
+  coloring: FILL_PRESET_COLORING_PAGE,
+})
 
 /**
  * Demo-only bucket tool. The fill itself is an engine primitive
@@ -18,20 +32,27 @@ export type BucketToolHandles = {
  * The capture-phase listener on the canvas runs before the web input
  * adapter's pointerdown handler, so when bucket mode is active we can
  * intercept the click and stop it from kicking off a stroke.
+ *
+ * The preset is selectable at runtime via `setPresetId` so the demo can
+ * A/B test different fill profiles without code changes.
  */
 export const wireBucketTool = (deps: {
   engine: DrawingEngine
   stage: HTMLCanvasElement
   getColor: () => ColorRGBA
+  /** Initial preset. Defaults to 'sketchy'. */
+  initialPresetId?: BucketPresetId
   /** Visual feedback hooks called immediately after a fill resolves. */
   onFillResolved?: (info: {
     readonly ok: boolean
     readonly changedPixelCount: number
     readonly reason?: string
+    readonly presetId: BucketPresetId
   }) => void
 }): BucketToolHandles => {
   const { engine, stage, getColor, onFillResolved } = deps
   let active = false
+  let presetId: BucketPresetId = deps.initialPresetId ?? 'sketchy'
 
   const screenToDoc = (clientX: number, clientY: number) => {
     const rect = stage.getBoundingClientRect()
@@ -53,14 +74,9 @@ export const wireBucketTool = (deps: {
     e.stopPropagation()
     e.preventDefault()
     const docPt = screenToDoc(e.clientX, e.clientY)
-    // Vetted preset for sketchy / pencil artwork: closes sub-pixel
-    // gaps in the line, eats the AA halo, and recovers any trapped
-    // specks. Hosts that need stricter behaviour can swap in
-    // FILL_PRESET_GENERAL or FILL_PRESET_STRICT; coloring-page hosts
-    // should use FILL_PRESET_COLORING_PAGE plus an alpha-mask
-    // constraint at COLORING_PAGE_ALPHA_MASK_THRESHOLD.
+    const tuning = PRESETS[presetId]
     const result = engine.fillAtPoint({
-      ...FILL_PRESET_SKETCHY_LINE,
+      ...tuning,
       point: docPt,
       paint: { kind: 'solid', color: getColor() },
     })
@@ -69,9 +85,13 @@ export const wireBucketTool = (deps: {
         ok: true,
         changedPixelCount: result.value.changedPixelCount,
         ...(result.value.skippedReason ? { reason: result.value.skippedReason } : {}),
+        presetId,
       })
     } else {
-      onFillResolved?.({ ok: false, changedPixelCount: 0, reason: result.error.message })
+      onFillResolved?.({
+        ok: false, changedPixelCount: 0,
+        reason: result.error.message, presetId,
+      })
     }
     engine.requestRender()
   }
@@ -97,6 +117,8 @@ export const wireBucketTool = (deps: {
       active = next
       stage.style.cursor = next ? 'crosshair' : ''
     },
+    getPresetId: () => presetId,
+    setPresetId: id => { presetId = id },
     dispose: () => {
       stage.removeEventListener('pointerdown', onPointerDown, { capture: true })
       stage.removeEventListener('pointerup', swallow, { capture: true })

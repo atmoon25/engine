@@ -11,7 +11,7 @@ import { DEFAULT_PAPER_ASSETS } from './brushes/paper-textures.js'
 import { createBrushWorkbench } from './brushes/workbench.js'
 import { allDemoPresets, defaultDemoBrushId } from './brushes/families.js'
 import { wireBrushToolbar } from './ui/brush-toolbar.js'
-import { wireBucketTool } from './ui/bucket-tool.js'
+import { wireBucketTool, type BucketPresetId } from './ui/bucket-tool.js'
 import { wireKeyboard } from './ui/keyboard.js'
 import { wireValidationOverlay } from './ui/validation-overlay.js'
 import { wireBrushSettingsPanel } from './ui/brush-settings-panel.js'
@@ -97,18 +97,28 @@ const toolbar = wireBrushToolbar({ engine, workbench })
 // Bucket tool — the fill itself is an engine primitive (`engine.fillAtPoint`);
 // this wiring just toggles a tool mode and intercepts canvas pointerdown.
 const bucketBtn = document.getElementById('btn-tool-bucket') as HTMLButtonElement | null
+const bucketPresetSelect = document.getElementById('bucket-preset') as HTMLSelectElement | null
 const drawBtn = document.getElementById('btn-tool-draw') as HTMLButtonElement | null
 const eraseBtn = document.getElementById('btn-tool-erase') as HTMLButtonElement | null
 const bucket = wireBucketTool({
   engine, stage,
   getColor: () => palette.getColor(),
+  ...(bucketPresetSelect
+    ? { initialPresetId: bucketPresetSelect.value as BucketPresetId }
+    : {}),
   onFillResolved: info => {
     if (!info.ok && info.reason) {
       // Surface failure messages quietly — `blocked` during a stroke or
       // `budget_exceeded` on huge fills are the realistic cases.
-      console.warn(`[bucket] ${info.reason}`)
+      console.warn(`[bucket:${info.presetId}] ${info.reason}`)
+    } else if (info.ok && info.reason) {
+      // Skipped reason on a successful no-op (e.g. replacement_matches_target).
+      console.log(`[bucket:${info.presetId}] ${info.reason}`)
     }
   },
+})
+bucketPresetSelect?.addEventListener('change', () => {
+  bucket.setPresetId(bucketPresetSelect.value as BucketPresetId)
 })
 const setBucketActive = (next: boolean): void => {
   bucket.setActive(next)
