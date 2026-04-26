@@ -43,7 +43,12 @@ export const wireBucketTool = (deps: {
 
   const onPointerDown = (e: PointerEvent): void => {
     if (!active) return
-    // Intercept BEFORE the web adapter sees the down event.
+    // Both the bucket capture-phase listener AND the web adapter's bubble-phase
+    // listener live on the same canvas element. Plain stopPropagation() only
+    // blocks ancestor listeners — same-node listeners still fire, which means
+    // a stroke would begin alongside the fill. stopImmediatePropagation() is
+    // the only call that suppresses same-node siblings.
+    e.stopImmediatePropagation()
     e.stopPropagation()
     e.preventDefault()
     const docPt = screenToDoc(e.clientX, e.clientY)
@@ -63,9 +68,20 @@ export const wireBucketTool = (deps: {
     engine.requestRender()
   }
 
+  // The bucket tool also needs to swallow pointerup / pointercancel for the
+  // same pointer id so the adapter doesn't see a half-event sequence and try
+  // to finalize a stroke that never began.
+  const swallow = (e: PointerEvent): void => {
+    if (!active) return
+    e.stopImmediatePropagation()
+    e.stopPropagation()
+  }
+
   // Capture phase ensures we run before the web input adapter, which is
   // attached to the same canvas with a non-capture listener.
   stage.addEventListener('pointerdown', onPointerDown, { capture: true })
+  stage.addEventListener('pointerup', swallow, { capture: true })
+  stage.addEventListener('pointercancel', swallow, { capture: true })
 
   return {
     isActive: () => active,
@@ -75,6 +91,8 @@ export const wireBucketTool = (deps: {
     },
     dispose: () => {
       stage.removeEventListener('pointerdown', onPointerDown, { capture: true })
+      stage.removeEventListener('pointerup', swallow, { capture: true })
+      stage.removeEventListener('pointercancel', swallow, { capture: true })
       stage.style.cursor = ''
     },
   }
