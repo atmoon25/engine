@@ -29,6 +29,7 @@ import {
   applyCameraIntentOp, configureViewportOp, setViewportSizeOp,
 } from './operations/viewport-ops.js'
 import { exportFlatOp, exportRichOp, planImportRichOp } from './operations/export-ops.js'
+import { fillAtPointOp } from './operations/fill-ops.js'
 import type { SnapshotStore } from '../document/snapshot-store.js'
 import { EngineStateMachine } from './state-machine.js'
 import { ModuleRegistry } from '../registry/module-registry.js'
@@ -303,6 +304,13 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       return ok(undefined)
     },
     registerBrushAsset: input => registerBrushAssetImpl(input),
+
+    fillAtPoint: input => fillAtPointOp({
+      get store() { return store },
+      renderer, history, sessions, stateMachine,
+      emitChanged, emitHistoryChanged,
+      scheduleRender: () => scheduler.request(),
+    }, input),
 
     beginStroke: (invocation, e) => beginStrokeOp(strokeCtx, invocation, e),
     appendInput: (id, e) => appendInputOp(strokeCtx, id, e),

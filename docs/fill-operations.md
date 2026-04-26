@@ -1,0 +1,225 @@
+# Fill Operations
+
+Bucket fill is a first-class **engine primitive** — not a brush, not a UI hack
+in the demo, not a coloring-book-only feature in a host app. It produces
+exactly one undoable history entry, runs on the same renderer contracts as
+strokes, and ships with a deterministic, recursion-free algorithm.
+
+This document covers v1: solid bucket fill with optional region constraints.
+
+## Why an engine operation, not a brush
+
+A bucket fill is conceptually distinct from a stroke:
+
+- It produces a single, area-shaped delta — not a sequence of stamps along a path.
+- It does not need a brush definition, dynamics, smoothing, or spacing.
+- Its history payload is a tile delta, not a stroke commit.
+- It must work without a stylus / pointer pipeline (e.g. invoked by a script,
+  visual test, or coloring-page mask).
+
+Faking it as a giant brush stroke would distort all four of those properties.
+Instead, the engine exposes:
+
+```ts
+engine.fillAtPoint(input: FillAtPointInput): EngineResult<FillOperationResult>
+```
+
+## Public API
+
+```ts
+type FillAtPointInput = {
+  layerId?: LayerId            // defaults to active layer
+  point: DocumentPoint         // floored to integer pixel coordinates
+  paint: PaintSource           // v1: { kind: 'solid', color: ColorRGBA }
+  tolerance?: number           // 0..255 byte tolerance, default 24
+  connectivity?: 'four-way' | 'eight-way'  // default 'four-way'
+  constraint?: FillConstraint  // default { kind: 'none' }
+  maxPixels?: number           // default 4096 * 4096
+  label?: string               // history label, default 'Bucket fill'
+}
+
+type FillOperationResult = {
+  changedPixelCount: number
+  bounds: Rect | null
+  skippedReason?:
+    | 'outside_bounds'
+    | 'blocked_by_constraint'
+    | 'replacement_matches_target'
+    | 'no_matching_pixels'
+    | 'max_pixels_exceeded'
+}
+```
+
+`PaintSource` is intentionally a discriminated union so `gradient`, `pattern`,
+or `rainbow` sources can be added without rewriting the API.
+
+## Defaults
+
+| Setting | Default | Why |
+|---|---:|---|
+| `tolerance` | `24` | Conservative-ish balance — won't leak through normal AA line art, forgiving enough for ordinary canvas/WebGL edge pixels. |
+| `connectivity` | `'four-way'` | Safer for coloring-book boundaries. Eight-way can leak diagonally. |
+| Alpha-mask threshold | `128` | Pixels at ≥50% mask opacity are fillable. |
+| `maxPixels` | `4096 × 4096` | Safety guard against accidental browser lockups. |
+| Coordinate rounding | `Math.floor` | Predictable canvas pixel addressing. |
+| Color match | Max-channel byte distance | Easy to reason about, deterministic, fast. |
+
+The constants are exported from `@drawtopia/engine-core` as
+`DEFAULT_FILL_TOLERANCE`, `DEFAULT_FILL_CONNECTIVITY`,
+`DEFAULT_ALPHA_MASK_THRESHOLD`, `DEFAULT_MAX_FILL_PIXELS`,
+`DEFAULT_FILL_LABEL`.
+
+### Recommended host-side preset for coloring pages
+
+```ts
+const COLORING_PAGE_FILL = {
+  tolerance: 18,         // stricter, won't leak through AA black ink
+  connectivity: 'four-way' as const,
+  // alpha-mask threshold raised to 160 in the FillConstraint
+}
+```
+
+These values keep fill snug inside printed line art. Hosts in coloring-book
+mode should pass them on every `fillAtPoint` call.
+
+### Recommended general-drawing preset
+
+```ts
+const GENERAL_FILL = {
+  tolerance: 24,
+  connectivity: 'four-way' as const,
+  // alpha-mask threshold 128 (engine default) when a mask is supplied
+}
+```
+
+### Future "magic / forgiving" preset (NOT v1)
+
+```ts
+const FORGIVING_FILL = {
+  tolerance: 40,
+  connectivity: 'eight-way' as const,
+  // alpha-mask threshold 96
+}
+```
+
+Reserved for a future toddler / magic-fill mode. Not the v1 default because
+eight-way and high tolerance leak through tight regions.
+
+## Mask behavior (`FillConstraint`)
+
+```ts
+type FillConstraint =
+  | { kind: 'none' }
+  | { kind: 'alpha-mask'; width; height; alpha: Uint8Array; threshold?: number }
+  | { kind: 'binary-mask'; width; height; data: Uint8Array }
+```
+
+The constraint is the engine-side primitive that lets coloring-book hosts
+implement "fill inside this region" without leaking host concepts into the
+core. Other use cases include selection-aware paint and region-specific
+recolor.
+
+Strict rules in v1:
+
+- Mask dimensions **must exactly match** the document/layer dimensions.
+  Mismatched masks produce `invalid_argument` — the engine never silently
+  scales, crops, or guesses.
+- The seed pixel itself must pass the constraint. If it does not, fill returns
+  a `blocked_by_constraint` no-op.
+- Mask data uses one byte per pixel laid out in row-major order
+  (`alpha[y * width + x]`).
+
+## Tolerance
+
+Tolerance is a per-channel byte-distance check. A pixel matches the target
+when **every one** of (R, G, B, A) is within `tolerance` of the target. This
+is intentionally simpler than Euclidean distance:
+
+- Faster (no multiply / sqrt).
+- Deterministic across platforms.
+- Avoids the case where one channel changes drastically while Euclidean
+  distance still passes (e.g. a thin red line on a green field).
+
+## Algorithm
+
+Iterative scanline flood fill backed by typed arrays:
+
+1. Floor the seed point and bounds-check it.
+2. Match the seed pixel against the target color (the seed pixel itself).
+3. For each seed in the queue, expand left/right across the row while
+   pixels match the target *and* pass the constraint. Fill that horizontal
+   run.
+4. Scan the row above and below the run; push every previously-unvisited
+   matching pixel as a new seed.
+5. (Eight-way only) push the four diagonal corners of the run.
+6. Continue until the queue is empty or `maxPixels` is exceeded.
+
+Memory is managed via:
+
+- `Uint8Array` document-sized pixel buffer (RGBA8, in-place mutated).
+- `Uint8Array` visited buffer (one byte per pixel).
+- `Int32Array` queue of flat pixel indexes (`y * width + x`), grown in
+  8 KB chunks rather than reallocated per push.
+
+The algorithm never recurses, so call-stack overflow is impossible
+regardless of fill region size.
+
+## Undo / redo
+
+A fill produces exactly one `paint_raster_tile_delta` history entry covering
+the affected `TILE_SIZE × TILE_SIZE` tiles within the dirty bounds. Undo
+restores the captured BEFORE pixels for those tiles; redo restores the AFTER
+pixels. The fill never:
+
+- snapshots the entire document,
+- touches tiles outside the dirty bounds,
+- creates more than one history entry per call,
+- partially commits on failure (the algorithm runs on a working copy and is
+  only written through to the renderer if the operation succeeds).
+
+## Blocking rules
+
+`fillAtPoint` returns a structured failure when:
+
+- No document is open.
+- The target layer is missing.
+- The target layer is locked.
+- The target layer is not `paint_raster` (v1 limitation).
+- A stroke session is currently active.
+- The seed coordinates are NaN / non-finite or outside the document.
+- The mask dimensions do not match the document.
+- The paint source is not `solid` (v1 limitation).
+- `maxPixels` would be exceeded.
+
+Replacement-matches-target, no-matching-pixels, and blocked-by-constraint
+return success with `changedPixelCount: 0` and a `skippedReason`. They do
+not record history.
+
+## Renderer contract
+
+The fill uses the existing tile-based renderer methods:
+
+- `readLayerTile(layerId, tileX, tileY, tileSize)` — capture BEFORE pixels.
+- `writeLayerTile(layerId, tileX, tileY, tileSize, pixels)` — commit AFTER
+  pixels.
+
+No new renderer surface is required. Engines that swap in alternative
+renderers (canvas2d, software) only need to satisfy these existing methods.
+
+## Demo
+
+The demo exposes a "⬢ Bucket" button next to Draw / Erase. Selecting it
+intercepts the next pointerdown on the stage canvas, converts to document
+space, and calls `engine.fillAtPoint` with the active palette color and
+engine defaults. Selecting Draw or Erase exits bucket mode.
+
+## Known v1 limitations
+
+- Solid color only (gradient / pattern / rainbow are designed-in but not
+  implemented).
+- No region-map object / magic-wand-style selection UI.
+- No automatic line-art detection.
+- Mask dimensions must exactly match the document dimensions.
+- Eight-way is opt-in, not the default.
+- Targets `paint_raster` layers only — material_raster (watercolor / wet)
+  and live_fx layers are not supported in v1.

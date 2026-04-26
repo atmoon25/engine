@@ -55,6 +55,15 @@ export type {
   FlatExportOptions, FlatExportResult, ExportFormat, ExportBackground, ExportRegion,
 } from './types/export.js'
 export type {
+  FillAtPointInput, FillOperationResult, FillSkippedReason,
+  PaintSource, FillConstraint, FillConnectivity,
+} from './types/fill.js'
+export {
+  DEFAULT_FILL_TOLERANCE, DEFAULT_FILL_CONNECTIVITY,
+  DEFAULT_ALPHA_MASK_THRESHOLD, DEFAULT_MAX_FILL_PIXELS,
+  DEFAULT_FILL_LABEL,
+} from './types/fill.js'
+export type {
   DrawingRenderer, StampCommand, RendererCapabilities, RendererMemoryStats, BrushTextureSource,
 } from './types/renderer.js'
 export type {

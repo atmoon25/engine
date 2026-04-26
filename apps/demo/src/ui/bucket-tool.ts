@@ -1,0 +1,81 @@
+import {
+  buildViewportTransform, viewportToDocument,
+  type ColorRGBA, type DrawingEngine,
+} from '@drawtopia/engine-core'
+
+export type BucketToolHandles = {
+  isActive: () => boolean
+  setActive: (active: boolean) => void
+  dispose: () => void
+}
+
+/**
+ * Demo-only bucket tool. The fill itself is an engine primitive
+ * (`engine.fillAtPoint`) — this wiring just translates a pointer-down on
+ * the stage canvas to a document-space coordinate and forwards it.
+ *
+ * The capture-phase listener on the canvas runs before the web input
+ * adapter's pointerdown handler, so when bucket mode is active we can
+ * intercept the click and stop it from kicking off a stroke.
+ */
+export const wireBucketTool = (deps: {
+  engine: DrawingEngine
+  stage: HTMLCanvasElement
+  getColor: () => ColorRGBA
+  /** Visual feedback hooks called immediately after a fill resolves. */
+  onFillResolved?: (info: {
+    readonly ok: boolean
+    readonly changedPixelCount: number
+    readonly reason?: string
+  }) => void
+}): BucketToolHandles => {
+  const { engine, stage, getColor, onFillResolved } = deps
+  let active = false
+
+  const screenToDoc = (clientX: number, clientY: number) => {
+    const rect = stage.getBoundingClientRect()
+    const vpx = clientX - rect.left
+    const vpy = clientY - rect.top
+    // viewport (CSS-pixel) → document
+    const t = buildViewportTransform(engine.getViewport())
+    return viewportToDocument(t, { x: vpx, y: vpy })
+  }
+
+  const onPointerDown = (e: PointerEvent): void => {
+    if (!active) return
+    // Intercept BEFORE the web adapter sees the down event.
+    e.stopPropagation()
+    e.preventDefault()
+    const docPt = screenToDoc(e.clientX, e.clientY)
+    const result = engine.fillAtPoint({
+      point: docPt,
+      paint: { kind: 'solid', color: getColor() },
+    })
+    if (result.ok) {
+      onFillResolved?.({
+        ok: true,
+        changedPixelCount: result.value.changedPixelCount,
+        ...(result.value.skippedReason ? { reason: result.value.skippedReason } : {}),
+      })
+    } else {
+      onFillResolved?.({ ok: false, changedPixelCount: 0, reason: result.error.message })
+    }
+    engine.requestRender()
+  }
+
+  // Capture phase ensures we run before the web input adapter, which is
+  // attached to the same canvas with a non-capture listener.
+  stage.addEventListener('pointerdown', onPointerDown, { capture: true })
+
+  return {
+    isActive: () => active,
+    setActive: next => {
+      active = next
+      stage.style.cursor = next ? 'crosshair' : ''
+    },
+    dispose: () => {
+      stage.removeEventListener('pointerdown', onPointerDown, { capture: true })
+      stage.style.cursor = ''
+    },
+  }
+}

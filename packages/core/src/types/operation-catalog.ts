@@ -180,6 +180,17 @@ export const OPERATION_CATALOG: Readonly<Record<string, OperationDescriptor>> = 
   applyCameraIntent: { name: 'applyCameraIntent', ...VIEWPORT_OP },
   setViewportSize: { name: 'setViewportSize', ...VIEWPORT_OP },
   exportFlat: { name: 'exportFlat', ...STATELESS },
+  fillAtPoint: {
+    name: 'fillAtPoint',
+    category: 'document_mutation',
+    mutability: 'document',
+    historyBehavior: 'immediate',
+    transactional: false,
+    allowedStatuses: ['success', 'blocked', 'failed'],
+    owningSubsystem: 'document',
+    requiresDocument: true,
+    blockedDuringStroke: true,
+  },
   registerModule: {
     name: 'registerModule',
     category: 'stateless_output',
