@@ -355,4 +355,161 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
     expect(colorRGBAToBytes({ r: -0.5, g: 2, b: 0.5, a: 0.999 }))
       .toEqual({ r: 0, g: 255, b: 128, a: 255 })
   })
+
+  describe('edgeExpand post-pass', () => {
+    // 1xN row: white interior — 230 — 200 — 150 — 0 (black line).
+    // With strict tolerance=24, only the white pixel matches (230 is
+    // delta 25, just outside). AA pixels at 230 / 200 / 150 form the
+    // halo; 0 is the line. Soft tolerance 96 should eat 230 (delta 25)
+    // and 200 (delta 55) over successive passes but leave 150
+    // (delta 105) and 0 (delta 255) — i.e. eat the halo but not the line.
+    const buildAARow = (): { pixels: Uint8Array; width: number; height: number } => {
+      const width = 5, height = 1
+      const pixels = new Uint8Array(width * height * 4)
+      const row = [255, 230, 200, 150, 0]
+      for (let x = 0; x < width; x++) {
+        const v = row[x]!
+        const i = x * 4
+        pixels[i] = v; pixels[i + 1] = v; pixels[i + 2] = v; pixels[i + 3] = 255
+      }
+      return { pixels, width, height }
+    }
+
+    it('does NOT change the strict-tolerance result when edgeExpand is omitted (spec default)', () => {
+      const { pixels, width, height } = buildAARow()
+      const result = runScanlineFill({
+        pixels, width, height,
+        startX: 0, startY: 0,
+        replacement: RED_BYTES,
+        tolerance: 24,
+        connectivity: 'four-way',
+        constraint: { kind: 'none' },
+        maxPixels: 1024,
+      })
+      expect(result.changedPixelCount).toBe(1)
+      // Halo + line untouched.
+      expect(pixelAt(pixels, width, 1, 0)).toEqual([230, 230, 230, 255])
+      expect(pixelAt(pixels, width, 2, 0)).toEqual([200, 200, 200, 255])
+      expect(pixelAt(pixels, width, 4, 0)).toEqual([0, 0, 0, 255])
+    })
+
+    it('absorbs the AA halo when edgeExpand=1 without touching the line', () => {
+      const { pixels, width, height } = buildAARow()
+      const result = runScanlineFill({
+        pixels, width, height,
+        startX: 0, startY: 0,
+        replacement: RED_BYTES,
+        tolerance: 24,
+        connectivity: 'four-way',
+        constraint: { kind: 'none' },
+        maxPixels: 1024,
+        edgeExpand: 1,
+      })
+      // Seed (255) + halo @ 230 = 2 pixels.
+      expect(result.changedPixelCount).toBe(2)
+      expect(pixelAt(pixels, width, 0, 0)).toEqual([255, 0, 0, 255])
+      expect(pixelAt(pixels, width, 1, 0)).toEqual([255, 0, 0, 255])
+      // 200 is delta 55 from 255 — within soft tolerance 96. But it's
+      // NOT adjacent to the original fill (which only includes index 0)
+      // until pass 2, so a single pass leaves it.
+      expect(pixelAt(pixels, width, 2, 0)).toEqual([200, 200, 200, 255])
+      expect(pixelAt(pixels, width, 4, 0)).toEqual([0, 0, 0, 255])
+    })
+
+    it('absorbs deeper halo when edgeExpand=2 but still stops at the line', () => {
+      const { pixels, width, height } = buildAARow()
+      const result = runScanlineFill({
+        pixels, width, height,
+        startX: 0, startY: 0,
+        replacement: RED_BYTES,
+        tolerance: 24,
+        connectivity: 'four-way',
+        constraint: { kind: 'none' },
+        maxPixels: 1024,
+        edgeExpand: 2,
+      })
+      // Pass 1 absorbs 230 (delta 25, adjacent to 255). Pass 2 absorbs
+      // 200 (delta 55, now adjacent to the freshly-filled 230). 150 is
+      // delta 105 — outside soft tolerance 96 — so the algorithm stops.
+      expect(result.changedPixelCount).toBe(3)
+      expect(pixelAt(pixels, width, 2, 0)).toEqual([255, 0, 0, 255])
+      expect(pixelAt(pixels, width, 3, 0)).toEqual([150, 150, 150, 255])
+      expect(pixelAt(pixels, width, 4, 0)).toEqual([0, 0, 0, 255])
+    })
+
+    it('respects the constraint mask during expansion', () => {
+      const width = 5, height = 1
+      const pixels = new Uint8Array(width * height * 4)
+      // White everywhere — without a mask edgeExpand would fill the
+      // whole row.
+      for (let x = 0; x < width; x++) {
+        const i = x * 4
+        pixels[i] = 255; pixels[i + 1] = 255; pixels[i + 2] = 255; pixels[i + 3] = 255
+      }
+      // Mask only allows x=0 and x=1.
+      const data = new Uint8Array([1, 1, 0, 0, 0])
+      const result = runScanlineFill({
+        pixels, width, height,
+        startX: 0, startY: 0,
+        replacement: RED_BYTES,
+        tolerance: 24,
+        connectivity: 'four-way',
+        constraint: { kind: 'binary-mask', width, height, data },
+        maxPixels: 1024,
+        edgeExpand: 5,
+      })
+      // Mask hits before edge-expand can leak.
+      expect(result.changedPixelCount).toBe(2)
+      expect(pixelAt(pixels, width, 1, 0)).toEqual([255, 0, 0, 255])
+      expect(pixelAt(pixels, width, 2, 0)).toEqual([255, 255, 255, 255])
+    })
+
+    it('clamps gracefully (no failure) when expansion would push past maxPixels', () => {
+      // 4x4 white canvas with maxPixels=12 — main fill produces 16,
+      // which would exceed... actually 16 > 12. Let me pick numbers
+      // where main fill fits but expansion would push over.
+      // Better: 3 white pixels in a row + 2 AA halo pixels on the right.
+      // tolerance=24 fills the 3 white. edgeExpand=10 with maxPixels=4
+      // should fill 1 halo pixel (changedPixelCount=4) and stop.
+      const width = 6, height = 1
+      const pixels = new Uint8Array(width * height * 4)
+      const row = [255, 255, 255, 230, 200, 150]
+      for (let x = 0; x < width; x++) {
+        const v = row[x]!
+        const i = x * 4
+        pixels[i] = v; pixels[i + 1] = v; pixels[i + 2] = v; pixels[i + 3] = 255
+      }
+      const result = runScanlineFill({
+        pixels, width, height,
+        startX: 0, startY: 0,
+        replacement: RED_BYTES,
+        tolerance: 24,
+        connectivity: 'four-way',
+        constraint: { kind: 'none' },
+        maxPixels: 4,
+        edgeExpand: 10,
+      })
+      expect(result.changedPixelCount).toBe(4)
+      expect(pixelAt(pixels, width, 0, 0)).toEqual([255, 0, 0, 255])
+      expect(pixelAt(pixels, width, 3, 0)).toEqual([255, 0, 0, 255])
+      // x=4 (200) NOT filled because cap was hit.
+      expect(pixelAt(pixels, width, 4, 0)).toEqual([200, 200, 200, 255])
+    })
+
+    it('returns the same dirty bounds as a strict fill plus the expansion halo', () => {
+      const { pixels, width, height } = buildAARow()
+      const result = runScanlineFill({
+        pixels, width, height,
+        startX: 0, startY: 0,
+        replacement: RED_BYTES,
+        tolerance: 24,
+        connectivity: 'four-way',
+        constraint: { kind: 'none' },
+        maxPixels: 1024,
+        edgeExpand: 2,
+      })
+      // Three pixels at x=0,1,2, y=0.
+      expect(result.bounds).toEqual({ x: 0, y: 0, width: 3, height: 1 })
+    })
+  })
 })

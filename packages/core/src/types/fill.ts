@@ -19,6 +19,14 @@ export const DEFAULT_QUEUE_GROWTH_CHUNK = 8192
 export const DEFAULT_FILL_LABEL = 'Bucket fill'
 
 /**
+ * Forgiving secondary tolerance used during {@link FillAtPointInput.edgeExpand}
+ * passes. Wide enough to absorb a typical anti-aliased halo at white-on-black
+ * line art (gradient pixels up to ~38% gray) but far enough from dark line
+ * colors that the line itself stays untouched.
+ */
+export const DEFAULT_EDGE_EXPAND_TOLERANCE = 96
+
+/**
  * Connectivity model for flood expansion. Four-way is safer for
  * coloring-book boundaries; eight-way is opt-in only because it can
  * leak diagonally through tiny corner gaps.
@@ -73,6 +81,28 @@ export type FillAtPointInput = {
   readonly maxPixels?: number
   /** History entry label. Default {@link DEFAULT_FILL_LABEL}. */
   readonly label?: string
+  /**
+   * Optional post-fill edge-expansion passes. After the strict tolerance
+   * fill completes, the algorithm runs N additional 1-pixel dilation
+   * passes that absorb pixels adjacent to the existing fill region whose
+   * color matches the original target under {@link edgeExpandTolerance}.
+   * This eats the 1–3 px white halo at anti-aliased line boundaries
+   * without raising the primary tolerance (so thin lines stay safe).
+   *
+   * - `0` (default) preserves strict-tolerance spec semantics.
+   * - `1` or `2` is enough for typical anti-aliased ink line art.
+   *
+   * Expansion respects {@link constraint} and {@link maxPixels}; if a
+   * pass would push past `maxPixels`, the pass stops short rather than
+   * failing. The main fill never partially commits.
+   */
+  readonly edgeExpand?: number
+  /**
+   * Forgiving byte-tolerance used during {@link edgeExpand} passes only.
+   * Defaults to {@link DEFAULT_EDGE_EXPAND_TOLERANCE} (96). Higher values
+   * eat more of the AA halo but risk touching the line itself.
+   */
+  readonly edgeExpandTolerance?: number
 }
 
 export type FillSkippedReason =

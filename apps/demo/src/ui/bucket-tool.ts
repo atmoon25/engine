@@ -55,6 +55,10 @@ export const wireBucketTool = (deps: {
     const result = engine.fillAtPoint({
       point: docPt,
       paint: { kind: 'solid', color: getColor() },
+      // 1 forgiving dilation pass eats the white halo that the strict
+      // tolerance leaves at anti-aliased ink boundaries, without raising
+      // the primary tolerance enough to leak through thin lines.
+      edgeExpand: 1,
     })
     if (result.ok) {
       onFillResolved?.({

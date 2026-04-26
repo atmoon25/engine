@@ -129,6 +129,40 @@ Strict rules in v1:
 - Mask data uses one byte per pixel laid out in row-major order
   (`alpha[y * width + x]`).
 
+## Edge expansion (anti-aliased halo)
+
+Strict tolerance against an anti-aliased boundary leaves a 1–3 px halo of
+unfilled pixels whose color sits between the interior and the line. Two
+ways to deal with it:
+
+1. Raise the primary tolerance (`tolerance: 40` for forgiving fills) — eats
+   the halo but risks leaking through thin lines.
+2. Use the optional `edgeExpand` post-pass — runs N additional 1-px
+   dilation passes after the strict fill, absorbing adjacent pixels whose
+   color matches the original target under a *forgiving secondary*
+   tolerance. Primary tolerance stays strict so thin lines are still safe.
+
+```ts
+engine.fillAtPoint({
+  point, paint,
+  edgeExpand: 1,                // 0 (default), or 1–2 for AA artwork
+  edgeExpandTolerance: 96,      // default; higher = eats more halo
+})
+```
+
+Defaults: `edgeExpand=0` (preserves spec semantics — strict tolerance
+only). The exported constant `DEFAULT_EDGE_EXPAND_TOLERANCE` is `96`,
+wide enough to absorb a typical AA gradient (pixels brighter than ~38%
+gray when filling against pure white) but far enough from dark line
+colors that ink stays untouched. Each pass only dilates pixels adjacent
+to the existing fill, and the algorithm stops early when a pass collects
+no new boundary matches. The `constraint` mask is honored during
+expansion just like during the main fill, and `maxPixels` clamps
+gracefully (further expansion stops, no failure) rather than aborting.
+
+The demo passes `edgeExpand: 1` so taps look clean against anti-aliased
+ink.
+
 ## Tolerance
 
 Tolerance is a per-channel byte-distance check. A pixel matches the target

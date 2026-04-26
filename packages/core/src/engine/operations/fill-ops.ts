@@ -196,6 +196,9 @@ export const fillAtPointOp = (
     connectivity,
     constraint,
     maxPixels,
+    ...(input.edgeExpand !== undefined ? { edgeExpand: input.edgeExpand } : {}),
+    ...(input.edgeExpandTolerance !== undefined
+      ? { edgeExpandTolerance: input.edgeExpandTolerance } : {}),
   })
 
   if (algoResult.changedPixelCount === 0) {

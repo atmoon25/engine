@@ -61,7 +61,7 @@ export type {
 export {
   DEFAULT_FILL_TOLERANCE, DEFAULT_FILL_CONNECTIVITY,
   DEFAULT_ALPHA_MASK_THRESHOLD, DEFAULT_MAX_FILL_PIXELS,
-  DEFAULT_FILL_LABEL,
+  DEFAULT_FILL_LABEL, DEFAULT_EDGE_EXPAND_TOLERANCE,
 } from './types/fill.js'
 export type {
   DrawingRenderer, StampCommand, RendererCapabilities, RendererMemoryStats, BrushTextureSource,

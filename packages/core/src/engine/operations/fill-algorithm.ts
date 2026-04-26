@@ -2,7 +2,8 @@ import type {
   FillConnectivity, FillConstraint, FillSkippedReason,
 } from '../../types/fill.js'
 import {
-  DEFAULT_ALPHA_MASK_THRESHOLD, DEFAULT_QUEUE_GROWTH_CHUNK,
+  DEFAULT_ALPHA_MASK_THRESHOLD, DEFAULT_EDGE_EXPAND_TOLERANCE,
+  DEFAULT_QUEUE_GROWTH_CHUNK,
 } from '../../types/fill.js'
 import type { ColorRGBA, Rect } from '../../types/primitives.js'
 
@@ -23,6 +24,10 @@ export type FillAlgorithmInput = {
   readonly constraint: FillConstraint
   /** Hard upper bound on changed pixel count. */
   readonly maxPixels: number
+  /** Optional post-fill 1-pixel dilation passes. Default 0. */
+  readonly edgeExpand?: number
+  /** Forgiving tolerance for edge-expand passes. Default {@link DEFAULT_EDGE_EXPAND_TOLERANCE}. */
+  readonly edgeExpandTolerance?: number
 }
 
 export type FillAlgorithmResult = {
@@ -270,6 +275,75 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
       skippedReason: 'no_matching_pixels',
     }
   }
+
+  // Optional post-fill edge-expand passes. Each pass dilates the existing
+  // fill region by one pixel into adjacent unvisited pixels whose color
+  // matches the original target under a forgiving secondary tolerance.
+  // Used to absorb the 1–3 px anti-aliased halo at line boundaries
+  // without bumping the primary tolerance.
+  const expandPasses = Math.max(0, Math.floor(input.edgeExpand ?? 0))
+  if (expandPasses > 0) {
+    const softTol = clampTolerance(
+      input.edgeExpandTolerance ?? DEFAULT_EDGE_EXPAND_TOLERANCE,
+    )
+    // Reuse `queue` as a scratch buffer of pixel indexes to fill this
+    // pass. Each pass clears + repopulates it in-place — no per-pass
+    // allocation churn for typical AA halo widths.
+    for (let pass = 0; pass < expandPasses; pass++) {
+      const scanMinX = Math.max(0, minX - 1)
+      const scanMinY = Math.max(0, minY - 1)
+      const scanMaxX = Math.min(width - 1, maxX + 1)
+      const scanMaxY = Math.min(height - 1, maxY + 1)
+
+      head = 0
+      tail = 0
+      for (let y = scanMinY; y <= scanMaxY; y++) {
+        for (let x = scanMinX; x <= scanMaxX; x++) {
+          const idx = y * width + x
+          if (visited[idx] === 1) continue
+          if (!isAllowedByConstraint(constraint, idx, width, height)) continue
+          // Boundary check: must touch an already-filled pixel.
+          const hasFilledNeighbor =
+            (x > 0 && visited[idx - 1] === 1) ||
+            (x + 1 < width && visited[idx + 1] === 1) ||
+            (y > 0 && visited[idx - width] === 1) ||
+            (y + 1 < height && visited[idx + width] === 1)
+          if (!hasFilledNeighbor) continue
+          // Forgiving match against the original target color.
+          if (!channelsWithinTolerance(pixels, idx * 4, tR, tG, tB, tA, softTol)) continue
+          push(idx)
+        }
+      }
+
+      // No new boundary matches — fully expanded; subsequent passes can't
+      // do anything either.
+      if (tail === 0) break
+
+      // Apply collected pixels. Respect maxPixels by stopping mid-pass
+      // (already-applied pixels are kept — they're part of a single
+      // additive expansion, never partially destructive).
+      let stopExpand = false
+      for (let i = 0; i < tail; i++) {
+        if (changedPixelCount >= maxPixels) { stopExpand = true; break }
+        const idx = queue[i]!
+        const px = idx * 4
+        pixels[px] = rR
+        pixels[px + 1] = rG
+        pixels[px + 2] = rB
+        pixels[px + 3] = rA
+        visited[idx] = 1
+        const xx = idx - Math.floor(idx / width) * width
+        const yy = Math.floor(idx / width)
+        if (xx < minX) minX = xx
+        if (xx > maxX) maxX = xx
+        if (yy < minY) minY = yy
+        if (yy > maxY) maxY = yy
+        changedPixelCount++
+      }
+      if (stopExpand) break
+    }
+  }
+
   return {
     changedPixelCount,
     bounds: {
