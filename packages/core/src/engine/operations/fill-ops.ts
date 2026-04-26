@@ -195,6 +195,8 @@ export const fillAtPointOp = (
         passes: lineGapPasses,
         ...(input.lineGapDarkThreshold !== undefined
           ? { darkThreshold: input.lineGapDarkThreshold } : {}),
+        ...(input.lineGapDarkNeighbors !== undefined
+          ? { darkNeighborCount: input.lineGapDarkNeighbors } : {}),
       })
     : null
 

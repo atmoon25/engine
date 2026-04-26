@@ -159,6 +159,17 @@ export type FillAtPointInput = {
    */
   readonly lineGapDarkThreshold?: number
   /**
+   * Number of dark neighbors (out of 8) a bright pixel needs to be
+   * classified as "embedded in the line" by the closure pre-pass.
+   * Defaults to {@link DEFAULT_LINE_GAP_DARK_NEIGHBORS} (4). Lower
+   * (3) catches specks at the line *edge* — pixels with only 3 dark
+   * neighbors on the line-side and bright neighbors on the field-side.
+   * Risk: locking too aggressively can pull the fill back from the
+   * visual line edge. Combine with `edgeExpand` to keep the fill
+   * looking flush.
+   */
+  readonly lineGapDarkNeighbors?: number
+  /**
    * Optional final pass that absorbs unfilled pixels that are mostly
    * surrounded by already-filled neighbors. This recovers specks that
    * survive earlier passes — typically pixels that {@link lineGapClose}

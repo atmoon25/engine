@@ -815,6 +815,36 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
       expect(mask[3 * width + 3]).toBe(0)
     })
 
+    it('relaxed darkNeighborCount locks pixels at the line edge', () => {
+      // 5x5 with a vertical 2-px-thick black line at x=2..3 and a
+      // single bright pixel at (1, 2) — sitting RIGHT on the line edge
+      // with 3 dark neighbors on the line side and 5 bright neighbors
+      // on the field side. With the default 4/8 rule it doesn't lock;
+      // with darkNeighborCount=3 it does.
+      const width = 5, height = 5
+      const pixels = new Uint8Array(width * height * 4)
+      for (let i = 0; i < pixels.length; i += 4) {
+        pixels[i] = 255; pixels[i + 1] = 255; pixels[i + 2] = 255; pixels[i + 3] = 255
+      }
+      for (let y = 0; y < height; y++) {
+        for (const x of [2, 3]) {
+          const i = (y * width + x) * 4
+          pixels[i] = 0; pixels[i + 1] = 0; pixels[i + 2] = 0
+        }
+      }
+
+      const default4 = computeLineGapMask(pixels, width, height)
+      const relaxed3 = computeLineGapMask(pixels, width, height, { darkNeighborCount: 3 })
+
+      const idx = 2 * width + 1 // (x=1, y=2) — right on the line edge
+
+      // Default 4/8 leaves the edge pixel unlocked because only 3
+      // neighbors (the line at x=2, y=1..3) are dark.
+      expect(default4[idx]).toBe(0)
+      // Relaxed 3/8 catches it.
+      expect(relaxed3[idx]).toBe(1)
+    })
+
     it('multi-pass closure chains across a 2-pixel-wide bright streak in a line', () => {
       // 5-pixel-thick band with a 2-px-wide bright streak running
       // through it. Single pass should lock the inner pixel of the

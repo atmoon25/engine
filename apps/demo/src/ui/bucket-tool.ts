@@ -56,21 +56,27 @@ export const wireBucketTool = (deps: {
       point: docPt,
       paint: { kind: 'solid', color: getColor() },
       // 1. Close sub-pixel gaps inside sketchy / pencil strokes BEFORE
-      //    the fill runs. Two passes chain through 2-px streaks; a
-      //    higher dark threshold (192) lets AA-grey pixels count as
-      //    "line" so specks near the brush edge get enough dark
-      //    neighbors to lock.
-      lineGapClose: 2,
+      //    the fill runs. Three passes chain through wider streaks;
+      //    a higher dark threshold (192) lets AA-grey pixels count as
+      //    "line"; relaxed dark-neighbor count (3/8 instead of 4/8)
+      //    locks specks sitting RIGHT ON the line edge — they only
+      //    have 3 dark neighbors on the line side, not 4.
+      lineGapClose: 3,
       lineGapDarkThreshold: 192,
+      lineGapDarkNeighbors: 3,
       // 2. After the strict fill, two forgiving dilation passes with
       //    a wider secondary tolerance eat the AA halo at line edges.
+      //    Dropping the threshold lets edge-expand absorb the pixels
+      //    pulled back by the more aggressive lineGapClose.
       edgeExpand: 2,
       edgeExpandTolerance: 128,
-      // 3. Final pass absorbs any specks that survive — typically
-      //    pixels at inside-corners of the line that lineGapClose
-      //    locked even though they end up sitting fully inside the
-      //    fill region. Two passes chain through small clusters.
-      speckleFill: 2,
+      // 3. Final pass absorbs any specks that survive. Three passes
+      //    chain through clusters; relaxed neighbor count (4/8)
+      //    catches specks at the line boundary that have ~4 filled
+      //    neighbors on the field side and ~4 line/locked on the
+      //    other.
+      speckleFill: 3,
+      speckleFillNeighbors: 4,
     })
     if (result.ok) {
       onFillResolved?.({
