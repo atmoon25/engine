@@ -234,7 +234,7 @@ describe('engine.fillAtPoint — FBO y-up renderer orientation', () => {
       layerId: lr.value.layerId,
       point: { x: 0, y: 0 },
       paint: { kind: 'solid', color: SOLID_RED },
-      lineGapClose: 1,
+      gapClosing: { passes: 1 },
     })
     expect(r.ok).toBe(true)
     if (!r.ok) return

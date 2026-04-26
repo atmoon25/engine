@@ -11,6 +11,8 @@ import type {
 import {
   DEFAULT_FILL_CONNECTIVITY, DEFAULT_FILL_LABEL,
   DEFAULT_FILL_TOLERANCE, DEFAULT_MAX_FILL_PIXELS,
+  MAX_EDGE_EXPAND_PASSES, MAX_LINE_GAP_CLOSE_PASSES,
+  MAX_SPECKLE_FILL_PASSES,
 } from '../../types/fill.js'
 import type { PaintRasterTileDelta, HistoryPayload } from '../../types/history.js'
 import type { Rect } from '../../types/primitives.js'
@@ -22,6 +24,18 @@ import {
 import {
   colorRGBAToBytes, computeLineGapMask, runScanlineFill,
 } from './fill-algorithm.js'
+
+/**
+ * Clamp a host-supplied pass count to [0, max]. Negative / NaN /
+ * undefined collapse to 0; absurdly high values silently clamp at
+ * `max` so a misbehaving caller can't ask for `passes: 9999` and
+ * walk the document N×9999 times.
+ */
+const clampPasses = (value: number | undefined, max: number): number => {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return 0
+  const n = Math.floor(value)
+  return n > max ? max : n
+}
 
 export type FillOpsContext = {
   store: SnapshotStore | null
@@ -189,16 +203,22 @@ export const fillAtPointOp = (
   // Optional pre-pass: identify bright pixels surrounded by dark
   // (line) neighbors and lock them off, so fill cannot consume the
   // sub-pixel gaps a sketchy / pencil brush leaves inside its strokes.
-  const lineGapPasses = Math.max(0, Math.floor(input.lineGapClose ?? 0))
+  const gapClosing = input.gapClosing
+  const lineGapPasses = clampPasses(gapClosing?.passes, MAX_LINE_GAP_CLOSE_PASSES)
   const lockedPixels = lineGapPasses > 0
     ? computeLineGapMask(buffer, width, height, {
         passes: lineGapPasses,
-        ...(input.lineGapDarkThreshold !== undefined
-          ? { darkThreshold: input.lineGapDarkThreshold } : {}),
-        ...(input.lineGapDarkNeighbors !== undefined
-          ? { darkNeighborCount: input.lineGapDarkNeighbors } : {}),
+        ...(gapClosing?.darkThreshold !== undefined
+          ? { darkThreshold: gapClosing.darkThreshold } : {}),
+        ...(gapClosing?.darkNeighbors !== undefined
+          ? { darkNeighborCount: gapClosing.darkNeighbors } : {}),
       })
     : null
+
+  const edgeExpansion = input.edgeExpansion
+  const speckleCleanup = input.speckleCleanup
+  const edgeExpandPasses = clampPasses(edgeExpansion?.passes, MAX_EDGE_EXPAND_PASSES)
+  const speckleFillPasses = clampPasses(speckleCleanup?.passes, MAX_SPECKLE_FILL_PASSES)
 
   const algoResult = runScanlineFill({
     pixels: working,
@@ -210,15 +230,15 @@ export const fillAtPointOp = (
     connectivity,
     constraint,
     maxPixels,
-    ...(input.edgeExpand !== undefined ? { edgeExpand: input.edgeExpand } : {}),
-    ...(input.edgeExpandTolerance !== undefined
-      ? { edgeExpandTolerance: input.edgeExpandTolerance } : {}),
+    edgeExpand: edgeExpandPasses,
+    ...(edgeExpansion?.tolerance !== undefined
+      ? { edgeExpandTolerance: edgeExpansion.tolerance } : {}),
     ...(lockedPixels !== null ? { lockedPixels } : {}),
-    ...(input.speckleFill !== undefined ? { speckleFill: input.speckleFill } : {}),
-    ...(input.speckleFillTolerance !== undefined
-      ? { speckleFillTolerance: input.speckleFillTolerance } : {}),
-    ...(input.speckleFillNeighbors !== undefined
-      ? { speckleFillNeighbors: input.speckleFillNeighbors } : {}),
+    speckleFill: speckleFillPasses,
+    ...(speckleCleanup?.tolerance !== undefined
+      ? { speckleFillTolerance: speckleCleanup.tolerance } : {}),
+    ...(speckleCleanup?.filledNeighbors !== undefined
+      ? { speckleFillNeighbors: speckleCleanup.filledNeighbors } : {}),
   })
 
   if (algoResult.changedPixelCount === 0) {

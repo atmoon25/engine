@@ -464,13 +464,15 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
       expect(pixelAt(pixels, width, 2, 0)).toEqual([255, 255, 255, 255])
     })
 
-    it('clamps gracefully (no failure) when expansion would push past maxPixels', () => {
-      // 4x4 white canvas with maxPixels=12 — main fill produces 16,
-      // which would exceed... actually 16 > 12. Let me pick numbers
-      // where main fill fits but expansion would push over.
-      // Better: 3 white pixels in a row + 2 AA halo pixels on the right.
-      // tolerance=24 fills the 3 white. edgeExpand=10 with maxPixels=4
-      // should fill 1 halo pixel (changedPixelCount=4) and stop.
+    it('aborts with max_pixels_exceeded when an expansion pass would push past the budget', () => {
+      // Per the cleanup PR contract: polish passes never silently
+      // commit a partial result. If applying every collected edge-
+      // expand candidate would push past maxPixels, the algorithm
+      // returns max_pixels_exceeded — and because the engine wrapper
+      // runs us on a working copy, no pixels are committed. Strict
+      // fill (3 white at x=0..2) succeeds; the next edge-expand pass
+      // would absorb x=3 (230) and x=4 (200), pushing changed count
+      // from 3 to 5, past maxPixels=4. The pass aborts the algorithm.
       const width = 6, height = 1
       const pixels = new Uint8Array(width * height * 4)
       const row = [255, 255, 255, 230, 200, 150]
@@ -489,11 +491,9 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
         maxPixels: 4,
         edgeExpand: 10,
       })
-      expect(result.changedPixelCount).toBe(4)
-      expect(pixelAt(pixels, width, 0, 0)).toEqual([255, 0, 0, 255])
-      expect(pixelAt(pixels, width, 3, 0)).toEqual([255, 0, 0, 255])
-      // x=4 (200) NOT filled because cap was hit.
-      expect(pixelAt(pixels, width, 4, 0)).toEqual([200, 200, 200, 255])
+      expect(result.changedPixelCount).toBe(0)
+      expect(result.bounds).toBeNull()
+      expect(result.skippedReason).toBe('max_pixels_exceeded')
     })
 
     it('returns the same dirty bounds as a strict fill plus the expansion halo', () => {

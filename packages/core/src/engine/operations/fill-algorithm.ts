@@ -348,12 +348,20 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
       // do anything either.
       if (tail === 0) break
 
-      // Apply collected pixels. Respect maxPixels by stopping mid-pass
-      // (already-applied pixels are kept — they're part of a single
-      // additive expansion, never partially destructive).
-      let stopExpand = false
+      // Budget enforcement: edge-expand and speckle-fill MUST NOT silently
+      // commit a partial polish pass. If applying every collected
+      // candidate would push past `maxPixels`, abort the entire algorithm
+      // with `max_pixels_exceeded`. The engine wrapper runs us on a
+      // working copy so no pixels are committed when this fires — the
+      // caller sees `budget_exceeded` and the layer is unchanged.
+      if (changedPixelCount + tail > maxPixels) {
+        return {
+          changedPixelCount: 0, bounds: null,
+          skippedReason: 'max_pixels_exceeded',
+        }
+      }
+
       for (let i = 0; i < tail; i++) {
-        if (changedPixelCount >= maxPixels) { stopExpand = true; break }
         const idx = queue[i]!
         const px = idx * 4
         pixels[px] = rR
@@ -369,7 +377,6 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
         if (yy > maxY) maxY = yy
         changedPixelCount++
       }
-      if (stopExpand) break
     }
   }
 
@@ -425,9 +432,15 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
 
       if (tail === 0) break
 
-      let stopSpeck = false
+      // Same explicit budget rule as edge-expand: never partially commit.
+      if (changedPixelCount + tail > maxPixels) {
+        return {
+          changedPixelCount: 0, bounds: null,
+          skippedReason: 'max_pixels_exceeded',
+        }
+      }
+
       for (let i = 0; i < tail; i++) {
-        if (changedPixelCount >= maxPixels) { stopSpeck = true; break }
         const idx = queue[i]!
         const px = idx * 4
         pixels[px] = rR
@@ -443,7 +456,6 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
         if (yy > maxY) maxY = yy
         changedPixelCount++
       }
-      if (stopSpeck) break
     }
   }
 

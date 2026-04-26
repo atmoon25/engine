@@ -1,5 +1,6 @@
 import {
   buildViewportTransform, viewportToDocument,
+  FILL_PRESET_SKETCHY_LINE,
   type ColorRGBA, type DrawingEngine,
 } from '@drawtopia/engine-core'
 
@@ -52,33 +53,16 @@ export const wireBucketTool = (deps: {
     e.stopPropagation()
     e.preventDefault()
     const docPt = screenToDoc(e.clientX, e.clientY)
+    // Vetted preset for sketchy / pencil artwork: closes sub-pixel
+    // gaps in the line, eats the AA halo, and recovers any trapped
+    // specks. Hosts that need stricter behaviour can swap in
+    // FILL_PRESET_GENERAL or FILL_PRESET_STRICT; coloring-page hosts
+    // should use FILL_PRESET_COLORING_PAGE plus an alpha-mask
+    // constraint at COLORING_PAGE_ALPHA_MASK_THRESHOLD.
     const result = engine.fillAtPoint({
+      ...FILL_PRESET_SKETCHY_LINE,
       point: docPt,
       paint: { kind: 'solid', color: getColor() },
-      // 1. Close sub-pixel gaps inside sketchy / pencil strokes BEFORE
-      //    the fill runs. Three passes chain through wider streaks;
-      //    threshold=192 lets AA-grey count as line; darkNeighbors=2
-      //    is *very* aggressive — basically dilates the line zone by
-      //    one pixel so any bright pixel touching ≥ 2 line pixels
-      //    locks. Combined with edge-expand + speckle-fill below,
-      //    this should leave nothing visible.
-      lineGapClose: 3,
-      lineGapDarkThreshold: 192,
-      lineGapDarkNeighbors: 2,
-      // 2. After the strict fill, two forgiving dilation passes with
-      //    a wider secondary tolerance pull the fill back to where
-      //    the line visually starts (compensating for the over-eager
-      //    line-gap lock above).
-      edgeExpand: 2,
-      edgeExpandTolerance: 128,
-      // 3. Final speckle-fill: four passes, 3/8 filled neighbors,
-      //    tolerance 200. Catches remaining trapped specks anywhere
-      //    in the dirty bounds — the colour tolerance still keeps
-      //    the truly-dark line core safe (brightness < 55 = delta
-      //    > 200 from target = untouched).
-      speckleFill: 4,
-      speckleFillNeighbors: 3,
-      speckleFillTolerance: 200,
     })
     if (result.ok) {
       onFillResolved?.({
