@@ -57,26 +57,28 @@ export const wireBucketTool = (deps: {
       paint: { kind: 'solid', color: getColor() },
       // 1. Close sub-pixel gaps inside sketchy / pencil strokes BEFORE
       //    the fill runs. Three passes chain through wider streaks;
-      //    a higher dark threshold (192) lets AA-grey pixels count as
-      //    "line"; relaxed dark-neighbor count (3/8 instead of 4/8)
-      //    locks specks sitting RIGHT ON the line edge — they only
-      //    have 3 dark neighbors on the line side, not 4.
+      //    threshold=192 lets AA-grey count as line; darkNeighbors=2
+      //    is *very* aggressive — basically dilates the line zone by
+      //    one pixel so any bright pixel touching ≥ 2 line pixels
+      //    locks. Combined with edge-expand + speckle-fill below,
+      //    this should leave nothing visible.
       lineGapClose: 3,
       lineGapDarkThreshold: 192,
-      lineGapDarkNeighbors: 3,
+      lineGapDarkNeighbors: 2,
       // 2. After the strict fill, two forgiving dilation passes with
-      //    a wider secondary tolerance eat the AA halo at line edges.
-      //    Dropping the threshold lets edge-expand absorb the pixels
-      //    pulled back by the more aggressive lineGapClose.
+      //    a wider secondary tolerance pull the fill back to where
+      //    the line visually starts (compensating for the over-eager
+      //    line-gap lock above).
       edgeExpand: 2,
       edgeExpandTolerance: 128,
-      // 3. Final pass absorbs any specks that survive. Three passes
-      //    chain through clusters; relaxed neighbor count (4/8)
-      //    catches specks at the line boundary that have ~4 filled
-      //    neighbors on the field side and ~4 line/locked on the
-      //    other.
-      speckleFill: 3,
-      speckleFillNeighbors: 4,
+      // 3. Final speckle-fill: four passes, 3/8 filled neighbors,
+      //    tolerance 200. Catches remaining trapped specks anywhere
+      //    in the dirty bounds — the colour tolerance still keeps
+      //    the truly-dark line core safe (brightness < 55 = delta
+      //    > 200 from target = untouched).
+      speckleFill: 4,
+      speckleFillNeighbors: 3,
+      speckleFillTolerance: 200,
     })
     if (result.ok) {
       onFillResolved?.({
