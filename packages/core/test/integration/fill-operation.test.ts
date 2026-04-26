@@ -8,29 +8,37 @@ import { TILE_SIZE } from '../../src/history/payloads/paint-raster-tile-delta.js
 
 const SOLID_RED = { r: 1, g: 0, b: 0, a: 1 } as const
 
+/**
+ * Writes a tile to the MockRenderer using the same y-up FBO convention
+ * the WebGL renderer uses: doc-y row `y` lives at FBO row
+ * `TILE_SIZE - 1 - y` of the tile buffer.
+ */
+const writeFboTile = (
+  renderer: MockRenderer,
+  layer: ReturnType<typeof layerId>,
+  paint: (docX: number, docY: number) => [number, number, number, number] | null,
+): void => {
+  const buf = new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
+  for (let y = 0; y < TILE_SIZE; y++) {
+    for (let x = 0; x < TILE_SIZE; x++) {
+      const c = paint(x, y)
+      if (!c) continue
+      const fboRow = TILE_SIZE - 1 - y
+      const i = (fboRow * TILE_SIZE + x) * 4
+      buf[i] = c[0]; buf[i + 1] = c[1]; buf[i + 2] = c[2]; buf[i + 3] = c[3]
+    }
+  }
+  renderer.writeLayerTile(layer, 0, 0, TILE_SIZE, buf)
+}
+
 const seedRenderer = (
   renderer: MockRenderer,
   layer: ReturnType<typeof layerId>,
   width: number, height: number,
   fillColor: number = 255,
 ): void => {
-  for (let ty = 0; ty < Math.ceil(width / TILE_SIZE); ty++) {
-    // The mock keys tiles by (layer:tileX:tileY); we only need to populate
-    // tiles whose pixel range intersects the doc. Document is small enough
-    // here that one tile row is enough.
-    void ty
-  }
-  // Instead of iterating, write a single tile of solid white at (0,0) —
-  // smaller-than-tile docs only ever use tile (0,0).
-  const buf = new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = (y * TILE_SIZE + x) * 4
-      buf[i] = fillColor; buf[i + 1] = fillColor
-      buf[i + 2] = fillColor; buf[i + 3] = 255
-    }
-  }
-  renderer.writeLayerTile(layer, 0, 0, TILE_SIZE, buf)
+  writeFboTile(renderer, layer, (x, y) =>
+    x < width && y < height ? [fillColor, fillColor, fillColor, 255] : null)
 }
 
 const blackBorderedSquare = (
@@ -38,20 +46,11 @@ const blackBorderedSquare = (
   layer: ReturnType<typeof layerId>,
   size: number,
 ): void => {
-  const buf = new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const i = (y * TILE_SIZE + x) * 4
-      const isBorder =
-        x === 0 || y === 0 || x === size - 1 || y === size - 1
-      if (isBorder) {
-        buf[i] = 0; buf[i + 1] = 0; buf[i + 2] = 0; buf[i + 3] = 255
-      } else {
-        buf[i] = 255; buf[i + 1] = 255; buf[i + 2] = 255; buf[i + 3] = 255
-      }
-    }
-  }
-  renderer.writeLayerTile(layer, 0, 0, TILE_SIZE, buf)
+  writeFboTile(renderer, layer, (x, y) => {
+    if (x >= size || y >= size) return null
+    const isBorder = x === 0 || y === 0 || x === size - 1 || y === size - 1
+    return isBorder ? [0, 0, 0, 255] : [255, 255, 255, 255]
+  })
 }
 
 const tilePixelAt = (
@@ -60,7 +59,8 @@ const tilePixelAt = (
   x: number, y: number,
 ): [number, number, number, number] => {
   const tile = renderer.readLayerTile(layer, 0, 0, TILE_SIZE)
-  const i = (y * TILE_SIZE + x) * 4
+  const fboRow = TILE_SIZE - 1 - y
+  const i = (fboRow * TILE_SIZE + x) * 4
   return [tile[i]!, tile[i + 1]!, tile[i + 2]!, tile[i + 3]!]
 }
 
@@ -129,14 +129,8 @@ describe('engine.fillAtPoint — primitive integration', () => {
     const { engine, renderer, layerId: id } = makeEngine({ width: 4, height: 4 })
     // Layer is whatever the renderer returns by default — empty (zeros)
     // for the mock unless we seed it. Seed it with red and fill with red.
-    const buf = new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
-    for (let y = 0; y < 4; y++) {
-      for (let x = 0; x < 4; x++) {
-        const i = (y * TILE_SIZE + x) * 4
-        buf[i] = 255; buf[i + 1] = 0; buf[i + 2] = 0; buf[i + 3] = 255
-      }
-    }
-    renderer.writeLayerTile(id, 0, 0, TILE_SIZE, buf)
+    writeFboTile(renderer, id, (x, y) =>
+      x < 4 && y < 4 ? [255, 0, 0, 255] : null)
 
     // Capture the engine snapshot so we can detect any unintended state churn.
     const r = engine.fillAtPoint({

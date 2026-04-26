@@ -43,9 +43,16 @@ const SKIPPED_NOOP: ReadonlySet<FillSkippedReason> = new Set([
 
 /**
  * Build the document-sized RGBA8 buffer by reading the layer's persistent
- * tiles. Tile reads return a full `tileSize²` buffer per call (out-of-doc
- * pixels read back as zero), so we slice in only the rows/cols that fall
- * inside the document.
+ * tiles. The renderer returns each tile in OpenGL **y-up** (FBO) order —
+ * row 0 of the tile buffer is the BOTTOM row of the tile in document
+ * space, row N-1 is the TOP. The fill algorithm operates in document
+ * (y-down) space, so each tile row is reflected vertically as it is
+ * spliced into the doc buffer. Out-of-document bytes (when tile size
+ * exceeds the doc edge) stay zero.
+ *
+ * The raw FBO-order tile bytes are kept in `tileBefore` so the history
+ * undo payload can write them straight back through the renderer without
+ * a second flip.
  */
 const readLayerToBuffer = (
   renderer: DrawingRenderer,
@@ -67,10 +74,13 @@ const readLayerToBuffer = (
     const copyW = Math.min(TILE_SIZE, width - baseX)
     const copyH = Math.min(TILE_SIZE, height - baseY)
     if (copyW <= 0 || copyH <= 0) continue
-    for (let row = 0; row < copyH; row++) {
-      const srcStart = row * TILE_SIZE * 4
+    for (let r = 0; r < copyH; r++) {
+      // FBO orientation: row 0 of tilePixels is the bottom row of the
+      // doc tile. Map doc-y row `r` (top-down) to its FBO sibling.
+      const fboRow = TILE_SIZE - 1 - r
+      const srcStart = fboRow * TILE_SIZE * 4
       const srcEnd = srcStart + copyW * 4
-      const dstStart = ((baseY + row) * width + baseX) * 4
+      const dstStart = ((baseY + r) * width + baseX) * 4
       buffer.set(tilePixels.subarray(srcStart, srcEnd), dstStart)
     }
   }
@@ -79,8 +89,8 @@ const readLayerToBuffer = (
 
 /**
  * Extract a tile-sized RGBA8 buffer from the doc-sized buffer at the given
- * tile coordinates. Out-of-doc bytes stay zero — the renderer's tile-write
- * path ignores them.
+ * tile coordinates, converting back to the renderer's FBO (y-up) format.
+ * Out-of-doc bytes stay zero — the renderer's tile-write path ignores them.
  */
 const extractTileFromBuffer = (
   buffer: Uint8Array, width: number, height: number,
@@ -92,10 +102,11 @@ const extractTileFromBuffer = (
   const copyW = Math.min(TILE_SIZE, width - baseX)
   const copyH = Math.min(TILE_SIZE, height - baseY)
   if (copyW <= 0 || copyH <= 0) return out
-  for (let row = 0; row < copyH; row++) {
-    const srcStart = ((baseY + row) * width + baseX) * 4
+  for (let r = 0; r < copyH; r++) {
+    const fboRow = TILE_SIZE - 1 - r
+    const srcStart = ((baseY + r) * width + baseX) * 4
     const srcEnd = srcStart + copyW * 4
-    const dstStart = row * TILE_SIZE * 4
+    const dstStart = fboRow * TILE_SIZE * 4
     out.set(buffer.subarray(srcStart, srcEnd), dstStart)
   }
   return out
