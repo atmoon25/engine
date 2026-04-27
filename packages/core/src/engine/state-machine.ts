@@ -77,7 +77,10 @@ export const OPS_LEGAL_FROM_STATE: Readonly<Record<EngineState, ReadonlySet<stri
     'setLayerBlendMode', 'setLayerName', 'setActiveLayer',
     'undo', 'redo', 'beginTransaction', 'commitTransaction', 'rollbackTransaction',
     'configureViewport', 'applyCameraIntent', 'setViewportSize',
-    'exportFlat', 'beginStroke', 'fillAtPoint', 'registerModule',
+    'exportFlat', 'beginStroke',
+    'fillAtPoint', 'fillRegion', 'fillRegionAtPoint',
+    'registerRegionMap', 'releaseRegionMap', 'getRegionIdAtPoint',
+    'registerModule',
   ]),
   ready: new Set<string>([
     'closeDocument', 'registerBrush', 'registerBrushTexture', 'releaseBrushTexture',
@@ -86,7 +89,10 @@ export const OPS_LEGAL_FROM_STATE: Readonly<Record<EngineState, ReadonlySet<stri
     'setLayerBlendMode', 'setLayerName', 'setActiveLayer',
     'undo', 'redo', 'beginTransaction', 'commitTransaction', 'rollbackTransaction',
     'configureViewport', 'applyCameraIntent', 'setViewportSize',
-    'exportFlat', 'beginStroke', 'fillAtPoint', 'registerModule',
+    'exportFlat', 'beginStroke',
+    'fillAtPoint', 'fillRegion', 'fillRegionAtPoint',
+    'registerRegionMap', 'releaseRegionMap', 'getRegionIdAtPoint',
+    'registerModule',
   ]),
   live_stroke: new Set<string>([
     // beginStroke legal here so multi-pointer strokes can start concurrently.

@@ -11,6 +11,12 @@ import type { MaskAssetId } from './constraint.js'
 import type {
   RegisterRasterMaskInput, RasterMaskAsset, RasterMaskInfo,
 } from '../constraints/mask-asset-registry.js'
+import type { DocumentPoint } from './primitives.js'
+import type {
+  RegionId, RegionMapId, RegionMapInfo,
+} from './region-map.js'
+import type { RegisterRegionMapInput } from '../regions/region-map-registry.js'
+import type { PaintSource } from './fill.js'
 import type { EngineResult } from './result.js'
 import type { DrawingRenderer, BrushTextureSource } from './renderer.js'
 import type { HistoryBudget } from './history.js'
@@ -196,6 +202,67 @@ export interface DrawingEngine {
   getRasterMask(maskId: MaskAssetId): RasterMaskAsset | null
   /** Lighter-weight metadata accessor for hosts that don't need pixels. */
   getRasterMaskInfo(maskId: MaskAssetId): RasterMaskInfo | null
+
+  /**
+   * Register an engine-owned region map. The host's source data is
+   * validated against current document dimensions, copied into engine
+   * memory, and indexed by the positive region ids it contains. The
+   * returned id is referenced from {@link RasterConstraint}
+   * (`kind: 'region-ref'`) and {@link DrawingEngine.fillRegion} without
+   * re-uploading per operation. v1 region maps are runtime-only — see
+   * `docs/region-maps.md`.
+   */
+  registerRegionMap(input: RegisterRegionMapInput): EngineResult<{ readonly regionMapId: RegionMapId }>
+  releaseRegionMap(regionMapId: RegionMapId): EngineResult<void>
+  /** Lighter-weight metadata accessor; pixel buffer is not exposed. */
+  getRegionMapInfo(regionMapId: RegionMapId): RegionMapInfo | null
+  /**
+   * Read the region id at a document-space point. Coordinates are floored
+   * to pixel indices. Out-of-bounds points return `regionId: 0` (success).
+   * NaN / infinite components return `invalid_argument`.
+   */
+  getRegionIdAtPoint(input: {
+    readonly regionMapId: RegionMapId
+    readonly point: DocumentPoint
+  }): EngineResult<{ readonly regionId: RegionId }>
+
+  /**
+   * Deterministic region fill — rewrites every pixel where
+   * `regionMap.data[i] === regionId` to `paint`. Distinct from a flood
+   * fill: no traversal, no tolerance, no seed point. Produces exactly
+   * one undoable history entry. Returns a no-op (no history) when the
+   * region id is absent from the map.
+   */
+  fillRegion(input: {
+    readonly layerId?: LayerId
+    readonly regionMapId: RegionMapId
+    readonly regionId: RegionId
+    readonly paint: PaintSource
+    readonly label?: string
+    /**
+     * Hard upper bound on changed pixel count. Defaults to
+     * `DEFAULT_MAX_FILL_PIXELS`. Exceeding the budget returns
+     * `budget_exceeded` with no partial commit. NaN / negative is
+     * `invalid_argument`.
+     */
+    readonly maxPixels?: number
+  }): EngineResult<FillOperationResult>
+
+  /**
+   * Convenience: hit-test the region under `point`, then call
+   * {@link DrawingEngine.fillRegion} for that region id. Returns a no-op
+   * (no history) when the point hits region 0 or lands outside the
+   * document bounds.
+   */
+  fillRegionAtPoint(input: {
+    readonly layerId?: LayerId
+    readonly regionMapId: RegionMapId
+    readonly point: DocumentPoint
+    readonly paint: PaintSource
+    readonly label?: string
+    /** See {@link DrawingEngine.fillRegion}'s `maxPixels`. */
+    readonly maxPixels?: number
+  }): EngineResult<FillOperationResult>
 
   beginStroke(invocation: StrokeInvocation, beginEvent: NormalizedInputEvent): EngineResult<{ readonly strokeId: StrokeId }>
   appendInput(strokeId: StrokeId, event: NormalizedInputEvent): EngineResult<void>

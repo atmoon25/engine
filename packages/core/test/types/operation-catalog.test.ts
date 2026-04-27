@@ -15,6 +15,9 @@ describe('OPERATION_CATALOG', () => {
       'beginTransaction', 'commitTransaction', 'rollbackTransaction',
       'configureViewport', 'applyCameraIntent', 'setViewportSize',
       'exportFlat', 'registerModule',
+      // Region-map primitive (PR 44).
+      'registerRegionMap', 'releaseRegionMap', 'getRegionIdAtPoint',
+      'fillRegion', 'fillRegionAtPoint',
     ]
     for (const op of required) {
       expect(OPERATION_CATALOG[op], `op '${op}' must have a descriptor`).toBeDefined()

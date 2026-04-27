@@ -1,0 +1,482 @@
+/**
+ * Coloring-page mode for the **main demo canvas**. Wires the engine's
+ * region-map + raster-mask primitives into the existing toolbar so
+ * any brush, the eraser, or the bucket can paint on a loaded
+ * black-and-white line-art image with proper region clipping.
+ *
+ * Pipeline:
+ *   user clicks "Coloring page" → file picker (or built-in sample) →
+ *   close current document → open fresh document sized to the image,
+ *   register region map → attach alpha-keyed line-art overlay above
+ *   the main stage canvas.
+ *
+ * On every pointerdown captured before the engine's input adapter:
+ *   resolve regionId at the press point (or via findNearestRegion if
+ *   the press landed on a black line) → build / reuse expanded mask
+ *   → register the mask as a raster-mask asset → cache the
+ *   `{ kind: 'mask-ref', maskId }` constraint for `getConstraint()` to
+ *   return.
+ *
+ * The main demo's existing brush, color, size, and tool toolbar all
+ * continue to work — strokes / fills just pick up the constraint
+ * automatically through the existing `getStrokeConstraint` /
+ * `getConstraint` plumbing.
+ */
+
+import {
+  documentId,
+  type DrawingEngine,
+  type RasterConstraint,
+  type RegionMapId,
+  type MaskAssetId,
+  type LayerId,
+  type ViewportState,
+} from '@drawtopia/engine-core'
+import {
+  COLORING_PAGE_REGION_DEFAULTS,
+  type ColoringPageRegionData,
+} from '../coloring-page/coloring-page-region-detection.js'
+import {
+  buildAlphaKeyedLineArtFromImage,
+  buildSampleColoringPageCanvas,
+  preprocessColoringPageImage,
+  type ColoringPageImageInput,
+} from '../coloring-page/coloring-page-region-preprocessor.js'
+import {
+  buildExpandedRegionMask,
+  findNearestRegion,
+} from '../coloring-page/coloring-page-mask.js'
+import { ExpandedMaskCache } from '../coloring-page/coloring-page-cache.js'
+
+export type ColoringPageModeHandles = {
+  isActive: () => boolean
+  /** Constraint provider — returns undefined when mode is off. */
+  getConstraint: () => RasterConstraint | undefined
+  /** Imperative load (e.g. wired to a sample button). */
+  loadImage: (image: ColoringPageImageInput) => Promise<void>
+  /** Reset to a blank default document (drops region map + overlay). */
+  exit: () => void
+  dispose: () => void
+}
+
+export type WireColoringPageModeDeps = {
+  readonly engine: DrawingEngine
+  readonly stage: HTMLCanvasElement
+  /** "Load coloring page (file)" button. */
+  readonly loadButton: HTMLButtonElement
+  /** "Load sample" button. */
+  readonly sampleButton: HTMLButtonElement
+  /** "Exit coloring page" button. */
+  readonly exitButton: HTMLButtonElement
+  /** Hidden file input element. */
+  readonly fileInput: HTMLInputElement
+  /** Optional indicator element to show the active region id / status. */
+  readonly statusEl?: HTMLElement | null
+  /**
+   * Hook called when the host's existing document needs to be
+   * recreated. v1 closes/opens silently; the host can use this to
+   * persist or warn before the swap. Optional.
+   */
+  readonly onBeforeReplaceDocument?: () => void
+}
+
+type LoadedPage = {
+  readonly image: ColoringPageImageInput
+  readonly regionData: ColoringPageRegionData
+  readonly regionMapId: RegionMapId
+  readonly layerId: LayerId
+  readonly width: number
+  readonly height: number
+  /** Pre-keyed RGBA so the overlay never shows the white background. */
+  readonly lineArtAlpha: {
+    readonly width: number
+    readonly height: number
+    readonly data: Uint8ClampedArray
+  }
+}
+
+const DEFAULT_DOC_SIZE = { width: 1600, height: 1000 } as const
+
+export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPageModeHandles => {
+  const { engine, stage } = deps
+  const cache = new ExpandedMaskCache(COLORING_PAGE_REGION_DEFAULTS.maxCachedMasks)
+  let loaded: LoadedPage | null = null
+  /** Constraint cached at the most recent pointerdown — what `getConstraint` returns. */
+  let currentConstraint: RasterConstraint | undefined = undefined
+  /** Last-applied {regionId, dilation} so we don't re-register the same mask. */
+  let appliedRegionId = 0
+  let appliedDilation = -1
+  let appliedMaskAssetId: MaskAssetId | null = null
+
+  const cleanups: Array<() => void> = []
+
+  const setStatus = (msg: string): void => {
+    if (deps.statusEl) deps.statusEl.textContent = msg
+  }
+
+  // -------------------------------------------------------------------------
+  // Alpha-keyed line-art overlay. Sized in CSS to match the stage in
+  // viewport space, identical to how `mask-demo.ts` positions its
+  // dashed outline. Uses `image-rendering: pixelated` so the line art
+  // stays crisp at any zoom.
+  const overlay = document.createElement('canvas')
+  overlay.className = 'coloring-page-line-overlay'
+  overlay.style.cssText = [
+    'position:absolute',
+    'pointer-events:none',
+    'image-rendering:pixelated',
+    'z-index:6', // above mask-demo dashed outline (z-index:5)
+    'display:none',
+  ].join(';')
+  const mountTarget = stage.parentElement ?? document.body
+  mountTarget.appendChild(overlay)
+
+  const docToViewportPx = (
+    state: ViewportState, x: number, y: number,
+  ): { px: number; py: number } => {
+    const c = Math.cos(state.rotation), s = Math.sin(state.rotation), k = state.scale
+    const px = (c * k) * x + (-s * k) * y + state.translation.x
+    const py = (s * k) * x + (c * k) * y + state.translation.y
+    return { px, py }
+  }
+
+  const refreshOverlayPosition = (): void => {
+    if (!loaded) {
+      overlay.style.display = 'none'
+      return
+    }
+    const stageRect = stage.getBoundingClientRect()
+    const parentRect = mountTarget.getBoundingClientRect()
+    const state = engine.getViewport()
+    const offsetX = stageRect.left - parentRect.left
+    const offsetY = stageRect.top - parentRect.top
+    const tl = docToViewportPx(state, 0, 0)
+    const br = docToViewportPx(state, loaded.width, loaded.height)
+    const x = Math.min(tl.px, br.px)
+    const y = Math.min(tl.py, br.py)
+    const w = Math.abs(br.px - tl.px)
+    const h = Math.abs(br.py - tl.py)
+    overlay.style.left = `${offsetX + x}px`
+    overlay.style.top = `${offsetY + y}px`
+    overlay.style.width = `${w}px`
+    overlay.style.height = `${h}px`
+    overlay.style.display = 'block'
+  }
+
+  const drawOverlayBitmap = (): void => {
+    if (!loaded) return
+    overlay.width = loaded.lineArtAlpha.width
+    overlay.height = loaded.lineArtAlpha.height
+    const ctx = overlay.getContext('2d')
+    if (!ctx) return
+    const imageData = ctx.createImageData(loaded.lineArtAlpha.width, loaded.lineArtAlpha.height)
+    imageData.data.set(loaded.lineArtAlpha.data)
+    ctx.putImageData(imageData, 0, 0)
+  }
+
+  const offViewport = engine.on('viewport_changed', () => refreshOverlayPosition())
+  const offDocument = engine.on('document_changed', () => refreshOverlayPosition())
+  cleanups.push(offViewport, offDocument)
+
+  const ro = new ResizeObserver(() => refreshOverlayPosition())
+  ro.observe(stage)
+  cleanups.push(() => ro.disconnect())
+  const onScroll = (): void => refreshOverlayPosition()
+  window.addEventListener('scroll', onScroll, { passive: true })
+  cleanups.push(() => window.removeEventListener('scroll', onScroll))
+
+  // -------------------------------------------------------------------------
+  // Pointerdown interceptor. Listens in CAPTURE phase so it runs
+  // before the @drawtopia/engine-web input adapter starts a stroke;
+  // updates `currentConstraint` so `getConstraint()` returns the
+  // expanded mask for the region the user pressed in.
+  const ensureExpandedMaskAsset = (regionId: number): MaskAssetId | null => {
+    if (!loaded) return null
+    const dilation = COLORING_PAGE_REGION_DEFAULTS.maskDilationRadius
+    if (regionId === appliedRegionId && dilation === appliedDilation && appliedMaskAssetId) {
+      return appliedMaskAssetId
+    }
+    const cacheKey = {
+      version: loaded.regionData.version,
+      regionId,
+      dilationRadius: dilation,
+      width: loaded.width,
+      height: loaded.height,
+    }
+    let mask = cache.get(cacheKey)
+    if (!mask) {
+      mask = buildExpandedRegionMask({
+        regionData: loaded.regionData, regionId, dilationRadius: dilation,
+      })
+      cache.set(cacheKey, mask)
+    }
+    if (appliedMaskAssetId) {
+      engine.releaseRasterMask(appliedMaskAssetId)
+      appliedMaskAssetId = null
+    }
+    const reg = engine.registerRasterMask({
+      source: {
+        kind: 'binary-mask',
+        width: loaded.width,
+        height: loaded.height,
+        // Defensive copy: the cached buffer must not be aliased into
+        // the engine's registry.
+        data: new Uint8Array(mask),
+      },
+      name: `coloring-page-region-${regionId}`,
+    })
+    if (!reg.ok) {
+      console.warn('[coloring-page-mode] registerRasterMask failed', reg.error.message)
+      return null
+    }
+    appliedRegionId = regionId
+    appliedDilation = dilation
+    appliedMaskAssetId = reg.value.maskId
+    return appliedMaskAssetId
+  }
+
+  const onPointerDownCapture = (ev: PointerEvent): void => {
+    if (!loaded) {
+      currentConstraint = undefined
+      return
+    }
+    // Translate client → document. The engine's viewport may be panned
+    // / zoomed, so we go through the inverse transform instead of the
+    // bounding-rect ratio used in the panel's isolated engine (which
+    // has no pan/zoom of its own).
+    const stageRect = stage.getBoundingClientRect()
+    const vpx = ev.clientX - stageRect.left
+    const vpy = ev.clientY - stageRect.top
+    const state = engine.getViewport()
+    // Inverse 2D affine: docX = ((vpx - tx) * d - (vpy - ty) * c) / det,
+    //                    docY = ((vpy - ty) * a - (vpx - tx) * b) / det
+    // For viewport state with rotation r and scale k, the matrix is
+    //   [a b]   [ c*k  -s*k]
+    //   [c d] = [ s*k   c*k]
+    // det = k². Inverse rotation is just the negative angle.
+    const c = Math.cos(state.rotation), s = Math.sin(state.rotation), k = state.scale
+    const dx = vpx - state.translation.x
+    const dy = vpy - state.translation.y
+    const docX = (c * dx + s * dy) / k
+    const docY = (-s * dx + c * dy) / k
+
+    const { regionData } = loaded
+    const xi = Math.floor(docX), yi = Math.floor(docY)
+    let regionId = (xi >= 0 && yi >= 0
+        && xi < regionData.imageWidth && yi < regionData.imageHeight)
+      ? regionData.regionMapData[yi * regionData.imageWidth + xi]!
+      : 0
+    if (regionId === 0) {
+      regionId = findNearestRegion({
+        regionData,
+        point: { x: docX, y: docY },
+        maxRadius: COLORING_PAGE_REGION_DEFAULTS.nearestRegionMaxRadius,
+      })
+    }
+    if (regionId === 0) {
+      // No nearby region — block the stroke entirely so it can't
+      // paint over the line art. mask-ref against an all-zero binary
+      // mask achieves "everything blocked" with the engine's
+      // existing semantics.
+      const empty = new Uint8Array(loaded.width * loaded.height)
+      // Reuse the most recently-applied mask slot: register a fresh
+      // empty mask, release the old one. We keep the cache around so
+      // a subsequent press inside a real region still hits the LRU.
+      if (appliedMaskAssetId) {
+        engine.releaseRasterMask(appliedMaskAssetId)
+        appliedMaskAssetId = null
+      }
+      const reg = engine.registerRasterMask({
+        source: { kind: 'binary-mask', width: loaded.width, height: loaded.height, data: empty },
+        name: 'coloring-page-empty',
+      })
+      if (reg.ok) {
+        appliedMaskAssetId = reg.value.maskId
+        appliedRegionId = 0
+        appliedDilation = COLORING_PAGE_REGION_DEFAULTS.maskDilationRadius
+        currentConstraint = { kind: 'mask-ref', maskId: reg.value.maskId }
+        setStatus('No colorable region — stroke blocked')
+      } else {
+        currentConstraint = undefined
+      }
+      return
+    }
+    const maskId = ensureExpandedMaskAsset(regionId)
+    if (!maskId) {
+      currentConstraint = undefined
+      return
+    }
+    currentConstraint = { kind: 'mask-ref', maskId }
+    setStatus(`Region ${regionId}`)
+  }
+
+  // CAPTURE phase so we resolve before the input adapter triggers
+  // beginStroke / fillAtPoint with `getStrokeConstraint`.
+  stage.addEventListener('pointerdown', onPointerDownCapture, { capture: true })
+  cleanups.push(() => stage.removeEventListener('pointerdown', onPointerDownCapture, { capture: true }))
+
+  // -------------------------------------------------------------------------
+  // Public lifecycle.
+  const tearDownPage = (): void => {
+    if (!loaded) return
+    if (appliedMaskAssetId) {
+      engine.releaseRasterMask(appliedMaskAssetId)
+      appliedMaskAssetId = null
+    }
+    appliedRegionId = 0
+    appliedDilation = -1
+    cache.clear()
+    currentConstraint = undefined
+    loaded = null
+  }
+
+  const loadImage = async (image: ColoringPageImageInput): Promise<void> => {
+    // Heads up: this swaps the host document. The status indicator
+    // and the toolbar hint already say so before the press, but
+    // surface it again here in case the host called this method
+    // imperatively from somewhere else.
+    setStatus('Replacing document with coloring page…')
+    const w = image instanceof HTMLImageElement
+      ? (image.naturalWidth || image.width)
+      : image.width
+    const h = image instanceof HTMLImageElement
+      ? (image.naturalHeight || image.height)
+      : image.height
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+      setStatus('Image has invalid dimensions.')
+      return
+    }
+    const t0 = performance.now()
+    const regionData = await preprocessColoringPageImage({ image })
+    const lineArtAlpha = buildAlphaKeyedLineArtFromImage(image)
+    const elapsed = performance.now() - t0
+
+    deps.onBeforeReplaceDocument?.()
+    tearDownPage()
+
+    // Replace the open document with one sized to the image. Engine
+    // requires region map dimensions to match the document exactly.
+    const close = engine.closeDocument()
+    if (!close.ok) {
+      setStatus(`Could not close current document: ${close.error.message}`)
+      return
+    }
+    const open = engine.createDocument({
+      id: documentId('coloring-page-host'),
+      name: 'Coloring Page',
+      size: { width: w, height: h },
+      background: { r: 1, g: 1, b: 1, a: 1 },
+    })
+    if (!open.ok) {
+      setStatus(`createDocument failed: ${open.error.message}`)
+      return
+    }
+    const lr = engine.addLayer({ kind: 'paint_raster', name: 'Paint' })
+    if (!lr.ok) {
+      setStatus(`addLayer failed: ${lr.error.message}`)
+      return
+    }
+    engine.setActiveLayer(lr.value.layerId)
+    const reg = engine.registerRegionMap({
+      source: {
+        kind: 'uint16-region-map',
+        width: w, height: h,
+        data: regionData.regionMapData,
+      },
+      name: 'coloring-page-host',
+    })
+    if (!reg.ok) {
+      setStatus(`registerRegionMap failed: ${reg.error.message}`)
+      return
+    }
+    loaded = {
+      image, regionData,
+      regionMapId: reg.value.regionMapId,
+      layerId: lr.value.layerId,
+      width: w, height: h,
+      lineArtAlpha,
+    }
+    drawOverlayBitmap()
+    refreshOverlayPosition()
+    engine.applyCameraIntent({ kind: 'zoom_to_fit' })
+    engine.requestRender()
+    setStatus(`Loaded ${w}×${h} · ${regionData.regionCount} regions · ${elapsed.toFixed(1)} ms`)
+  }
+
+  const exit = (): void => {
+    tearDownPage()
+    overlay.style.display = 'none'
+    setStatus('Off')
+    // Restore a blank default document so the toolbar doesn't sit
+    // pointing at a closed engine. The host can replace this with
+    // whatever default it wants via `onBeforeReplaceDocument`.
+    deps.onBeforeReplaceDocument?.()
+    const close = engine.closeDocument()
+    if (!close.ok && close.error.code !== 'invalid_state') {
+      console.warn('[coloring-page-mode] closeDocument', close.error)
+    }
+    const open = engine.createDocument({
+      id: documentId('demo-default'),
+      name: 'Demo',
+      size: DEFAULT_DOC_SIZE,
+      background: { r: 1, g: 1, b: 1, a: 1 },
+    })
+    if (!open.ok) {
+      console.warn('[coloring-page-mode] createDocument restore', open.error)
+      return
+    }
+    const lr = engine.addLayer({ kind: 'paint_raster', name: 'Paint' })
+    if (lr.ok) engine.setActiveLayer(lr.value.layerId)
+    engine.applyCameraIntent({ kind: 'zoom_to_fit' })
+    engine.requestRender()
+  }
+
+  // Wire the buttons.
+  const onLoadClick = (): void => {
+    deps.fileInput.click()
+  }
+  const onFileChange = (): void => {
+    const file = deps.fileInput.files?.[0]
+    if (!file) return
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      void loadImage(img).finally(() => URL.revokeObjectURL(url))
+    }
+    img.onerror = () => {
+      setStatus('Failed to decode image.')
+      URL.revokeObjectURL(url)
+    }
+    img.src = url
+  }
+  const onSampleClick = (): void => {
+    void loadImage(buildSampleColoringPageCanvas())
+  }
+  const onExitClick = (): void => exit()
+
+  deps.loadButton.addEventListener('click', onLoadClick)
+  cleanups.push(() => deps.loadButton.removeEventListener('click', onLoadClick))
+  deps.fileInput.addEventListener('change', onFileChange)
+  cleanups.push(() => deps.fileInput.removeEventListener('change', onFileChange))
+  deps.sampleButton.addEventListener('click', onSampleClick)
+  cleanups.push(() => deps.sampleButton.removeEventListener('click', onSampleClick))
+  deps.exitButton.addEventListener('click', onExitClick)
+  cleanups.push(() => deps.exitButton.removeEventListener('click', onExitClick))
+
+  setStatus('Off')
+
+  return {
+    isActive: () => loaded !== null,
+    getConstraint: () => loaded ? currentConstraint : undefined,
+    loadImage,
+    exit,
+    dispose: () => {
+      for (const off of cleanups) {
+        try { off() } catch { /* contained */ }
+      }
+      cleanups.length = 0
+      tearDownPage()
+      overlay.remove()
+    },
+  }
+}

@@ -23,6 +23,9 @@ import { wireCursorPreview } from './ui/cursor-preview.js'
 import { wireStatusBar } from './ui/status-bar.js'
 import { wireVisualTestsPanel } from './ui/visual-tests-panel.js'
 import { wireEvalPanel } from './ui/eval-panel.js'
+import { wireColoringPageRegionTestPanel } from './ui/coloring-page-region-test.js'
+import { wireColoringPageMode } from './ui/coloring-page-mode.js'
+import './ui/coloring-page-region-test.css'
 
 const stage = document.querySelector<HTMLCanvasElement>('#stage')
 const overlay = document.querySelector<HTMLCanvasElement>('#overlay')
@@ -106,10 +109,44 @@ const eraseBtn = document.getElementById('btn-tool-erase') as HTMLButtonElement 
 // engine-native raster constraint system without coloring-book UI.
 const maskBtn = document.getElementById('btn-tool-mask') as HTMLButtonElement | null
 const maskDemo = wireMaskDemo({ engine, stage, toggle: maskBtn })
+
+// Coloring-page mode — when active, every stroke/fill is clipped to
+// the expanded mask of the region under the press point. The mode's
+// pointerdown CAPTURE listener resolves the region and updates a
+// cached constraint that the existing tool wiring picks up via
+// `getConstraint`.
+const cpLoadBtn = document.getElementById('btn-cp-load') as HTMLButtonElement | null
+const cpSampleModeBtn = document.getElementById('btn-cp-sample') as HTMLButtonElement | null
+const cpExitBtn = document.getElementById('btn-cp-exit') as HTMLButtonElement | null
+const cpModeFile = document.getElementById('cp-mode-file-input') as HTMLInputElement | null
+const cpModeStatus = document.getElementById('cp-mode-status') as HTMLElement | null
+const coloringPageMode = (cpLoadBtn && cpSampleModeBtn && cpExitBtn && cpModeFile)
+  ? wireColoringPageMode({
+      engine, stage,
+      loadButton: cpLoadBtn,
+      sampleButton: cpSampleModeBtn,
+      exitButton: cpExitBtn,
+      fileInput: cpModeFile,
+      statusEl: cpModeStatus,
+    })
+  : null
+
+/**
+ * Resolve the constraint for the next stroke / fill. Coloring-page
+ * mode wins when active (its press-point-aware constraint reflects
+ * the region the user just pressed); otherwise fall back to the
+ * mask-demo toggle.
+ */
+const resolveConstraint = () => {
+  const cp = coloringPageMode?.getConstraint()
+  if (cp !== undefined) return cp
+  return maskDemo.getConstraint()
+}
+
 const bucket = wireBucketTool({
   engine, stage,
   getColor: () => palette.getColor(),
-  getConstraint: () => maskDemo.getConstraint(),
+  getConstraint: () => resolveConstraint(),
   ...(bucketPresetSelect
     ? { initialPresetId: bucketPresetSelect.value as BucketPresetId }
     : {}),
@@ -315,20 +352,78 @@ const evalPanel = wireEvalPanel({
   statusEl: evalStatus,
 })
 
+// Coloring Page Region Test panel — isolated demo engine on its own
+// stage. Wires the engine-native region-map + raster-mask primitives
+// to a tap/brush UI for validating the "no white halo" behavior.
+const cpStage = document.getElementById('coloring-page-stage') as HTMLCanvasElement | null
+const cpLineArt = document.getElementById('coloring-page-line-art') as HTMLCanvasElement | null
+const cpDebug = document.getElementById('coloring-page-debug') as HTMLCanvasElement | null
+const cpFile = document.getElementById('cp-file') as HTMLInputElement | null
+const cpSampleBtn = document.getElementById('cp-load-sample') as HTMLButtonElement | null
+const cpGenerateBtn = document.getElementById('cp-generate') as HTMLButtonElement | null
+const cpClearBtn = document.getElementById('cp-clear') as HTMLButtonElement | null
+const cpMode = document.getElementById('cp-mode') as HTMLSelectElement | null
+const cpFillMode = document.getElementById('cp-fill-mode') as HTMLSelectElement | null
+const cpColor = document.getElementById('cp-color') as HTMLInputElement | null
+const cpAlpha = document.getElementById('cp-alpha') as HTMLInputElement | null
+const cpDark = document.getElementById('cp-dark') as HTMLInputElement | null
+const cpDilation = document.getElementById('cp-dilation') as HTMLInputElement | null
+const cpNearest = document.getElementById('cp-nearest') as HTMLInputElement | null
+const cpStats = document.getElementById('cp-stats') as HTMLElement | null
+const cpStatus = document.getElementById('cp-status') as HTMLElement | null
+const cpDebugRegionMap = document.getElementById('cp-debug-region-map') as HTMLInputElement | null
+const cpDebugSelectedMask = document.getElementById('cp-debug-selected-mask') as HTMLInputElement | null
+const cpDebugExpandedMask = document.getElementById('cp-debug-expanded-mask') as HTMLInputElement | null
+const cpDebugLineArt = document.getElementById('cp-debug-line-art') as HTMLInputElement | null
+if (
+  !cpStage || !cpLineArt || !cpDebug || !cpFile || !cpSampleBtn || !cpGenerateBtn
+  || !cpClearBtn || !cpMode || !cpFillMode || !cpColor || !cpAlpha || !cpDark || !cpDilation
+  || !cpNearest || !cpStats || !cpStatus || !cpDebugRegionMap
+  || !cpDebugSelectedMask || !cpDebugExpandedMask || !cpDebugLineArt
+) {
+  throw new Error('coloring-page: missing DOM elements')
+}
+const coloringPagePanel = wireColoringPageRegionTestPanel({
+  stage: cpStage,
+  lineArtOverlay: cpLineArt,
+  debugOverlay: cpDebug,
+  fileInput: cpFile,
+  sampleButton: cpSampleBtn,
+  generateButton: cpGenerateBtn,
+  clearButton: cpClearBtn,
+  modeSelect: cpMode,
+  fillModeSelect: cpFillMode,
+  colorPicker: cpColor,
+  alphaInput: cpAlpha,
+  darkInput: cpDark,
+  dilationInput: cpDilation,
+  nearestInput: cpNearest,
+  statsEl: cpStats,
+  statusEl: cpStatus,
+  debugRegionMapToggle: cpDebugRegionMap,
+  debugSelectedMaskToggle: cpDebugSelectedMask,
+  debugExpandedMaskToggle: cpDebugExpandedMask,
+  debugLineArtToggle: cpDebugLineArt,
+})
+
 // Tab switching — toggles the body class; the tests panel lazily renders the
 // first time it's opened (cheap no-op on subsequent opens if unchanged).
 let testsRenderedOnce = false
 let evalRenderedOnce = false
+let coloringPageRenderedOnce = false
 const tabCanvas = document.getElementById('tab-canvas') as HTMLButtonElement | null
 const tabTests = document.getElementById('tab-tests') as HTMLButtonElement | null
 const tabEval = document.getElementById('tab-eval') as HTMLButtonElement | null
-const setView = (view: 'canvas' | 'tests' | 'eval'): void => {
+const tabColoringPage = document.getElementById('tab-coloring-page') as HTMLButtonElement | null
+const setView = (view: 'canvas' | 'tests' | 'eval' | 'coloring-page'): void => {
   document.body.classList.toggle('view-canvas', view === 'canvas')
   document.body.classList.toggle('view-tests', view === 'tests')
   document.body.classList.toggle('view-eval', view === 'eval')
+  document.body.classList.toggle('view-coloring-page', view === 'coloring-page')
   tabCanvas?.setAttribute('aria-selected', view === 'canvas' ? 'true' : 'false')
   tabTests?.setAttribute('aria-selected', view === 'tests' ? 'true' : 'false')
   tabEval?.setAttribute('aria-selected', view === 'eval' ? 'true' : 'false')
+  tabColoringPage?.setAttribute('aria-selected', view === 'coloring-page' ? 'true' : 'false')
   if (view === 'tests' && !testsRenderedOnce) {
     testsRenderedOnce = true
     visualTests.refresh()
@@ -337,10 +432,15 @@ const setView = (view: 'canvas' | 'tests' | 'eval'): void => {
     evalRenderedOnce = true
     evalPanel.refresh()
   }
+  if (view === 'coloring-page' && !coloringPageRenderedOnce) {
+    coloringPageRenderedOnce = true
+    coloringPagePanel.refresh()
+  }
 }
 tabCanvas?.addEventListener('click', () => setView('canvas'))
 tabTests?.addEventListener('click', () => setView('tests'))
 tabEval?.addEventListener('click', () => setView('eval'))
+tabColoringPage?.addEventListener('click', () => setView('coloring-page'))
 
 const adapter = createWebInputAdapter({
   canvas: stage,
@@ -352,7 +452,7 @@ const adapter = createWebInputAdapter({
   getToolMode: () => toolbar.getTool(),
   getBrushId: () => toolbar.getBrushId(),
   getActiveLayerId: () => engine.getSnapshot()?.activeLayerId ?? null,
-  getStrokeConstraint: () => maskDemo.getConstraint(),
+  getStrokeConstraint: () => resolveConstraint(),
   onStrokeRejected: info => {
     // Surface the reason so a "Mask: on" + click-outside-the-box doesn't
     // look like the canvas is broken. The stroke really was blocked
@@ -378,8 +478,10 @@ window.addEventListener('beforeunload', () => {
   statusBar.dispose()
   visualTests.dispose()
   evalPanel.dispose()
+  coloringPagePanel.dispose()
   bucket.dispose()
   maskDemo.dispose()
+  coloringPageMode?.dispose()
   adapter.dispose()
   engine.dispose()
 })

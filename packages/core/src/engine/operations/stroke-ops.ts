@@ -29,6 +29,7 @@ import type { ModuleRegistry } from '../../registry/module-registry.js'
 import type { ModuleContext } from '../../types/module.js'
 import type { WetSimulationModule } from '../../modules/wet-simulation-module.js'
 import type { MaskAssetRegistry } from '../../constraints/mask-asset-registry.js'
+import type { RegionMapRegistry } from '../../regions/region-map-registry.js'
 import { resolveRasterConstraint } from '../../constraints/constraint-resolver.js'
 import { isPointAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
 import { applyConstraintToTiles } from './constraint-composite.js'
@@ -44,6 +45,7 @@ export type StrokeOpsContext = {
   fx: FxManager
   diagnostics: DiagnosticsManager
   maskAssets: MaskAssetRegistry
+  regionMaps: RegionMapRegistry
   emitChanged: () => void
   emitFinalized: (id: StrokeId) => void
   emitDebug: (payload: StrokeDebugEvent) => void
@@ -236,6 +238,7 @@ export const beginStrokeOp = (
     documentHeight: snapshot.size.height,
     targetLayerId: invocation.layerId,
     maskRegistry: ctx.maskAssets,
+    regionMapRegistry: ctx.regionMaps,
   })
   if (!resolvedConstraint.ok) return resolvedConstraint
   // Block strokes that start outside the constraint. We do not create a

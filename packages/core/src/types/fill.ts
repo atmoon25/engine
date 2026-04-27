@@ -178,6 +178,13 @@ export type FillSkippedReason =
   | 'replacement_matches_target'
   | 'no_matching_pixels'
   | 'max_pixels_exceeded'
+  /** {@link DrawingEngine.fillRegionAtPoint} hit region id 0 (sentinel "no region"). */
+  | 'no_region'
+  /**
+   * {@link DrawingEngine.fillRegion} requested a positive region id that
+   * is not present in the supplied region map. No history is recorded.
+   */
+  | 'missing_region'
 
 export type FillOperationResult = {
   readonly changedPixelCount: number
