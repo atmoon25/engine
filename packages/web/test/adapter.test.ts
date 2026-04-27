@@ -229,6 +229,40 @@ describe('web input adapter', () => {
     expect(after.some(c => c.kind === 'applyCameraIntent')).toBe(true)
   })
 
+  it('promotes to a 2-finger gesture even when the first touch had its stroke rejected (e.g. raster constraint blocked it)', () => {
+    // Repro: with a constrained stroke (mask demo on, first touch in
+    // grey area), the engine returns blocked. Without folding the
+    // rejected pointer into the gesture, a follow-up second touch
+    // would only see one finger and the pinch never fires — the user
+    // sees the canvas as "frozen" in the masked-off region.
+    const { canvas, engine } = setup()
+    engine._beginResult = 'fail'
+    dispatch(canvas, 'pointerdown', makeEvent({
+      pointerType: 'touch', pointerId: 1, clientX: 10, clientY: 10, isPrimary: true,
+    }))
+    expect(engine._calls.filter(c => c.kind === 'beginStroke')).toHaveLength(0)
+    // Track movement of the rejected first finger so its last-known
+    // position is up-to-date for the gesture fold.
+    dispatch(canvas, 'pointermove', makeEvent({
+      pointerType: 'touch', pointerId: 1, clientX: 12, clientY: 10, type: 'pointermove',
+    }))
+    // Restore the begin path for any subsequent strokes (we just want
+    // the second touch to route to gesture cleanly).
+    engine._beginResult = 'ok'
+    dispatch(canvas, 'pointerdown', makeEvent({
+      pointerType: 'touch', pointerId: 2, clientX: 60, clientY: 10, isPrimary: false,
+    }))
+    // Both fingers must now be in the gesture's map. Move either to
+    // verify a camera intent fires (the gesture handler only emits
+    // intents once it has 2 known pointers).
+    const before = engine._calls.length
+    dispatch(canvas, 'pointermove', makeEvent({
+      pointerType: 'touch', pointerId: 2, clientX: 80, clientY: 10, type: 'pointermove', isPrimary: false,
+    }))
+    const after = engine._calls.slice(before)
+    expect(after.some(c => c.kind === 'applyCameraIntent')).toBe(true)
+  })
+
   it('uses canvas-local coordinates for pinch zoom origin when canvas is offset in the page', () => {
     const { canvas, engine } = setup()
     canvas._rect.left = 120

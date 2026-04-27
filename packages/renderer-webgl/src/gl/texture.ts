@@ -74,6 +74,40 @@ export const disposeTexture = (gl: WebGL2RenderingContext, texture: Texture2D | 
 }
 
 /**
+ * Build a NEAREST-filtered RGBA8 texture from a 1-byte-per-pixel binary
+ * mask. Mask bytes are zero/non-zero only — 0 stays 0, anything else
+ * becomes 255. The source `binaryData` is laid out in document order
+ * (row 0 = top); the upload reflects rows so that the result samples
+ * 1:1 with the active stroke surface in v_uv space (FBO row 0 = doc
+ * bottom). NEAREST filtering keeps the mask edge crisp — LINEAR would
+ * smear the binary cut at the mask boundary into a gray fade.
+ */
+export const createMaskTexture2DFromBinary = (
+  gl: WebGL2RenderingContext,
+  width: number, height: number,
+  binaryData: Uint8Array,
+): Texture2D => {
+  const rgba = new Uint8Array(width * height * 4)
+  for (let docY = 0; docY < height; docY++) {
+    const fboY = height - 1 - docY
+    for (let x = 0; x < width; x++) {
+      const v = binaryData[docY * width + x] ? 255 : 0
+      const i = (fboY * width + x) * 4
+      rgba[i] = v; rgba[i + 1] = v; rgba[i + 2] = v; rgba[i + 3] = v
+    }
+  }
+  const handle = gl.createTexture()
+  if (!handle) throw new Error('createMaskTexture2DFromBinary: createTexture failed')
+  gl.bindTexture(gl.TEXTURE_2D, handle)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  return { handle, width, height }
+}
+
+/**
  * Half-float RGBA texture for wet-paint simulation surfaces. Requires
  * `EXT_color_buffer_float` / `EXT_color_buffer_half_float` to be renderable;
  * callers should probe the extension before constructing one and degrade if

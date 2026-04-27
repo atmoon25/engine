@@ -39,6 +39,22 @@ const pixelAt = (
 const RED_BYTES = colorRGBAToBytes({ r: 1, g: 0, b: 0, a: 1 })
 const RED_LINEAR = { r: 1, g: 0, b: 0, a: 1 }
 
+/** Build the resolved binary-mask constraint the algorithm now expects. */
+const maskFromAlpha = (
+  alpha: Uint8Array, width: number, height: number, threshold = 128,
+): import('../../src/types/constraint.js').ResolvedRasterConstraint => {
+  const data = new Uint8Array(width * height)
+  for (let i = 0; i < data.length; i++) data[i] = alpha[i]! >= threshold ? 1 : 0
+  return { kind: 'mask', width, height, data, mode: 'inside', source: 'inline' }
+}
+const maskFromBinary = (
+  raw: Uint8Array, width: number, height: number,
+): import('../../src/types/constraint.js').ResolvedRasterConstraint => {
+  const data = new Uint8Array(width * height)
+  for (let i = 0; i < data.length; i++) data[i] = raw[i]! !== 0 ? 1 : 0
+  return { kind: 'mask', width, height, data, mode: 'inside', source: 'inline' }
+}
+
 describe('runScanlineFill — solid bucket fill primitive', () => {
   it('fills the interior of an enclosed black rectangle, leaves border untouched', () => {
     // Required visual fixture #1 from the spec: 5x5 enclosed white square.
@@ -240,7 +256,7 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
       replacement: RED_BYTES,
       tolerance: 24,
       connectivity: 'four-way',
-      constraint: { kind: 'alpha-mask', width, height, alpha, threshold: 128 },
+      constraint: maskFromAlpha(alpha, width, height, 128),
       maxPixels: 1024,
     })
     expect(result.changedPixelCount).toBe(9)
@@ -260,7 +276,7 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
       replacement: RED_BYTES,
       tolerance: 24,
       connectivity: 'four-way',
-      constraint: { kind: 'alpha-mask', width, height, alpha, threshold: 128 },
+      constraint: maskFromAlpha(alpha, width, height, 128),
       maxPixels: 1024,
     })
     expect(result.skippedReason).toBe('blocked_by_constraint')
@@ -311,7 +327,7 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
       replacement: RED_BYTES,
       tolerance: 24,
       connectivity: 'four-way',
-      constraint: { kind: 'binary-mask', width, height, data },
+      constraint: maskFromBinary(data, width, height),
       maxPixels: 1024,
     })
     // Seed at (0,0) is allowed. Pixel 1 is blocked. Pixel 2 is unreachable
@@ -475,7 +491,7 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
         replacement: RED_BYTES,
         tolerance: 24,
         connectivity: 'four-way',
-        constraint: { kind: 'binary-mask', width, height, data },
+        constraint: maskFromBinary(data, width, height),
         maxPixels: 1024,
         edgeExpand: 5,
       })
@@ -734,7 +750,7 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
         replacement: RED_BYTES,
         tolerance: 24,
         connectivity: 'four-way',
-        constraint: { kind: 'binary-mask', width, height, data },
+        constraint: maskFromBinary(data, width, height),
         maxPixels: 1024,
         lockedPixels: locked,
         speckleFill: 1,

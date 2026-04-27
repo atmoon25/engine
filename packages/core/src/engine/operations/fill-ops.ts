@@ -6,7 +6,7 @@ import type { HistoryStore } from '../../history/store.js'
 import type { StrokeSessionManager } from '../../stroke/session.js'
 import type { EngineStateMachine } from '../state-machine.js'
 import type {
-  FillAtPointInput, FillOperationResult, FillSkippedReason,
+  FillAtPointInput, FillOperationResult, FillSkippedReason, FillConstraint,
 } from '../../types/fill.js'
 import {
   DEFAULT_FILL_CONNECTIVITY, DEFAULT_FILL_LABEL,
@@ -14,6 +14,9 @@ import {
   MAX_EDGE_EXPAND_PASSES, MAX_LINE_GAP_CLOSE_PASSES,
   MAX_SPECKLE_FILL_PASSES,
 } from '../../types/fill.js'
+import type { RasterConstraint } from '../../types/constraint.js'
+import type { MaskAssetRegistry } from '../../constraints/mask-asset-registry.js'
+import { resolveRasterConstraint } from '../../constraints/constraint-resolver.js'
 import type { PaintRasterTileDelta, HistoryPayload } from '../../types/history.js'
 import type { Rect } from '../../types/primitives.js'
 import { ok, err } from '../../util/result.js'
@@ -43,9 +46,51 @@ export type FillOpsContext = {
   history: HistoryStore
   sessions: StrokeSessionManager
   stateMachine: EngineStateMachine
+  maskAssets: MaskAssetRegistry
   emitChanged: () => void
   emitHistoryChanged: () => void
   scheduleRender: () => void
+}
+
+/**
+ * Translate the legacy `alpha-mask` / `binary-mask` fill constraint
+ * shapes into the unified {@link RasterConstraint} `mask-inline` form
+ * so the shared resolver runs the same code path for every caller.
+ *
+ * Returns the input untouched when it's already a RasterConstraint
+ * variant — in particular, `none`, `mask-inline`, `mask-ref`, and
+ * `alpha-lock` pass straight through.
+ */
+const normalizeFillConstraint = (
+  constraint: FillConstraint | undefined,
+): RasterConstraint | undefined => {
+  if (!constraint) return undefined
+  if (constraint.kind === 'alpha-mask' && 'alpha' in constraint) {
+    return {
+      kind: 'mask-inline',
+      source: {
+        kind: 'alpha-mask',
+        width: constraint.width,
+        height: constraint.height,
+        alpha: constraint.alpha,
+        ...(constraint.threshold !== undefined ? { threshold: constraint.threshold } : {}),
+      },
+      mode: 'inside',
+    }
+  }
+  if (constraint.kind === 'binary-mask' && 'data' in constraint) {
+    return {
+      kind: 'mask-inline',
+      source: {
+        kind: 'binary-mask',
+        width: constraint.width,
+        height: constraint.height,
+        data: constraint.data,
+      },
+      mode: 'inside',
+    }
+  }
+  return constraint as RasterConstraint
 }
 
 const SKIPPED_NOOP: ReadonlySet<FillSkippedReason> = new Set([
@@ -167,22 +212,21 @@ export const fillAtPointOp = (
   }
 
   const { width, height } = snapshot.size
-  const constraint = input.constraint ?? { kind: 'none' as const }
-  if (constraint.kind === 'alpha-mask' || constraint.kind === 'binary-mask') {
-    if (constraint.width !== width || constraint.height !== height) {
-      return err('invalid_argument',
-        `constraint mask size ${constraint.width}x${constraint.height} ` +
-        `does not match document ${width}x${height}`)
-    }
-    const expectedLen = width * height
-    const actualLen = constraint.kind === 'alpha-mask'
-      ? constraint.alpha.length
-      : constraint.data.length
-    if (actualLen !== expectedLen) {
-      return err('invalid_argument',
-        `constraint mask data length ${actualLen} != expected ${expectedLen}`)
-    }
-  }
+  // Unified constraint resolution: legacy `alpha-mask` / `binary-mask`
+  // shapes get mapped to `mask-inline`; everything goes through the
+  // shared resolver so there is one validate-and-copy path. After this
+  // point the fill algorithm sees a ResolvedRasterConstraint that the
+  // host can no longer mutate.
+  const normalizedConstraint = normalizeFillConstraint(input.constraint)
+  const resolved = resolveRasterConstraint({
+    ...(normalizedConstraint !== undefined ? { constraint: normalizedConstraint } : {}),
+    documentWidth: width,
+    documentHeight: height,
+    targetLayerId,
+    maskRegistry: ctx.maskAssets,
+  })
+  if (!resolved.ok) return resolved
+  const constraint = resolved.value
 
   const tolerance = input.tolerance ?? DEFAULT_FILL_TOLERANCE
   const connectivity = input.connectivity ?? DEFAULT_FILL_CONNECTIVITY

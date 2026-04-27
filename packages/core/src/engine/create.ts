@@ -34,6 +34,7 @@ import type { SnapshotStore } from '../document/snapshot-store.js'
 import { EngineStateMachine } from './state-machine.js'
 import { ModuleRegistry } from '../registry/module-registry.js'
 import { AssetRegistry } from '../registry/asset-registry.js'
+import { MaskAssetRegistry } from '../constraints/mask-asset-registry.js'
 import type { OfficialEngineModule, ModuleContext } from '../types/module.js'
 import { getOperationDescriptor } from '../types/operation-catalog.js'
 
@@ -64,6 +65,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
   const renderer = options.renderer
   const modules = new ModuleRegistry()
   const assets = new AssetRegistry()
+  const maskAssets = new MaskAssetRegistry()
   const brushes = new BrushRegistry()
   const history = new HistoryStore(options.history)
   const sessions = new StrokeSessionManager()
@@ -224,6 +226,15 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
   const docCtx = {
     get store() { return store },
     setStore(s: SnapshotStore | null) {
+      // Document lifecycle hook: clear runtime mask assets every time
+      // the active document changes (create, close, importRich all
+      // route through here). Mask assets are runtime-only and bound to
+      // the document size/identity at registration; surviving across a
+      // document swap would let stale ids from the old document silently
+      // resolve against the new one. Stroke / fill ops that hold a
+      // copy of the resolved mask in flight are unaffected — they
+      // snapshot at op start, not by reference.
+      maskAssets.clear()
       store = s
       if (s) {
         const size = s.getSnapshot().size
@@ -241,6 +252,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     performance,
     fx,
     diagnostics,
+    maskAssets,
     emitChanged, emitFinalized, emitDebug,
     scheduleRender: () => scheduler.request(),
     stateMachine, modules, buildModuleContext,
@@ -307,10 +319,28 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
 
     fillAtPoint: input => fillAtPointOp({
       get store() { return store },
-      renderer, history, sessions, stateMachine,
+      renderer, history, sessions, stateMachine, maskAssets,
       emitChanged, emitHistoryChanged,
       scheduleRender: () => scheduler.request(),
     }, input),
+
+    registerRasterMask: input => {
+      if (!store) return err('invalid_state', 'no document open')
+      const { width, height } = store.getSnapshot().size
+      const r = maskAssets.register(input, width, height)
+      if (!r.ok) return r
+      return ok({ maskId: r.value.id })
+    },
+    releaseRasterMask: id => maskAssets.release(id),
+    // Defensive copy: registry-owned `data` must never escape into host
+    // hands by reference. A caller mutating the returned buffer would
+    // affect every future mask-ref resolution against this asset.
+    // `getRasterMaskInfo` covers callers that only need metadata.
+    getRasterMask: id => {
+      const asset = maskAssets.get(id)
+      return asset ? { ...asset, data: new Uint8Array(asset.data) } : null
+    },
+    getRasterMaskInfo: id => maskAssets.getInfo(id),
 
     beginStroke: (invocation, e) => beginStrokeOp(strokeCtx, invocation, e),
     appendInput: (id, e) => appendInputOp(strokeCtx, id, e),
@@ -394,6 +424,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       diagnostics.dispose()
       modules.clear()
       assets.dispose()
+      maskAssets.clear()
       if (store) {
         renderer.detachDocument()
         store = null

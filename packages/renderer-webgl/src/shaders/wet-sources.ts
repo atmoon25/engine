@@ -80,6 +80,13 @@ uniform sampler2D u_substrate;
 uniform float u_pickup;          // 0..1 — how much wet pigment under stamp gets absorbed into this deposit
 uniform float u_rewetting;       // 0..1 — how much dry substrate gets lifted back into the wet stroke
 uniform float u_pigmentStaining; // 0..1 — resistance to being picked up (high = phthalo, stays put)
+// Optional engine-native raster constraint for this stroke. When
+// u_useMask is 1, the deposit's effective mass is multiplied by the
+// mask sample so disallowed pixels accumulate exactly zero pigment.
+// Mask texture is uploaded in FBO (y-up) orientation; sample with
+// flipped Y to match v_docPos, just like u_previousPigment / u_substrate.
+uniform sampler2D u_mask;
+uniform int u_useMask;
 
 ${PAPER_PITCH_SOURCE}
 
@@ -170,6 +177,16 @@ void main() {
   const float MAX_K = 64.0;
   effectiveK = min(effectiveK, vec3(MAX_K));
   float outMass = stampMass * coverage * paper;
+  // Apply the raster constraint last, after everything else has been
+  // mixed. A blocked pixel contributes zero (premul-safe, additive-blend
+  // safe). The wet sim therefore never sees outside-mask pigment in
+  // pigmentA, so wetMap stays zero outside the mask too — diffusion +
+  // capillary have nothing to spread into across the boundary.
+  if (u_useMask == 1) {
+    vec2 maskUv = vec2(v_docPos.x / u_documentSize.x, 1.0 - v_docPos.y / u_documentSize.y);
+    float maskAmt = texture(u_mask, maskUv).a;
+    outMass *= maskAmt;
+  }
   fragColor = vec4(effectiveK * outMass, outMass);
 }
 `

@@ -58,7 +58,28 @@ export type {
   FillAtPointInput, FillOperationResult, FillSkippedReason,
   PaintSource, FillConstraint, FillConnectivity,
   FillTuning, FillGapClosing, FillEdgeExpansion, FillSpeckleCleanup,
+  LegacyAlphaMaskFillConstraint, LegacyBinaryMaskFillConstraint,
 } from './types/fill.js'
+export type {
+  RasterConstraint, ResolvedRasterConstraint,
+  RasterMaskSource, BinaryMaskSource, AlphaMaskSource, RgbaMaskSource,
+  ConstraintMode, MaskChannel, MaskAssetId,
+} from './types/constraint.js'
+export {
+  DEFAULT_CONSTRAINT_MODE, DEFAULT_MASK_CHANNEL,
+  DEFAULT_ALPHA_MASK_THRESHOLD as DEFAULT_RASTER_MASK_THRESHOLD,
+  DEFAULT_COLORING_PAGE_ALPHA_MASK_THRESHOLD,
+  DEFAULT_ALPHA_LOCK_THRESHOLD,
+} from './types/constraint.js'
+export {
+  MaskAssetRegistry, resolveRasterConstraint,
+  isPixelAllowedByConstraint, isPointAllowedByConstraint,
+  resolveMaskSourceToBinaryData,
+} from './constraints/index.js'
+export type {
+  RegisterRasterMaskInput, RasterMaskAsset, RasterMaskInfo,
+  ResolveRasterConstraintInput,
+} from './constraints/index.js'
 export {
   DEFAULT_FILL_TOLERANCE, DEFAULT_FILL_CONNECTIVITY,
   DEFAULT_ALPHA_MASK_THRESHOLD, DEFAULT_MAX_FILL_PIXELS,

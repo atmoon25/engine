@@ -29,6 +29,12 @@ export type WetDepositOptions = {
   readonly pickup?: number
   readonly rewetting?: number
   readonly pigmentStaining?: number
+  /**
+   * Optional engine-native raster constraint. When supplied, deposit
+   * mass is multiplied by the mask sample so disallowed pixels never
+   * accumulate pigment. Pass `null` for unconstrained strokes.
+   */
+  readonly mask?: import('../gl/texture.js').Texture2D | null
 }
 
 export type WetDepositProgram = {
@@ -134,6 +140,17 @@ export const createWetDepositProgram = (gl: WebGL2RenderingContext): WetDepositP
       gl.uniform1f(program.uniform('u_pickup'), options.pickup ?? 0)
       gl.uniform1f(program.uniform('u_rewetting'), options.rewetting ?? 0)
       gl.uniform1f(program.uniform('u_pigmentStaining'), options.pigmentStaining ?? 0)
+      // Raster constraint mask. Bound to TEXTURE3 so it never collides
+      // with the wet pipeline's other samplers (paper / prevPigment /
+      // substrate on 0/1/2). The shader gates by u_useMask; binding the
+      // substrate texture as a benign dummy keeps the sampler valid.
+      gl.activeTexture(gl.TEXTURE3)
+      gl.bindTexture(
+        gl.TEXTURE_2D,
+        options.mask ? options.mask.handle : (options.substrate?.handle ?? null),
+      )
+      gl.uniform1i(program.uniform('u_mask'), 3)
+      gl.uniform1i(program.uniform('u_useMask'), options.mask ? 1 : 0)
       // Additive blending so overlapping stamps accumulate pigment mass + K·mass.
       gl.enable(gl.BLEND)
       gl.blendEquation(gl.FUNC_ADD)

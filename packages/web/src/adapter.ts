@@ -1,6 +1,6 @@
 import type {
   CameraIntent, ColorRGBA, DrawingEngine, LayerId, NormalizedInputEvent,
-  PointerType, StrokeId, ToolMode,
+  PointerType, RasterConstraint, StrokeId, ToolMode,
 } from '@drawtopia/engine-core'
 import { CoordinateMapper } from './normalize/coordinates.js'
 import {
@@ -28,6 +28,22 @@ export type WebInputAdapterOptions = {
   readonly getActiveLayerId?: () => LayerId | null
   /** Optional per-stroke brush override — called on beginStroke. */
   readonly getBrushId?: () => string
+  /**
+   * Optional per-stroke raster constraint. When the getter returns a
+   * non-`none` constraint, it's attached to the stroke invocation so the
+   * engine clips committed pixels at composite time.
+   */
+  readonly getStrokeConstraint?: () => RasterConstraint | undefined
+  /**
+   * Optional callback fired when `engine.beginStroke` rejects an attempt
+   * (e.g. constraint blocked the start, layer locked, no active layer).
+   * Useful so hosts can surface the reason to the user — without this,
+   * a blocked stroke is silently dropped on the floor.
+   */
+  readonly onStrokeRejected?: (info: {
+    readonly code: string
+    readonly message: string
+  }) => void
   readonly touchRouting?: TouchRoutingPolicy
   readonly palmRejection?: PalmRejectionPolicy
   readonly observeResize?: boolean
@@ -240,16 +256,22 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
       return
     }
     if (route === 'gesture') {
-      // Promoting to gesture: if any touch pointer is currently mid-draw,
-      // cancel its stroke and fold that pointer into the gesture using its
-      // last-known position. Without this, a single-finger draw would keep
-      // drawing while only the new pointer sits in the gesture's 2-finger map,
-      // which never fires.
+      // Promoting to gesture: every currently-down touch pointer needs
+      // to be in the gesture's 2-finger map so the pinch fires. We
+      // fold:
+      //   - mid-draw pointers (finalize their stroke first), AND
+      //   - pointers that never started a stroke (rejected by palm
+      //     policy, by an engine-level raster constraint, or by any
+      //     other beginStroke failure). Without this fallback fold,
+      //     a user starts a pinch in a region the constraint blocked
+      //     and the gesture handler only sees the second finger,
+      //     so pan/zoom silently does nothing.
       for (const [pid, pt] of activePointers) {
         if (pid === event.pointerId) continue
         if (pt !== 'touch') continue
-        if (!activeStrokes.has(pid)) continue
-        finalizeActiveDrawStroke(pid, pt, event.timeStamp)
+        if (activeStrokes.has(pid)) {
+          finalizeActiveDrawStroke(pid, pt, event.timeStamp)
+        }
         const last = lastClient.get(pid)
         if (last) {
           const local = toCanvasCss(last.x, last.y)
@@ -264,13 +286,20 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
     const layerId = options.getActiveLayerId?.() ?? engine.getSnapshot()?.activeLayerId ?? null
     if (!layerId) return
     const begin = normalizeBeginEvent(event, mapper)
+    const constraint = options.getStrokeConstraint?.()
     const result = engine.beginStroke({
       brushId: options.getBrushId?.() ?? defaultBrushId,
       color: options.getStrokeColor?.() ?? { r: 0, g: 0, b: 0, a: 1 },
       toolMode: options.getToolMode?.() ?? 'draw',
       layerId,
+      ...(constraint && constraint.kind !== 'none' ? { constraint } : {}),
     }, begin)
-    if (!result.ok) return
+    if (!result.ok) {
+      options.onStrokeRejected?.({
+        code: result.error.code, message: result.error.message,
+      })
+      return
+    }
     activeStrokes.set(event.pointerId, result.value.strokeId)
     capturePointer(canvas, event.pointerId)
   }
