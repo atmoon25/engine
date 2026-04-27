@@ -17,6 +17,7 @@ import {
 import type { RasterConstraint } from '../../types/constraint.js'
 import type { MaskAssetRegistry } from '../../constraints/mask-asset-registry.js'
 import type { RegionMapRegistry } from '../../regions/region-map-registry.js'
+import type { PaintImageRegistry } from '../../paint/paint-image-registry.js'
 import { resolveRasterConstraint } from '../../constraints/constraint-resolver.js'
 import type { PaintRasterTileDelta, HistoryPayload } from '../../types/history.js'
 import type { Rect } from '../../types/primitives.js'
@@ -58,6 +59,7 @@ export type FillOpsContext = {
   stateMachine: EngineStateMachine
   maskAssets: MaskAssetRegistry
   regionMaps: RegionMapRegistry
+  paintImages: PaintImageRegistry
   emitChanged: () => void
   emitHistoryChanged: () => void
   scheduleRender: () => void
@@ -132,8 +134,12 @@ export const fillAtPointOp = (
   }
   // Validate + normalize the paint source ONCE per fill. Per-pixel
   // sampling reuses the resolved value, so stops are not re-sorted and
-  // colors are not re-validated for each pixel write.
-  const paintResolved = resolvePaintSource(input.paint)
+  // colors are not re-validated for each pixel write. The paint image
+  // registry is forwarded so image-pattern sources can resolve their
+  // referenced asset; solid / gradient / procedural sources ignore it.
+  const paintResolved = resolvePaintSource(input.paint, {
+    paintImages: ctx.paintImages,
+  })
   if (!paintResolved.ok) return paintResolved
   const resolvedPaint: ResolvedPaintSource = paintResolved.value
 

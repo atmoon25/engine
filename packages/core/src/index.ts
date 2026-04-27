@@ -62,11 +62,25 @@ export type {
   FillConstraint, FillConnectivity,
   FillTuning, FillGapClosing, FillEdgeExpansion, FillSpeckleCleanup,
   LegacyAlphaMaskFillConstraint, LegacyBinaryMaskFillConstraint,
+  ProceduralPatternPaintSource, ImagePatternPaintSource,
+  ProceduralPatternKind, PatternRepeatMode, PatternColorMode,
+  PaintTransform, PaintImageAssetId,
 } from './types/fill.js'
 export {
   DEFAULT_GRADIENT_COLOR_SPACE, DEFAULT_GRADIENT_REPEAT_MODE,
   DEFAULT_RAINBOW_ALPHA,
+  DEFAULT_PATTERN_REPEAT_MODE, DEFAULT_PATTERN_COLOR_MODE,
+  DEFAULT_PATTERN_OPACITY,
 } from './types/fill.js'
+export type {
+  PaintImageAsset, PaintImageInfo, PaintImageSource,
+} from './types/paint-image.js'
+export {
+  PaintImageRegistry,
+} from './paint/paint-image-registry.js'
+export type {
+  RegisterPaintImageInput,
+} from './paint/paint-image-registry.js'
 export {
   resolvePaintSource, samplePaintSourceAtPoint,
   sampleResolvedPaintSourceAtPoint, sampleGradientStops,
@@ -76,6 +90,8 @@ export type {
   ResolvedPaintSource, ResolvedSolidPaintSource,
   ResolvedLinearGradientPaintSource, ResolvedRadialGradientPaintSource,
   ResolvedRainbowGradientPaintSource,
+  ResolvedProceduralPatternPaintSource, ResolvedImagePatternPaintSource,
+  ResolvedPaintTransform, ResolvePaintSourceContext,
 } from './engine/operations/paint-source.js'
 export type {
   RasterConstraint, ResolvedRasterConstraint, RegionConstraint,

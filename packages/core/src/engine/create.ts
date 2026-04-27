@@ -37,6 +37,7 @@ import { ModuleRegistry } from '../registry/module-registry.js'
 import { AssetRegistry } from '../registry/asset-registry.js'
 import { MaskAssetRegistry } from '../constraints/mask-asset-registry.js'
 import { RegionMapRegistry } from '../regions/region-map-registry.js'
+import { PaintImageRegistry } from '../paint/paint-image-registry.js'
 import { getRegionIdAtPointInMap } from '../regions/region-map-evaluator.js'
 import type { OfficialEngineModule, ModuleContext } from '../types/module.js'
 import { getOperationDescriptor } from '../types/operation-catalog.js'
@@ -70,6 +71,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
   const assets = new AssetRegistry()
   const maskAssets = new MaskAssetRegistry()
   const regionMaps = new RegionMapRegistry()
+  const paintImages = new PaintImageRegistry()
   const brushes = new BrushRegistry()
   const history = new HistoryStore(options.history)
   const sessions = new StrokeSessionManager()
@@ -244,6 +246,13 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       // stale id from the old document can't silently resolve against
       // the new one.
       regionMaps.clear()
+      // Paint images (texture / image-pattern asset registry) are
+      // also runtime-only and bound to the current document. Clearing
+      // here matches the mask / region map lifecycle so a stale id
+      // from the previous document can't silently resolve through to
+      // the new one. See `docs/fill-operations.md` for the lifecycle
+      // contract.
+      paintImages.clear()
       store = s
       if (s) {
         const size = s.getSnapshot().size
@@ -330,6 +339,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     fillAtPoint: input => fillAtPointOp({
       get store() { return store },
       renderer, history, sessions, stateMachine, maskAssets, regionMaps,
+      paintImages,
       emitChanged, emitHistoryChanged,
       scheduleRender: () => scheduler.request(),
     }, input),
@@ -337,6 +347,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     fillRegion: input => fillRegionOp({
       get store() { return store },
       renderer, history, sessions, stateMachine, regionMaps,
+      paintImages,
       emitChanged, emitHistoryChanged,
       scheduleRender: () => scheduler.request(),
     }, input),
@@ -344,6 +355,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     fillRegionAtPoint: input => fillRegionAtPointOp({
       get store() { return store },
       renderer, history, sessions, stateMachine, regionMaps,
+      paintImages,
       emitChanged, emitHistoryChanged,
       scheduleRender: () => scheduler.request(),
     }, input),
@@ -366,6 +378,19 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     },
     releaseRegionMap: id => regionMaps.release(id),
     getRegionMapInfo: id => regionMaps.getInfo(id),
+
+    registerPaintImage: input => {
+      const r = paintImages.register(input)
+      if (!r.ok) return r
+      return ok({ imageId: r.value.id })
+    },
+    releasePaintImage: id => paintImages.release(id),
+    getPaintImageInfo: id => paintImages.getInfo(id),
+    listPaintImages: () => paintImages.list(),
+    // Defensive copy: registry-owned `data` must never escape into host
+    // hands by reference. Mirrors `getRasterMask`.
+    getPaintImage: id => paintImages.getCopy(id),
+
     getRegionIdAtPoint: input => {
       if (!input || typeof input !== 'object') {
         return err('invalid_argument', 'getRegionIdAtPoint input is required')
@@ -475,6 +500,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       assets.dispose()
       maskAssets.clear()
       regionMaps.clear()
+      paintImages.clear()
       if (store) {
         renderer.detachDocument()
         store = null

@@ -369,6 +369,12 @@ const cpColorB = document.getElementById('cp-color-b') as HTMLInputElement | nul
 const cpFillStyle = document.getElementById('cp-fill-style') as HTMLSelectElement | null
 const cpGradientDirection = document.getElementById('cp-gradient-direction') as HTMLSelectElement | null
 const cpGradientScope = document.getElementById('cp-gradient-scope') as HTMLSelectElement | null
+const cpPatternSize = document.getElementById('cp-pattern-size') as HTMLInputElement | null
+const cpPatternSpacing = document.getElementById('cp-pattern-spacing') as HTMLInputElement | null
+const cpPatternAngle = document.getElementById('cp-pattern-angle') as HTMLInputElement | null
+const cpPatternOpacity = document.getElementById('cp-pattern-opacity') as HTMLInputElement | null
+const cpPatternImage = document.getElementById('cp-pattern-image') as HTMLInputElement | null
+const cpPatternImageStatus = document.getElementById('cp-pattern-image-status') as HTMLElement | null
 const cpAlpha = document.getElementById('cp-alpha') as HTMLInputElement | null
 const cpDark = document.getElementById('cp-dark') as HTMLInputElement | null
 const cpDilation = document.getElementById('cp-dilation') as HTMLInputElement | null
@@ -390,6 +396,8 @@ if (
   !cpStage || !cpLineArt || !cpDebug || !cpFile || !cpSampleBtn || !cpGenerateBtn
   || !cpClearBtn || !cpMode || !cpFillMode || !cpColor || !cpColorB
   || !cpFillStyle || !cpGradientDirection || !cpGradientScope
+  || !cpPatternSize || !cpPatternSpacing || !cpPatternAngle
+  || !cpPatternOpacity || !cpPatternImage || !cpPatternImageStatus
   || !cpAlpha || !cpDark || !cpDilation
   || !cpNearest || !cpStats || !cpStatus || !cpDebugRegionMap
   || !cpDebugSelectedMask || !cpDebugExpandedMask || !cpDebugLineArt
@@ -414,6 +422,12 @@ const coloringPagePanel = wireColoringPageRegionTestPanel({
   fillStyleSelect: cpFillStyle,
   gradientDirectionSelect: cpGradientDirection,
   gradientScopeSelect: cpGradientScope,
+  patternSizeInput: cpPatternSize,
+  patternSpacingInput: cpPatternSpacing,
+  patternAngleInput: cpPatternAngle,
+  patternOpacityInput: cpPatternOpacity,
+  patternImageInput: cpPatternImage,
+  patternImageStatusEl: cpPatternImageStatus,
   alphaInput: cpAlpha,
   darkInput: cpDark,
   dilationInput: cpDilation,

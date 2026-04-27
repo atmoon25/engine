@@ -402,21 +402,191 @@ notice.
 The "Coloring Page Region Test" panel exposes:
 
 - **Color A** / **Color B** pickers.
-- **Fill Style**: Solid, Linear gradient, Radial gradient, Rainbow.
+- **Fill Style**: Solid, Linear gradient, Radial gradient, Rainbow,
+  Dots, Stripes, Checker, Stars, Paper grain, Image texture.
 - **Direction** (linear / rainbow): vertical, horizontal, diagonal.
-- **Scope**: Region bounds (default — gradient fits inside the tapped
-  region's bounding box) or Whole document (continuous across all
-  regions).
+- **Scope**: Region bounds (default — gradient / pattern fits inside
+  the tapped region's bounding box) or Whole document (continuous
+  across all regions).
+- **Pattern size / spacing / angle / opacity** (procedural patterns).
+- **Texture image upload** (image-pattern): host-side decode → RGBA8
+  → `engine.registerPaintImage`. The registered id is referenced
+  from an `image-pattern` PaintSource on every subsequent fill.
 
 This works in both fill modes:
 
-- **Expanded mask / no-halo fill**: gradient extends under the black
-  outline so paint tucks against the line — no white halo.
-- **Strict region fill**: gradient is clamped to the exact region
-  pixels; the outline is preserved.
+- **Expanded mask / no-halo fill**: gradient or pattern extends under
+  the black outline so paint tucks against the line — no white halo.
+- **Strict region fill**: gradient or pattern is clamped to the exact
+  region pixels; the outline is preserved.
 
 Strokes (brush-inside-region) still use solid color from Color A — this
-PR did not add brush gradient dynamics; that is a separate feature.
+PR did not add brush gradient or pattern dynamics; that is a separate
+feature.
+
+## Pattern and image paint sources
+
+Beyond solid + gradient, `PaintSource` accepts two more variants:
+
+```ts
+type PaintSource =
+  | …
+  | { kind: 'procedural-pattern';
+      pattern: 'dots' | 'stripes' | 'checker' | 'stars' | 'paper-grain';
+      foreground: ColorRGBA;
+      background?: ColorRGBA;
+      size?: number; spacing?: number; angle?: number;
+      opacity?: number;
+      transform?: PaintTransform;
+      repeat?: 'repeat' | 'mirror' | 'clamp' }
+  | { kind: 'image-pattern';
+      imageId: PaintImageAssetId;
+      opacity?: number;
+      tint?: ColorRGBA;
+      colorMode?: 'replace';
+      transform?: PaintTransform;
+      repeat?: 'repeat' | 'mirror' | 'clamp' }
+```
+
+`PaintTransform`:
+
+```ts
+type PaintTransform = {
+  translateX?: number; translateY?: number;
+  scaleX?: number; scaleY?: number;
+  rotation?: number;  // radians
+}
+```
+
+Defaults applied at resolve time:
+
+- `repeat = 'repeat'` (gradients default to `'clamp'`; patterns
+  naturally tile, so the default flips).
+- `colorMode = 'replace'`.
+- `opacity = 1`.
+- `transform` = identity.
+- `background = null` (transparent) for procedural patterns when
+  omitted.
+- Procedural `size` defaults differ by pattern (4 for dots / stars,
+  8 for stripes / checker), `spacing = 16`, `angle = 0`.
+
+### Paint image asset registry
+
+Image-pattern sources do not carry pixel buffers inline. Instead the
+engine exposes a small registry:
+
+```ts
+engine.registerPaintImage({ source: { kind: 'rgba8', width, height, data }, name? })
+  → EngineResult<{ imageId }>
+engine.releasePaintImage(imageId)
+engine.getPaintImageInfo(imageId)
+engine.listPaintImages()
+engine.getPaintImage(imageId)  // defensive copy of `data`
+```
+
+Validation: `width` / `height` must be finite positive integers;
+`data.length === width * height * 4`. The registry copies `data` on
+register so caller mutation does not bleed through.
+
+**Lifecycle**: paint images are runtime-only in v1. The registry is
+cleared every time the active document changes (create / close /
+importRich) and on `engine.dispose`. Hosts re-register on document
+load. This mirrors the mask-asset and region-map lifecycles
+documented in `docs/constraints.md` and `docs/region-maps.md`.
+
+### Coordinate flow
+
+Document point → inverse paint transform → pattern-local coordinate
+→ wrap with `repeat` → sample pattern / image → apply opacity / tint.
+
+The transform composition order is **scale → rotate → translate**;
+the sampler inverts that on the way back. Rotation is in **radians**.
+
+`scaleX`, `scaleY` cannot be zero (or near zero — there's a 1e-6
+epsilon). Tiny / NaN values reject with `invalid_argument`.
+
+### Repeat modes
+
+- `repeat` (default): sawtooth wrap, `i mod size`.
+- `mirror`: ping-pong over `2 * size`.
+- `clamp`: hold the edge pixel for out-of-range inputs.
+
+Procedural cells use the same wrapping for the local cell coordinate;
+patterns therefore look continuous across tile boundaries with
+`repeat`, mirrored with `mirror`, and snapped at the cell edge with
+`clamp`.
+
+### Procedural patterns
+
+| Pattern        | `size` is …                    | `spacing` is …                   |
+| -------------- | ------------------------------ | -------------------------------- |
+| `dots`         | dot **radius** (px)            | tile period (px) — one dot/tile  |
+| `stripes`      | filled stripe width (px)       | stripe period (px)               |
+| `checker`      | square **edge** length (px)    | (ignored — uses `size`)          |
+| `stars`        | star arm half-size (px)        | tile period (px) — one star/tile |
+| `paper-grain`  | (ignored — per-pixel noise)    | (ignored)                        |
+
+`paper-grain` uses a deterministic 2D hash of the floored local
+coordinates; the same point always yields the same noise byte, so
+the grain survives undo / redo / re-fill byte-identically.
+
+### Image sampling
+
+v1 samples textures with **nearest-neighbor** lookup. Pixel-art
+textures stay crisp; antialiasing surprises don't appear at fill
+boundaries; output is byte-identical across runs. Bilinear filtering
+is intentionally deferred.
+
+### Color mode + tint
+
+`colorMode = 'replace'` (the only v1 mode):
+
+- The sampled image color is used directly.
+- If `tint` is set, the sampled RGBA is **multiplied** by the tint
+  RGBA. This is sufficient for the common "tint a grayscale texture"
+  use case.
+- `colorMode = 'tint'` is reserved for a future PR and rejects with
+  `invalid_argument` so callers don't silently get `replace`
+  semantics.
+
+### Opacity
+
+`opacity` is a final alpha multiplier applied after color mode and
+tint. Procedural patterns also clamp the result to `[0, 1]` so a
+caller passing `foreground.a = 1` and `opacity = 0.5` reliably
+produces half-alpha pixels.
+
+For procedural patterns, an omitted `background` collapses to
+**transparent black** (`{0, 0, 0, 0}`) so dots / stripes / checker
+have see-through gaps. Pass an explicit `background` for an opaque
+two-color pattern.
+
+### Masks, constraints, history, budget — same as solid / gradient
+
+Pattern and image-pattern fills behave **exactly like gradient fills**
+with respect to:
+
+- `FillConstraint` masks (mask-inline, mask-ref, alpha-lock, regions).
+- Locked layers and active-stroke blocking (`blocked`).
+- `maxPixels` budget enforcement (no partial commits — the working
+  copy is discarded if the budget is exceeded).
+- History — a single `paint_raster_tile_delta` entry per fill, with
+  BEFORE/AFTER tiles. Sampling is deterministic, so undo / redo
+  restores byte-identical pixels.
+- No-op suppression: the post-fill tile-equality check (for
+  `fillAtPoint`) and per-pixel identity-skip (for `fillRegion`)
+  apply equally to pattern fills. Re-applying the same pattern
+  produces no second history entry.
+
+No blend modes are added in this PR — sampled colors are written
+straight to RGBA8 via the existing `sampledColorToBytes` path.
+
+### Runtime enum validation
+
+Every enum (`pattern`, `repeat`, `colorMode`) is validated at
+runtime, not just at the type level. Plain JS / JSON callers that
+pass an unknown value get an `invalid_argument` result rather than
+a silent fallback. Same rationale as the gradient enums above.
 
 ## Known v1 limitations
 
