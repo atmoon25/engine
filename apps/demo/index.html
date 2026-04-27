@@ -40,18 +40,26 @@
       body > header.toolbar { grid-area: toolbar; }
       body > main,
       body > section#visual-tests,
-      body > section#eval { grid-area: content; }
+      body > section#eval,
+      body > section#coloring-page { grid-area: content; }
       body > footer.statusbar { grid-area: footer; }
 
-      /* Hide toolbar + canvas stage while on the tests / eval tabs, and vice versa. */
+      /* Hide toolbar + canvas stage while on the tests / eval / coloring-page tabs, and vice versa. */
       body.view-tests > header.toolbar { display: none; }
       body.view-tests > main { display: none; }
       body.view-tests > section#eval { display: none; }
+      body.view-tests > section#coloring-page { display: none; }
       body.view-canvas > section#visual-tests { display: none; }
       body.view-canvas > section#eval { display: none; }
+      body.view-canvas > section#coloring-page { display: none; }
       body.view-eval > header.toolbar { display: none; }
       body.view-eval > main { display: none; }
       body.view-eval > section#visual-tests { display: none; }
+      body.view-eval > section#coloring-page { display: none; }
+      body.view-coloring-page > header.toolbar { display: none; }
+      body.view-coloring-page > main { display: none; }
+      body.view-coloring-page > section#visual-tests { display: none; }
+      body.view-coloring-page > section#eval { display: none; }
 
       /* Brush Eval panel layout */
       section#eval {
@@ -912,6 +920,7 @@
       <button class="tab" id="tab-canvas" role="tab" aria-selected="true" data-view="canvas">Canvas</button>
       <button class="tab" id="tab-tests" role="tab" aria-selected="false" data-view="tests">Visual tests</button>
       <button class="tab" id="tab-eval" role="tab" aria-selected="false" data-view="eval">Brush Eval</button>
+      <button class="tab" id="tab-coloring-page" role="tab" aria-selected="false" data-view="coloring-page">Coloring Page</button>
     </nav>
 
     <header class="toolbar">
@@ -1065,6 +1074,74 @@
             <div id="eval-checks"></div>
           </div>
           <div id="eval-visual-review"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="coloring-page" role="tabpanel" aria-labelledby="tab-coloring-page">
+      <aside class="cp-sidebar">
+        <h2 style="margin:0;font-size:14px;color:var(--text);">Coloring Page Region Test</h2>
+        <div class="cp-hint">
+          Demo/test harness only. Uploaded line art is rendered unmodified on top.
+          The hidden fill mask is dilated under the outline so paint extends slightly
+          underneath — eliminating white halos without changing the black image.
+        </div>
+        <div class="cp-group">
+          <h3>Image</h3>
+          <input type="file" id="cp-file" accept="image/png,image/jpeg,image/webp" />
+          <button class="btn" id="cp-load-sample">Load Sample Coloring Page</button>
+          <button class="btn primary" id="cp-generate">Generate Regions</button>
+          <button class="btn" id="cp-clear">Clear</button>
+        </div>
+        <div class="cp-group">
+          <h3>Mode</h3>
+          <select id="cp-mode" aria-label="Interaction mode">
+            <option value="tap-fill" selected>Tap Fill</option>
+            <option value="brush">Brush Inside Selected Region</option>
+          </select>
+          <div class="cp-color">
+            <label for="cp-color">Color</label>
+            <input id="cp-color" type="color" value="#4f7cff" />
+          </div>
+        </div>
+        <div class="cp-group">
+          <h3>Thresholds</h3>
+          <div class="cp-row">
+            <label for="cp-alpha">Alpha</label>
+            <input id="cp-alpha" type="number" min="0" max="255" step="1" value="80" />
+          </div>
+          <div class="cp-row">
+            <label for="cp-dark">Dark</label>
+            <input id="cp-dark" type="number" min="0" max="255" step="1" value="180" />
+          </div>
+          <div class="cp-row">
+            <label for="cp-dilation">Dilation</label>
+            <input id="cp-dilation" type="number" min="0" max="16" step="1" value="2" />
+          </div>
+          <div class="cp-row">
+            <label for="cp-nearest">Nearest radius</label>
+            <input id="cp-nearest" type="number" min="0" max="64" step="1" value="20" />
+          </div>
+        </div>
+        <div class="cp-group">
+          <h3>Debug overlays</h3>
+          <div class="cp-toggles">
+            <label><input type="checkbox" id="cp-debug-region-map" /> Region map</label>
+            <label><input type="checkbox" id="cp-debug-selected-mask" /> Selected region mask</label>
+            <label><input type="checkbox" id="cp-debug-expanded-mask" /> Expanded mask</label>
+            <label><input type="checkbox" id="cp-debug-line-art" checked /> Line art overlay</label>
+          </div>
+        </div>
+        <div class="cp-stats" id="cp-stats">
+          <span class="cp-stat">No image loaded</span>
+        </div>
+        <div class="cp-status" id="cp-status">No image loaded.</div>
+      </aside>
+      <div class="cp-main">
+        <div class="cp-stage-wrap">
+          <canvas id="coloring-page-stage" width="240" height="180"></canvas>
+          <canvas id="coloring-page-debug" width="240" height="180"></canvas>
+          <canvas id="coloring-page-line-art" width="240" height="180"></canvas>
         </div>
       </div>
     </section>

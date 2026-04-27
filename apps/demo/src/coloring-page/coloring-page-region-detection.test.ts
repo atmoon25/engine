@@ -1,0 +1,148 @@
+import { describe, it, expect } from 'vitest'
+import {
+  COLORING_PAGE_REGION_DEFAULTS,
+  detectRegionsFromRGBA,
+} from './coloring-page-region-detection.js'
+
+const BLACK = [0, 0, 0, 255] as const
+const WHITE = [255, 255, 255, 255] as const
+
+/**
+ * Helper: build an RGBA8 buffer from a string-art grid where each
+ * character is one pixel. `B` = black (line), `W` = white (colorable).
+ * Whitespace between rows is stripped.
+ */
+const grid = (rows: readonly string[]): {
+  rgba: Uint8Array; width: number; height: number;
+} => {
+  const cleaned = rows.map(r => r.replace(/\s+/g, ''))
+  const width = cleaned[0]!.length
+  const height = cleaned.length
+  const rgba = new Uint8Array(width * height * 4)
+  for (let y = 0; y < height; y++) {
+    const row = cleaned[y]!
+    for (let x = 0; x < width; x++) {
+      const c = row[x]!
+      const px = (y * width + x) * 4
+      const color = c === 'B' ? BLACK : WHITE
+      rgba[px] = color[0]
+      rgba[px + 1] = color[1]
+      rgba[px + 2] = color[2]
+      rgba[px + 3] = color[3]
+    }
+  }
+  return { rgba, width, height }
+}
+
+describe('detectRegionsFromRGBA', () => {
+  it('separates connected colorable regions and treats line pixels as 0', () => {
+    // 5x6 fixture: a 2x2 white block, a black-line frame around it,
+    // and a separate single white pixel two pixels away. The gap is
+    // wide enough that 8-way connectivity does not merge them.
+    //   B B B B B B
+    //   B W W B B B
+    //   B W W B B B
+    //   B B B B B B
+    //   B B B B W B
+    //   B B B B B B
+    const { rgba, width, height } = grid([
+      'BBBBBB',
+      'BWWBBB',
+      'BWWBBB',
+      'BBBBBB',
+      'BBBBWB',
+      'BBBBBB',
+    ])
+    const result = detectRegionsFromRGBA(rgba, width, height)
+    expect(result.imageWidth).toBe(6)
+    expect(result.imageHeight).toBe(6)
+    expect(result.regionCount).toBe(2)
+    // Region map: 2x2 white block in the upper-left = region 1.
+    expect(result.regionMapData[1 * 6 + 1]).toBe(1)
+    expect(result.regionMapData[1 * 6 + 2]).toBe(1)
+    expect(result.regionMapData[2 * 6 + 1]).toBe(1)
+    expect(result.regionMapData[2 * 6 + 2]).toBe(1)
+    // Single white pixel in row 4 = region 2.
+    expect(result.regionMapData[4 * 6 + 4]).toBe(2)
+    // Frame is region 0.
+    expect(result.regionMapData[0 * 6 + 0]).toBe(0)
+    expect(result.regionMapData[5 * 6 + 5]).toBe(0)
+    // lineMask: 1 wherever it's a black pixel.
+    expect(result.lineMask[0 * 6 + 0]).toBe(1)
+    expect(result.lineMask[1 * 6 + 1]).toBe(0)
+  })
+
+  it('region ids start at 1 (0 reserved for REGION_NONE)', () => {
+    const { rgba, width, height } = grid([
+      'BBBB',
+      'BWWB',
+      'BBBB',
+    ])
+    const result = detectRegionsFromRGBA(rgba, width, height)
+    expect(result.regionCount).toBe(1)
+    // Every colorable pixel must have id >= 1.
+    for (let i = 0; i < result.regionMapData.length; i++) {
+      if (result.lineMask[i] === 0) {
+        expect(result.regionMapData[i]).toBeGreaterThanOrEqual(1)
+      } else {
+        expect(result.regionMapData[i]).toBe(0)
+      }
+    }
+    // regionBounds includes only positive ids.
+    expect(result.regionBounds.every(b => b.regionId >= 1)).toBe(true)
+  })
+
+  it('default eight-way connectivity merges diagonal neighbors', () => {
+    // Two white pixels touching only at a diagonal corner. With
+    // eight-way they're one region; four-way would split them.
+    //   W B
+    //   B W
+    const { rgba, width, height } = grid([
+      'WB',
+      'BW',
+    ])
+    const eight = detectRegionsFromRGBA(rgba, width, height)
+    expect(eight.regionCount).toBe(1)
+    const four = detectRegionsFromRGBA(rgba, width, height, { connectivity: 'four-way' })
+    expect(four.regionCount).toBe(2)
+  })
+
+  it('computes per-region bounds correctly', () => {
+    const { rgba, width, height } = grid([
+      'BBBBBB',
+      'BWWBWB',
+      'BWWBWB',
+      'BBBBWB',
+      'BBBBBB',
+    ])
+    const result = detectRegionsFromRGBA(rgba, width, height)
+    expect(result.regionCount).toBe(2)
+    const r1 = result.regionBounds.find(b => b.regionId === 1)!
+    expect(r1.minX).toBe(1); expect(r1.maxX).toBe(2)
+    expect(r1.minY).toBe(1); expect(r1.maxY).toBe(2)
+    const r2 = result.regionBounds.find(b => b.regionId === 2)!
+    expect(r2.minX).toBe(4); expect(r2.maxX).toBe(4)
+    expect(r2.minY).toBe(1); expect(r2.maxY).toBe(3)
+  })
+
+  it('emits a fresh version stamp on every call', () => {
+    const a = detectRegionsFromRGBA(grid(['BWB']).rgba, 3, 1)
+    const b = detectRegionsFromRGBA(grid(['BWB']).rgba, 3, 1)
+    expect(a.version).not.toBe(b.version)
+  })
+
+  it('uses Drawtopia-derived defaults', () => {
+    expect(COLORING_PAGE_REGION_DEFAULTS.alphaThreshold).toBe(80)
+    expect(COLORING_PAGE_REGION_DEFAULTS.darkThreshold).toBe(180)
+    expect(COLORING_PAGE_REGION_DEFAULTS.maskDilationRadius).toBe(2)
+    expect(COLORING_PAGE_REGION_DEFAULTS.nearestRegionMaxRadius).toBe(20)
+    expect(COLORING_PAGE_REGION_DEFAULTS.maxCachedMasks).toBe(8)
+    expect(COLORING_PAGE_REGION_DEFAULTS.imageSmoothingEnabled).toBe(false)
+    expect(COLORING_PAGE_REGION_DEFAULTS.connectivity).toBe('eight-way')
+  })
+
+  it('rejects ill-formed inputs', () => {
+    expect(() => detectRegionsFromRGBA(new Uint8Array(0), 0, 0)).toThrow()
+    expect(() => detectRegionsFromRGBA(new Uint8Array(3), 1, 1)).toThrow()
+  })
+})
