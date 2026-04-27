@@ -227,29 +227,32 @@ export const FILL_PRESET_GENERAL: FillTuning = Object.freeze({
 export const FILL_PRESET_SKETCHY_LINE: FillTuning = Object.freeze({
   tolerance: DEFAULT_FILL_TOLERANCE,
   connectivity: DEFAULT_FILL_CONNECTIVITY,
-  gapClosing: { passes: 1, darkThreshold: 160, darkNeighbors: 4 },
+  gapClosing: { passes: 2, darkThreshold: 176, darkNeighbors: 4 },
   edgeExpansion: { passes: 2, tolerance: 112 },
-  speckleCleanup: { passes: 1, tolerance: 160, filledNeighbors: 5 },
+  speckleCleanup: { passes: 2, tolerance: 176, filledNeighbors: 5 },
 })
 
 /**
- * Maximum-cleanup mode — three closure passes with a relaxed dark
- * neighbor count, four speckle passes with a wide tolerance.
+ * Maximum-cleanup mode — every polish dial pushed to or near its
+ * documented cap. Designed as the most aggressive sane setting; the
+ * pre-pass effectively dilates the line zone by a full pixel, polish
+ * passes run to the cap, and the speckle tolerance is wide enough to
+ * absorb anything that isn't pure ink.
  *
- * - Safety: lowest. May eat tiny details like 1-pixel ornaments,
- *   stipple, or letterforms. Test visually before shipping behind a
- *   user-visible bucket button.
- * - Visual quality: best gap-free finish on rough / sketchy line
- *   work.
- * - Use for: dev / experimental mode, opt-in "magic" bucket. Not
- *   recommended as the default.
+ * - Safety: lowest. WILL eat tiny details — 1-pixel ornaments, stipple,
+ *   letterforms, fine ribbons of pen pressure. Test visually before
+ *   shipping behind a user-visible bucket button.
+ * - Visual quality: best gap-free finish on rough / sketchy line work.
+ *   No surviving specks, no halo, gaps up to ~3 px wide get closed.
+ * - Use for: dev / experimental "magic" bucket; hidden behind a
+ *   power-user toggle. Not recommended as a default.
  */
 export const FILL_PRESET_AGGRESSIVE_GAP_CLOSE: FillTuning = Object.freeze({
   tolerance: DEFAULT_FILL_TOLERANCE,
   connectivity: DEFAULT_FILL_CONNECTIVITY,
-  gapClosing: { passes: 3, darkThreshold: 192, darkNeighbors: 2 },
-  edgeExpansion: { passes: 2, tolerance: 128 },
-  speckleCleanup: { passes: 4, tolerance: 200, filledNeighbors: 3 },
+  gapClosing: { passes: 4, darkThreshold: 224, darkNeighbors: 2 },
+  edgeExpansion: { passes: 4, tolerance: 160 },
+  speckleCleanup: { passes: 6, tolerance: 240, filledNeighbors: 2 },
 })
 
 /**

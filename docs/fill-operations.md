@@ -50,8 +50,18 @@ engine.fillAtPoint({
 | `FILL_PRESET_STRICT` | highest | leaves halos and gaps | precise pixel artwork, deterministic output |
 | `FILL_PRESET_GENERAL` | low leak risk | absorbs immediate AA halo | clean digital / vector-style line work |
 | `FILL_PRESET_SKETCHY_LINE` | moderate | flush, no halo, no specks for typical pencil strokes | hand-drawn artwork; default visible bucket mode |
-| `FILL_PRESET_AGGRESSIVE_GAP_CLOSE` | lowest — may eat tiny details | best gap-free finish | dev / opt-in "magic" bucket. Not recommended as a user default |
+| `FILL_PRESET_AGGRESSIVE_GAP_CLOSE` | lowest — WILL eat tiny details (1-px ornaments, stipple, letterforms) | best gap-free finish on rough / sketchy line work; closes gaps up to ~3 px wide | dev / opt-in "magic" bucket. Not recommended as a user default |
 | `FILL_PRESET_COLORING_PAGE` | very high | snug fill inside printed line art | coloring-page hosts |
+
+Aggressiveness spectrum (passes / tolerances at a glance):
+
+| | Closure passes | Closure threshold | Closure /8 | Edge passes | Edge tol | Speckle passes | Speckle tol | Speckle /8 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| STRICT | 0 | – | – | 0 | – | 0 | – | – |
+| GENERAL | 0 | – | – | 1 | 96 | 0 | – | – |
+| SKETCHY | 2 | 176 | 4 | 2 | 112 | 2 | 176 | 5 |
+| AGGRESSIVE | 4 | 224 | 2 | 4 | 160 | 6 | 240 | 2 |
+| COLORING | 0 | – | – | 1 | 80 | 0 | – | – |
 
 Each preset is a frozen `FillTuning` object; hosts override individual
 fields after the spread when they need to.
