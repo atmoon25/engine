@@ -68,8 +68,11 @@ raster constraints.
 
 | File | Purpose |
 | ---- | ------- |
-| `apps/demo/src/coloring-page/coloring-page-region-detection.ts` | Pure RGBA → region map (CCL via union-find) |
-| `apps/demo/src/coloring-page/coloring-page-region-preprocessor.ts` | Browser-side image decode + sample-page generator |
+| `apps/demo/src/coloring-page/coloring-page-region-detection.ts` | Pure RGBA → region map (CCL via union-find), with optional progress/cancellation hooks |
+| `apps/demo/src/coloring-page/coloring-page-region-preprocessor.ts` | Browser-side image decode + sample-page generator; routes detection through the worker by default |
+| `apps/demo/src/coloring-page/coloring-page-region-worker.ts` | Web Worker entry point — runs detection off the main thread |
+| `apps/demo/src/coloring-page/coloring-page-region-worker-client.ts` | Main-thread client that owns the worker, transfers buffers, and exposes a Promise-based API |
+| `apps/demo/src/coloring-page/coloring-page-worker-protocol.ts` | Tagged-union message types shared by the worker and the client |
 | `apps/demo/src/coloring-page/coloring-page-mask.ts` | Boundary-aware dilation, nearest-region search, representative pixel |
 | `apps/demo/src/coloring-page/coloring-page-cache.ts` | Bounded LRU cache for expanded masks |
 | `apps/demo/src/ui/coloring-page-region-test.ts` | Panel wiring (isolated engine, tap-to-fill, debug overlays) |
@@ -296,6 +299,97 @@ ceiling.
 
 ---
 
+## Workerized preprocessing
+
+`preprocessColoringPageImage` is async. By default the connected-component
+labeling step runs in a Web Worker so the main thread stays
+responsive on large or complex coloring pages; the same call still
+resolves to the same `ColoringPageRegionData` shape it always did.
+
+```
+main thread                                worker thread
+-----------                                -------------
+decode image → RGBA8 bytes  --transfer-->
+                                            classify pixels
+                                            union neighbors  → progress
+                                            assign region ids
+              <--transfer (regionMapData,
+                            lineMask)---
+register region map, build line-art overlay
+```
+
+What runs where in v1:
+
+- **Image decode + canvas readback** still happen on the main thread.
+  The output `Uint8Array` is then transferred into the worker, so we
+  never copy the per-pixel RGBA bytes a second time.
+- **Region detection** (`detectRegionsFromRGBA`) runs entirely inside
+  the worker. The function accepts optional `DetectionRuntimeHooks`
+  so the worker can poll `isCancelled` once per scanline and emit
+  throttled `progress` messages.
+- **Result** — the `regionMapData` `Uint16Array` and the `lineMask`
+  `Uint8Array` are transferred back to the main thread instead of
+  copied. `regionBounds` is small enough to ride through structured
+  clone unchanged.
+- **Expanded masks** are still generated lazily, on demand, on the
+  main thread when the user actually taps a region. The worker
+  doesn't allocate a mask per region.
+
+Cancellation contract:
+
+- Each preprocess call accepts an `AbortSignal`. Aborting it does
+  three things, in order:
+  1. Posts a best-effort `cancel` message to the worker. The worker
+     can only act on this *before* the synchronous detection loop
+     starts (or after it finishes); during the loop the worker's
+     event queue is blocked and the message goes unread. The
+     `cancel` protocol message therefore exists for forward
+     compatibility (and to handle the small startup race) but is
+     **not** the primary cancellation mechanism.
+  2. Rejects the pending promise with `AbortError`.
+  3. **Terminates the worker** and drops the reference, so the
+     synchronous CPU loop is killed mid-flight and the next
+     preprocess call spins a fresh worker. This is what makes
+     cancellation actually free up the CPU.
+- The UI panels (`coloring-page-region-test.ts`,
+  `coloring-page-mode.ts`) hold an `AbortController` per load.
+  Uploading another image, clicking Generate again, clicking Clear,
+  exiting the mode, or disposing the panel all abort the in-flight
+  job before starting (or finishing) anything.
+- Late results from a superseded request are dropped on the main
+  thread via a `loadSeq` guard, and the worker that produced them
+  has already been terminated, so its message listener is gone.
+- The main coloring-page mode keeps the host's existing document
+  intact until preprocessing **succeeds**. A cancelled or failed
+  preprocess never closes the open document.
+- The synchronous fallback path checks `AbortSignal` at decode and
+  via the `isCancelled` hook around each scanline, but it cannot be
+  truly preempted while the loop is running on the main thread —
+  that's the inherent tradeoff of running detection inline. Hosts
+  that need true cancellation must keep the worker available.
+
+Progress display:
+
+- The synthetic `decode` phase fires once before the worker starts.
+- The worker emits `classify`, `union`, and `assign` phases at most
+  ~30 Hz so the postMessage queue stays quiet on small images.
+- Both UI surfaces format progress through `formatPreprocessProgress`,
+  which yields strings like `Classifying pixels… 42%` /
+  `Connecting regions… 75%` / `Assigning region ids… 90%` /
+  `Loaded 1200×900 · 37 regions · 84.2 ms`.
+
+Fallback:
+
+- If `new Worker(...)` throws (locked-down browsers, jsdom test
+  envs, certain `file://` setups), the client logs a single warning
+  and routes detection through the in-process synchronous path. The
+  resulting `ColoringPageRegionData` is byte-for-byte identical to
+  the worker path. `useWorker: false` forces the same path
+  explicitly — useful for tests and for debugging the algorithm.
+- The synchronous path still observes `AbortSignal` at decode and
+  via the cancellation hook inside detection, so callers see the
+  same `AbortError` semantics regardless of which path runs.
+
 ## Performance guardrails
 
 - Connected-component labeling is iterative union-find with path
@@ -344,13 +438,13 @@ pnpm --filter @drawtopia/engine-demo run test
 
 ## Known limitations
 
-- **Preprocessing is synchronous on the main thread.** Backlog: move
-  the CCL pipeline into a Web Worker before any production use. The
-  `detectRegionsFromRGBA` surface is designed so a worker hop only
-  has to package typed-array buffers (the input RGBA buffer + the
-  output `regionMapData` / `lineMask`). Hosts should also show a
-  loading state for very large images even after that move, because
-  decoding + preprocessing can take seconds on weak devices.
+- **Image decode / canvas readback still happens on the main
+  thread.** The CCL pipeline now runs in a Web Worker, but the
+  initial RGBA8 readback from the decoded image is still a
+  main-thread operation. Moving that to `createImageBitmap` /
+  `OffscreenCanvas` so the worker owns the decode end-to-end is
+  next-up follow-up work — the protocol is already shaped to accept
+  a transferred buffer, so the change is local to the client.
 - **Loading a coloring page on the Canvas tab replaces the current
   demo document.** The Coloring Page mode closes whatever document
   is open and creates a fresh `paint_raster` document sized to the
@@ -389,7 +483,8 @@ pnpm --filter @drawtopia/engine-demo run test
   export/import yet.
 - No automatic cleanup or merge UI for "bad" regions produced by
   noisy line art. Hosts can post-process `regionMapData` themselves
-  if they want to merge tiny regions before registering.
+  if they want to merge tiny regions before registering. Region
+  cleanup / merge tooling remains future work.
 - Complex pages can still produce many tiny regions if the line art
   has speckle. This is expected; the test harness exposes the alpha
   and dark thresholds so the user can re-preprocess with stricter

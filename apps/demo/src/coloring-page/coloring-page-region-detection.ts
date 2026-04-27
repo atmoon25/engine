@@ -13,9 +13,9 @@
  *   - typed arrays only, no per-pixel object allocation
  *   - no recursive flood fill — iterative union-find with rank compression
  *
- * Future work: move the heavy loop into a Web Worker. The function
- * surface is designed so the worker can pass typed arrays via transfer
- * lists with no reshaping.
+ * The detection function accepts optional runtime hooks so a Web Worker
+ * host can throttle progress reports and cooperatively cancel the work.
+ * Hooks default to no-ops; the synchronous test path is unaffected.
  */
 
 export type RegionConnectivity = 'four-way' | 'eight-way'
@@ -62,6 +62,51 @@ export type DetectionOptions = {
   readonly connectivity?: RegionConnectivity
 }
 
+export type DetectionPhase = 'classify' | 'union' | 'assign'
+
+export type DetectionProgress = {
+  readonly phase: DetectionPhase
+  readonly completed: number
+  readonly total: number
+}
+
+/**
+ * Optional runtime hooks the worker (or other long-running host) can
+ * pass into {@link detectRegionsFromRGBA} to receive coarse phase
+ * progress and cooperatively cancel mid-pass.
+ *
+ * Both hooks are optional and default to no-ops; passing `undefined`
+ * (or no hooks at all) preserves the historical synchronous behavior.
+ */
+export type DetectionRuntimeHooks = {
+  /**
+   * Polled at coarse-grained checkpoints (roughly once per row in
+   * each pass). When it returns `true` the detection function throws
+   * {@link RegionDetectionCancelledError} promptly.
+   */
+  readonly isCancelled?: () => boolean
+  /**
+   * Called at coarse-grained checkpoints with cumulative progress
+   * for the current pass. Hosts are expected to throttle this
+   * themselves (e.g. emit at most one worker message per ~33ms);
+   * the detection function does not throttle on the host's behalf
+   * because that would require a clock dependency in pure code.
+   */
+  readonly onProgress?: (progress: DetectionProgress) => void
+}
+
+/**
+ * Thrown by {@link detectRegionsFromRGBA} when an `isCancelled` hook
+ * returns `true`. Hosts can match this name to convert the throw
+ * into a `cancelled` worker message without surfacing it as an error.
+ */
+export class RegionDetectionCancelledError extends Error {
+  override readonly name = 'RegionDetectionCancelledError'
+  constructor(message = 'Region detection cancelled') {
+    super(message)
+  }
+}
+
 /**
  * Drawtopia-derived defaults. See `docs/coloring-page-region-demo.md` for
  * the rationale behind each number.
@@ -95,6 +140,7 @@ export const detectRegionsFromRGBA = (
   width: number,
   height: number,
   options?: DetectionOptions,
+  hooks?: DetectionRuntimeHooks,
 ): ColoringPageRegionData => {
   if (!Number.isFinite(width) || !Number.isFinite(height) ||
       width <= 0 || height <= 0 ||
@@ -110,6 +156,18 @@ export const detectRegionsFromRGBA = (
   const darkThreshold = options?.darkThreshold ?? COLORING_PAGE_REGION_DEFAULTS.darkThreshold
   const connectivity = options?.connectivity ?? COLORING_PAGE_REGION_DEFAULTS.connectivity
   const eightWay = connectivity === 'eight-way'
+  const isCancelled = hooks?.isCancelled
+  const onProgress = hooks?.onProgress
+  // Checkpoint cadence: poll cancellation / emit progress no more than
+  // once per scanline. For tiny test buffers this still fires a couple
+  // of times so the cancellation path is exercisable; for production
+  // images it keeps overhead negligible (~one branch per row).
+  const checkpoint = (phase: DetectionPhase, completed: number): void => {
+    if (isCancelled && isCancelled()) {
+      throw new RegionDetectionCancelledError()
+    }
+    if (onProgress) onProgress({ phase, completed, total })
+  }
 
   // Pass 1: classify line vs colorable. Line pixels are sentinels in
   // the union-find with parent = -1.
@@ -117,21 +175,26 @@ export const detectRegionsFromRGBA = (
   // Int32Array supports the -1 sentinel for line pixels and is dense /
   // typed for fast iteration. parent[i] === -1 means "line / no region".
   const parent = new Int32Array(total)
-  for (let i = 0; i < total; i++) {
-    const px = i * 4
-    const alpha = rgba[px + 3]!
-    const r = rgba[px]!
-    const g = rgba[px + 1]!
-    const b = rgba[px + 2]!
-    // Rec. 709 luminance weights, rounded for integer comparison.
-    const lum = Math.round(r * 0.2126 + g * 0.7152 + b * 0.0722)
-    const isLine = alpha >= alphaThreshold && lum <= darkThreshold
-    if (isLine) {
-      lineMask[i] = 1
-      parent[i] = -1
-    } else {
-      parent[i] = i
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * width
+    for (let x = 0; x < width; x++) {
+      const i = rowStart + x
+      const px = i * 4
+      const alpha = rgba[px + 3]!
+      const r = rgba[px]!
+      const g = rgba[px + 1]!
+      const b = rgba[px + 2]!
+      // Rec. 709 luminance weights, rounded for integer comparison.
+      const lum = Math.round(r * 0.2126 + g * 0.7152 + b * 0.0722)
+      const isLine = alpha >= alphaThreshold && lum <= darkThreshold
+      if (isLine) {
+        lineMask[i] = 1
+        parent[i] = -1
+      } else {
+        parent[i] = i
+      }
     }
+    checkpoint('classify', rowStart + width)
   }
 
   // Pass 2: union pass. Look only at already-processed neighbors
@@ -140,8 +203,9 @@ export const detectRegionsFromRGBA = (
   // these matter for tight pinch points where a 4-way sweep would
   // split a single region.
   for (let y = 0; y < height; y++) {
+    const rowStart = y * width
     for (let x = 0; x < width; x++) {
-      const i = y * width + x
+      const i = rowStart + x
       if (parent[i] === -1) continue
       // Left neighbor.
       if (x > 0) tryUnion(parent, i, i - 1)
@@ -154,6 +218,7 @@ export const detectRegionsFromRGBA = (
         if (x < width - 1 && y > 0) tryUnion(parent, i, i - width + 1)
       }
     }
+    checkpoint('union', rowStart + width)
   }
 
   // Pass 3: assign sequential region ids 1..N to the surviving roots.
@@ -167,24 +232,27 @@ export const detectRegionsFromRGBA = (
   // Map<number, RegionBoundsRecord> would also work but allocates per
   // region; we prefer a single buffer.
   const boundsBuffer: number[] = []
-  for (let i = 0; i < total; i++) {
-    if (parent[i] === -1) continue
-    const root = find(parent, i)
-    let id = rootToId.get(root)
-    if (id === undefined) {
-      id = nextId++
-      regionCount++
-      rootToId.set(root, id)
-      boundsBuffer.push(width, height, -1, -1)
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * width
+    for (let x = 0; x < width; x++) {
+      const i = rowStart + x
+      if (parent[i] === -1) continue
+      const root = find(parent, i)
+      let id = rootToId.get(root)
+      if (id === undefined) {
+        id = nextId++
+        regionCount++
+        rootToId.set(root, id)
+        boundsBuffer.push(width, height, -1, -1)
+      }
+      regionMapData[i] = id
+      const baseIdx = (id - 1) * 4
+      if (x < boundsBuffer[baseIdx]!) boundsBuffer[baseIdx] = x
+      if (y < boundsBuffer[baseIdx + 1]!) boundsBuffer[baseIdx + 1] = y
+      if (x > boundsBuffer[baseIdx + 2]!) boundsBuffer[baseIdx + 2] = x
+      if (y > boundsBuffer[baseIdx + 3]!) boundsBuffer[baseIdx + 3] = y
     }
-    regionMapData[i] = id
-    const baseIdx = (id - 1) * 4
-    const x = i % width
-    const y = (i - x) / width
-    if (x < boundsBuffer[baseIdx]!) boundsBuffer[baseIdx] = x
-    if (y < boundsBuffer[baseIdx + 1]!) boundsBuffer[baseIdx + 1] = y
-    if (x > boundsBuffer[baseIdx + 2]!) boundsBuffer[baseIdx + 2] = x
-    if (y > boundsBuffer[baseIdx + 3]!) boundsBuffer[baseIdx + 3] = y
+    checkpoint('assign', rowStart + width)
   }
 
   const regionBounds: RegionBoundsRecord[] = []

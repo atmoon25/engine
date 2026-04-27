@@ -34,6 +34,9 @@ import {
   type ColoringPageImageInput,
 } from '../coloring-page/coloring-page-region-preprocessor.js'
 import {
+  formatPreprocessProgress,
+} from '../coloring-page/coloring-page-region-worker-client.js'
+import {
   buildExpandedRegionMask,
   findNearestRegion,
   findRepresentativePixelInRegion,
@@ -144,10 +147,30 @@ export const wireColoringPageRegionTestPanel = (
   // selection + dilation. When this differs, we re-register.
   let lastAppliedRegionId = 0
   let lastAppliedDilation = -1
+  // Tracks the in-flight preprocessing job. A new upload / sample /
+  // generate click aborts the previous one before starting another.
+  let preprocessAbort: AbortController | null = null
+  // Monotonic load id so a late-resolving result from a job that has
+  // already been superseded never overwrites the live state.
+  let loadSeq = 0
+  // While preprocessing, we visually disable the load buttons to make
+  // the "you can't start another job mid-flight" rule obvious. The
+  // abort path supports overlapping jobs in principle, but the panel
+  // UX is clearer with a hard lock.
+  let preprocessBusy = false
   const cleanups: Array<() => void> = []
 
   const setStatus = (msg: string): void => {
     deps.statusEl.textContent = msg
+  }
+
+  const setControlsBusy = (busy: boolean): void => {
+    preprocessBusy = busy
+    deps.fileInput.disabled = busy
+    deps.sampleButton.disabled = busy
+    deps.generateButton.disabled = busy
+    // Clear stays enabled even during preprocess so the user has an
+    // explicit "give up" affordance besides waiting.
   }
 
   const tearDownEngine = (): void => {
@@ -281,7 +304,14 @@ export const wireColoringPageRegionTestPanel = (
   }
 
   const loadFromImage = async (image: ColoringPageImageInput): Promise<void> => {
-    setStatus('Preprocessing…')
+    // Cancel any in-flight preprocess from a previous upload / sample
+    // / generate click so we don't paint stale region data over the
+    // newly-loaded image.
+    preprocessAbort?.abort()
+    const seq = ++loadSeq
+    const abort = new AbortController()
+    preprocessAbort = abort
+
     const w = image instanceof HTMLImageElement
       ? (image.naturalWidth || image.width)
       : image.width
@@ -290,16 +320,49 @@ export const wireColoringPageRegionTestPanel = (
       : image.height
     if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
       setStatus('Image has invalid dimensions.')
+      if (seq === loadSeq) preprocessAbort = null
       return
     }
+    setControlsBusy(true)
+    setStatus('Decoding image…')
     const t0 = performance.now()
-    const regionData = await preprocessColoringPageImage({
-      image,
-      alphaThreshold: parseInt(deps.alphaInput.value, 10) || COLORING_PAGE_REGION_DEFAULTS.alphaThreshold,
-      darkThreshold: parseInt(deps.darkInput.value, 10) || COLORING_PAGE_REGION_DEFAULTS.darkThreshold,
-      connectivity: COLORING_PAGE_REGION_DEFAULTS.connectivity,
-    })
+    let regionData
+    try {
+      regionData = await preprocessColoringPageImage({
+        image,
+        alphaThreshold: parseInt(deps.alphaInput.value, 10) || COLORING_PAGE_REGION_DEFAULTS.alphaThreshold,
+        darkThreshold: parseInt(deps.darkInput.value, 10) || COLORING_PAGE_REGION_DEFAULTS.darkThreshold,
+        connectivity: COLORING_PAGE_REGION_DEFAULTS.connectivity,
+        signal: abort.signal,
+        onProgress: (p) => {
+          // Drop progress updates for superseded jobs so the status
+          // line never reflects a load the user has already replaced.
+          if (seq !== loadSeq) return
+          setStatus(formatPreprocessProgress(p))
+        },
+      })
+    } catch (error) {
+      if (seq !== loadSeq) return
+      preprocessAbort = null
+      setControlsBusy(false)
+      const isAbort = (error as { name?: string } | null)?.name === 'AbortError'
+        || abort.signal.aborted
+      if (isAbort) {
+        setStatus('Preprocessing cancelled')
+        return
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      setStatus(`Preprocessing failed: ${message}`)
+      console.warn('[coloring-page] preprocess failed', error)
+      return
+    }
     const preprocessTimeMs = performance.now() - t0
+
+    // A fresher request superseded us between the await and now —
+    // discard the result rather than racing it with the live job.
+    if (seq !== loadSeq || abort.signal.aborted) {
+      return
+    }
 
     if (loaded) tearDownEngine()
     cache.clear()
@@ -321,6 +384,8 @@ export const wireColoringPageRegionTestPanel = (
     if (!reg.ok) {
       setStatus(`Region map registration failed: ${reg.error.message}`)
       try { engineState.engine.dispose() } catch { /* contained */ }
+      preprocessAbort = null
+      setControlsBusy(false)
       return
     }
     // Build the alpha-keyed line art view once at load time. Drawing
@@ -337,6 +402,8 @@ export const wireColoringPageRegionTestPanel = (
     }
     setStatus(`Loaded ${w}×${h} · ${regionData.regionCount} regions · ${preprocessTimeMs.toFixed(1)} ms`)
     refresh()
+    preprocessAbort = null
+    setControlsBusy(false)
   }
 
   /**
@@ -653,12 +720,14 @@ export const wireColoringPageRegionTestPanel = (
   }
 
   const onSampleClick = (): void => {
+    if (preprocessBusy) return
     void loadFromImage(buildSampleColoringPageCanvas())
   }
 
   const onFileChange = (): void => {
     const file = deps.fileInput.files?.[0]
     if (!file) return
+    if (preprocessBusy) return
     const url = URL.createObjectURL(file)
     const img = new Image()
     img.onload = () => {
@@ -673,6 +742,7 @@ export const wireColoringPageRegionTestPanel = (
 
   const onGenerateClick = (): void => {
     if (!loaded) return
+    if (preprocessBusy) return
     void loadFromImage(loaded.image)
   }
 
@@ -681,7 +751,23 @@ export const wireColoringPageRegionTestPanel = (
   }
 
   const unloadPage = (): void => {
-    if (!loaded) return
+    // Cancel any in-flight preprocessing first so its result doesn't
+    // re-populate `loaded` immediately after we tear it down.
+    if (preprocessAbort) {
+      preprocessAbort.abort()
+      preprocessAbort = null
+    }
+    loadSeq++
+    setControlsBusy(false)
+    if (!loaded) {
+      setStatus('No image loaded.')
+      const ctx0 = deps.lineArtOverlay.getContext('2d')
+      if (ctx0) ctx0.clearRect(0, 0, deps.lineArtOverlay.width, deps.lineArtOverlay.height)
+      const dctx0 = deps.debugOverlay.getContext('2d')
+      if (dctx0) dctx0.clearRect(0, 0, deps.debugOverlay.width, deps.debugOverlay.height)
+      refreshStats()
+      return
+    }
     cache.clear()
     expandedMaskAssetId = null
     lastAppliedRegionId = 0
