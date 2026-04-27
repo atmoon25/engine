@@ -30,6 +30,15 @@ export type ColoringPageWorkerRequest =
         readonly connectivity: RegionConnectivity
       }
     }
+  /**
+   * Best-effort cancellation. The detection loop is synchronous, so
+   * the worker can only observe `cancel` messages between requests
+   * (or at the cooperative checkpoint inside detection). For real
+   * mid-loop cancellation the client terminates the worker outright.
+   * This message is kept so cancellation racing the start of a job
+   * still has a chance of being honored without a full teardown,
+   * and as a hook for future async-friendly variants of the loop.
+   */
   | {
       readonly type: 'cancel'
       readonly requestId: number

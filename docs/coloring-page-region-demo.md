@@ -337,23 +337,36 @@ What runs where in v1:
 
 Cancellation contract:
 
-- Each preprocess call accepts an `AbortSignal`. Aborting it sends
-  a `cancel` message to the worker; the detection loop checks
-  cancellation on its checkpoint and throws
-  `RegionDetectionCancelledError`, which the worker converts into a
-  `cancelled` reply. The main thread's promise rejects with
-  `AbortError`.
+- Each preprocess call accepts an `AbortSignal`. Aborting it does
+  three things, in order:
+  1. Posts a best-effort `cancel` message to the worker. The worker
+     can only act on this *before* the synchronous detection loop
+     starts (or after it finishes); during the loop the worker's
+     event queue is blocked and the message goes unread. The
+     `cancel` protocol message therefore exists for forward
+     compatibility (and to handle the small startup race) but is
+     **not** the primary cancellation mechanism.
+  2. Rejects the pending promise with `AbortError`.
+  3. **Terminates the worker** and drops the reference, so the
+     synchronous CPU loop is killed mid-flight and the next
+     preprocess call spins a fresh worker. This is what makes
+     cancellation actually free up the CPU.
 - The UI panels (`coloring-page-region-test.ts`,
   `coloring-page-mode.ts`) hold an `AbortController` per load.
   Uploading another image, clicking Generate again, clicking Clear,
   exiting the mode, or disposing the panel all abort the in-flight
   job before starting (or finishing) anything.
 - Late results from a superseded request are dropped on the main
-  thread via a `loadSeq` guard: a stale result never overwrites a
-  fresher one, even if the worker hadn't seen the cancel yet.
+  thread via a `loadSeq` guard, and the worker that produced them
+  has already been terminated, so its message listener is gone.
 - The main coloring-page mode keeps the host's existing document
   intact until preprocessing **succeeds**. A cancelled or failed
   preprocess never closes the open document.
+- The synchronous fallback path checks `AbortSignal` at decode and
+  via the `isCancelled` hook around each scanline, but it cannot be
+  truly preempted while the loop is running on the main thread —
+  that's the inherent tradeoff of running detection inline. Hosts
+  that need true cancellation must keep the worker available.
 
 Progress display:
 

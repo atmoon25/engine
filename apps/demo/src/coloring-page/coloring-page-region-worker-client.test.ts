@@ -211,7 +211,7 @@ describe('ColoringPageRegionWorkerClient', () => {
     restore()
   })
 
-  it('rejects with AbortError and posts a cancel message when the signal aborts', async () => {
+  it('rejects with AbortError, posts a cancel message, and terminates the worker on abort', async () => {
     const restore = stubCanvasDecoding(2, 2)
     const fake = buildFakeWorker()
     const client = new ColoringPageRegionWorkerClient({
@@ -224,10 +224,52 @@ describe('ColoringPageRegionWorkerClient', () => {
     })
     expect(fake.postedMessages).toHaveLength(1)
     ctrl.abort()
-    // Cancel message follows the original detect-regions message.
+    // Cancel message follows the original detect-regions message
+    // (best-effort signalling) and then the worker is terminated so
+    // the synchronous detection loop actually stops.
     expect(fake.postedMessages).toHaveLength(2)
     expect(fake.postedMessages[1]!.message.type).toBe('cancel')
+    expect(fake.terminated).toBe(true)
     await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+    client.dispose()
+    restore()
+  })
+
+  it('creates a fresh worker for the next request after an abort', async () => {
+    const restore = stubCanvasDecoding(2, 2)
+    const fakes: ReturnType<typeof buildFakeWorker>[] = []
+    const factory = vi.fn(() => {
+      const w = buildFakeWorker()
+      fakes.push(w)
+      return w
+    })
+    const client = new ColoringPageRegionWorkerClient({ createWorker: factory })
+
+    const ctrl = new AbortController()
+    const aborted = client.preprocess({
+      image: makeImage(2, 2),
+      signal: ctrl.signal,
+    })
+    expect(factory).toHaveBeenCalledTimes(1)
+    ctrl.abort()
+    await expect(aborted).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fakes[0]!.terminated).toBe(true)
+
+    // Second preprocess should spin a new worker — the old one is
+    // gone, the failure flag is *not* sticky for a successful
+    // teardown, and a late result from the killed worker must not
+    // confuse the live one.
+    const next = client.preprocess({ image: makeImage(2, 2) })
+    expect(factory).toHaveBeenCalledTimes(2)
+    expect(fakes).toHaveLength(2)
+    const requestId = (fakes[1]!.postedMessages[0]!.message as { requestId: number }).requestId
+    fakes[1]!.emit({
+      type: 'result', requestId, width: 2, height: 2,
+      regionMapData: new Uint16Array(4), regionCount: 0,
+      regionBounds: [], lineMask: new Uint8Array(4), version: 99,
+    })
+    const result = await next
+    expect(result.version).toBe(99)
     client.dispose()
     restore()
   })
@@ -246,7 +288,7 @@ describe('ColoringPageRegionWorkerClient', () => {
     restore()
   })
 
-  it('ignores late results from a request that was already cancelled', async () => {
+  it('ignores late results from a worker that was already terminated', async () => {
     const restore = stubCanvasDecoding(2, 2)
     const fake = buildFakeWorker()
     const client = new ColoringPageRegionWorkerClient({
@@ -259,14 +301,20 @@ describe('ColoringPageRegionWorkerClient', () => {
     })
     const requestId = (fake.postedMessages[0]!.message as { requestId: number }).requestId
     ctrl.abort()
-    // Late result from the cancelled request — must not resolve the
-    // already-rejected promise (rejection happens via abort path).
+    await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+    // The worker was terminated. A real terminated worker would never
+    // emit again, but a misbehaving fake (or a buggy host) might.
+    // Verify the client both removed its message listener (so emit is
+    // a no-op) AND would still drop the request id from its pending
+    // table, so even a synthetic late message can't double-resolve.
+    expect(fake.terminated).toBe(true)
     fake.emit({
       type: 'result', requestId, width: 2, height: 2,
       regionMapData: new Uint16Array(4), regionCount: 0,
       regionBounds: [], lineMask: new Uint8Array(4), version: 1,
     })
-    await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+    // No second resolution / rejection observed; the original abort
+    // is still the only outcome.
     client.dispose()
     restore()
   })

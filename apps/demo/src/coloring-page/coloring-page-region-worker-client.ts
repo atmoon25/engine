@@ -264,10 +264,25 @@ export class ColoringPageRegionWorkerClient {
         const pending = this.pending.get(id)
         if (!pending) return
         this.pending.delete(id)
+        if (pending.signal && pending.onAbort) {
+          try { pending.signal.removeEventListener('abort', pending.onAbort) } catch { /* contained */ }
+        }
+        // Best-effort cancel signal first. The worker can only act on
+        // it before the synchronous detection loop starts (or after
+        // it finishes); during the loop the worker's event queue is
+        // blocked and the message goes unread. The teardown below is
+        // what actually stops in-flight CPU work.
         try {
           worker.postMessage({ type: 'cancel', requestId: id } satisfies ColoringPageWorkerRequest)
         } catch { /* contained — worker may be terminating */ }
         pending.reject(makeAbortError())
+        // True cancellation: terminate the worker so the synchronous
+        // detection loop actually stops, then drop the reference so
+        // the next preprocess call spins a fresh worker. The v1
+        // protocol assumes one preprocess request in flight at a
+        // time; if that ever changes, this teardown also rejects any
+        // siblings via `terminateAndRejectPending`.
+        this.terminateAndRejectPending()
       }
       const pending: PendingRequest = {
         id,
@@ -300,6 +315,28 @@ export class ColoringPageRegionWorkerClient {
         reject(error)
       }
     })
+  }
+
+  /**
+   * Terminate the active worker and reject any *other* pending
+   * requests. The caller is responsible for resolving / rejecting the
+   * request that triggered the teardown — this method only handles
+   * the side-effect of stopping background work and forcing the next
+   * preprocess call to recreate the worker. v1 only ever has one
+   * pending request, so the loop is defensive rather than load-bearing.
+   */
+  private terminateAndRejectPending(): void {
+    if (this.pending.size > 0) {
+      const abortError = makeAbortError()
+      for (const req of this.pending.values()) {
+        if (req.signal && req.onAbort) {
+          try { req.signal.removeEventListener('abort', req.onAbort) } catch { /* contained */ }
+        }
+        req.reject(abortError)
+      }
+      this.pending.clear()
+    }
+    this.teardownWorker()
   }
 
   private ensureWorker(): WorkerLike | null {
