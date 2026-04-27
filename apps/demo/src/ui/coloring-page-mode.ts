@@ -43,6 +43,9 @@ import {
   type ColoringPageImageInput,
 } from '../coloring-page/coloring-page-region-preprocessor.js'
 import {
+  formatPreprocessProgress,
+} from '../coloring-page/coloring-page-region-worker-client.js'
+import {
   buildExpandedRegionMask,
   findNearestRegion,
 } from '../coloring-page/coloring-page-mask.js'
@@ -107,6 +110,14 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
   let appliedRegionId = 0
   let appliedDilation = -1
   let appliedMaskAssetId: MaskAssetId | null = null
+  // Tracks the currently in-flight preprocessing job. Loading another
+  // image (or exiting the mode) aborts whatever is running so we
+  // don't replace the host's document with a stale preprocess result.
+  let preprocessAbort: AbortController | null = null
+  // Monotonic load id so a late result from a superseded job is
+  // ignored. The current document is left alone until the live
+  // preprocess succeeds — no premature `closeDocument()`.
+  let loadSeq = 0
 
   const cleanups: Array<() => void> = []
 
@@ -331,11 +342,16 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
   }
 
   const loadImage = async (image: ColoringPageImageInput): Promise<void> => {
-    // Heads up: this swaps the host document. The status indicator
-    // and the toolbar hint already say so before the press, but
-    // surface it again here in case the host called this method
-    // imperatively from somewhere else.
-    setStatus('Replacing document with coloring page…')
+    // Cancel any preprocess from a previous load attempt before
+    // starting another. The current document stays untouched until
+    // the new preprocess actually succeeds — that's the UX safety
+    // contract here.
+    preprocessAbort?.abort()
+    const seq = ++loadSeq
+    const abort = new AbortController()
+    preprocessAbort = abort
+
+    setStatus('Decoding image…')
     const w = image instanceof HTMLImageElement
       ? (image.naturalWidth || image.width)
       : image.width
@@ -344,12 +360,43 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
       : image.height
     if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
       setStatus('Image has invalid dimensions.')
+      if (seq === loadSeq) preprocessAbort = null
       return
     }
     const t0 = performance.now()
-    const regionData = await preprocessColoringPageImage({ image })
+    let regionData
+    try {
+      regionData = await preprocessColoringPageImage({
+        image,
+        signal: abort.signal,
+        onProgress: (p) => {
+          if (seq !== loadSeq) return
+          setStatus(formatPreprocessProgress(p))
+        },
+      })
+    } catch (error) {
+      if (seq !== loadSeq) return
+      preprocessAbort = null
+      const isAbort = (error as { name?: string } | null)?.name === 'AbortError'
+        || abort.signal.aborted
+      if (isAbort) {
+        // Preserve whatever document is currently loaded. We never
+        // touched it on the cancelled path, so this is a no-op for
+        // engine state.
+        setStatus('Preprocessing cancelled')
+        return
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      setStatus(`Preprocessing failed: ${message}`)
+      console.warn('[coloring-page-mode] preprocess failed', error)
+      return
+    }
     const lineArtAlpha = buildAlphaKeyedLineArtFromImage(image)
     const elapsed = performance.now() - t0
+
+    // Stale: another load took over while we were awaiting. Drop the
+    // result; the live job will replace the document.
+    if (seq !== loadSeq || abort.signal.aborted) return
 
     deps.onBeforeReplaceDocument?.()
     tearDownPage()
@@ -359,6 +406,7 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
     const close = engine.closeDocument()
     if (!close.ok) {
       setStatus(`Could not close current document: ${close.error.message}`)
+      preprocessAbort = null
       return
     }
     const open = engine.createDocument({
@@ -369,11 +417,13 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
     })
     if (!open.ok) {
       setStatus(`createDocument failed: ${open.error.message}`)
+      preprocessAbort = null
       return
     }
     const lr = engine.addLayer({ kind: 'paint_raster', name: 'Paint' })
     if (!lr.ok) {
       setStatus(`addLayer failed: ${lr.error.message}`)
+      preprocessAbort = null
       return
     }
     engine.setActiveLayer(lr.value.layerId)
@@ -387,6 +437,7 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
     })
     if (!reg.ok) {
       setStatus(`registerRegionMap failed: ${reg.error.message}`)
+      preprocessAbort = null
       return
     }
     loaded = {
@@ -401,9 +452,17 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
     engine.applyCameraIntent({ kind: 'zoom_to_fit' })
     engine.requestRender()
     setStatus(`Loaded ${w}×${h} · ${regionData.regionCount} regions · ${elapsed.toFixed(1)} ms`)
+    preprocessAbort = null
   }
 
   const exit = (): void => {
+    // Cancel any in-flight preprocessing so it doesn't try to swap
+    // the document we're about to recreate as the blank default.
+    if (preprocessAbort) {
+      preprocessAbort.abort()
+      preprocessAbort = null
+    }
+    loadSeq++
     tearDownPage()
     overlay.style.display = 'none'
     setStatus('Off')
@@ -471,6 +530,13 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
     loadImage,
     exit,
     dispose: () => {
+      // Abort any preprocessing first so its result can't try to
+      // mutate engine state after teardown.
+      if (preprocessAbort) {
+        preprocessAbort.abort()
+        preprocessAbort = null
+      }
+      loadSeq++
       for (const off of cleanups) {
         try { off() } catch { /* contained */ }
       }

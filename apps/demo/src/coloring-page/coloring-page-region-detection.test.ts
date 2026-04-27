@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   COLORING_PAGE_REGION_DEFAULTS,
   detectRegionsFromRGBA,
+  RegionDetectionCancelledError,
+  type DetectionPhase,
 } from './coloring-page-region-detection.js'
 import { buildAlphaKeyedLineArtRGBA } from './coloring-page-region-preprocessor.js'
 
@@ -145,6 +147,62 @@ describe('detectRegionsFromRGBA', () => {
   it('rejects ill-formed inputs', () => {
     expect(() => detectRegionsFromRGBA(new Uint8Array(0), 0, 0)).toThrow()
     expect(() => detectRegionsFromRGBA(new Uint8Array(3), 1, 1)).toThrow()
+  })
+
+  describe('runtime hooks', () => {
+    /** Build a moderately sized buffer so all three passes get a chance
+     * to fire their progress checkpoint at least once. */
+    const buildBuffer = (w: number, h: number): Uint8Array => {
+      const buf = new Uint8Array(w * h * 4)
+      // Simple checkerboard-ish pattern to create at least a couple
+      // of regions.
+      for (let i = 0; i < w * h; i++) {
+        const isLine = (i % 7 === 0)
+        const px = i * 4
+        if (isLine) {
+          buf[px] = 0; buf[px + 1] = 0; buf[px + 2] = 0; buf[px + 3] = 255
+        } else {
+          buf[px] = 255; buf[px + 1] = 255; buf[px + 2] = 255; buf[px + 3] = 255
+        }
+      }
+      return buf
+    }
+
+    it('reports progress for all three phases when onProgress is supplied', () => {
+      const w = 8, h = 8
+      const buf = buildBuffer(w, h)
+      const phases = new Set<DetectionPhase>()
+      detectRegionsFromRGBA(buf, w, h, undefined, {
+        onProgress: (p) => {
+          expect(p.total).toBe(w * h)
+          expect(p.completed).toBeGreaterThan(0)
+          expect(p.completed).toBeLessThanOrEqual(p.total)
+          phases.add(p.phase)
+        },
+      })
+      expect(phases.has('classify')).toBe(true)
+      expect(phases.has('union')).toBe(true)
+      expect(phases.has('assign')).toBe(true)
+    })
+
+    it('throws RegionDetectionCancelledError when isCancelled returns true', () => {
+      const w = 8, h = 8
+      const buf = buildBuffer(w, h)
+      let count = 0
+      expect(() => detectRegionsFromRGBA(buf, w, h, undefined, {
+        // Trip cancellation after the first checkpoint of pass 1.
+        isCancelled: () => { count++; return count > 1 },
+      })).toThrow(RegionDetectionCancelledError)
+    })
+
+    it('hooks default to no-op (algorithm output unchanged)', () => {
+      const w = 4, h = 4
+      const buf = buildBuffer(w, h)
+      const a = detectRegionsFromRGBA(buf, w, h)
+      const b = detectRegionsFromRGBA(buf, w, h, undefined, {})
+      expect(a.regionCount).toBe(b.regionCount)
+      expect(Array.from(a.regionMapData)).toEqual(Array.from(b.regionMapData))
+    })
   })
 })
 

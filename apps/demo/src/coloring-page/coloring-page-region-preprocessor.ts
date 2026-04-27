@@ -1,9 +1,11 @@
 /**
  * Browser-side wrapper that decodes a coloring-page image into an RGBA8
- * byte buffer and forwards it to the pure {@link detectRegionsFromRGBA}
- * pipeline. Kept separate so the pure detection algorithm stays
- * unit-testable in node and so a future Web Worker move only has to
- * package the image bytes.
+ * byte buffer and runs the connected-component labeling step. By
+ * default the labeling step runs in a Web Worker (see
+ * {@link ColoringPageRegionWorkerClient}) so the main thread stays
+ * responsive on large images; the synchronous in-process path is
+ * still available via `useWorker: false` for tests and for
+ * environments without Worker support.
  */
 
 import {
@@ -12,14 +14,56 @@ import {
   type DetectionOptions,
   detectRegionsFromRGBA,
 } from './coloring-page-region-detection.js'
+import {
+  ColoringPageRegionWorkerClient,
+  type WorkerPreprocessProgress,
+} from './coloring-page-region-worker-client.js'
 
 export type ColoringPageImageInput =
   | HTMLImageElement
   | ImageBitmap
   | HTMLCanvasElement
 
-export type PreprocessColoringPageInput = DetectionOptions & {
+export type PreprocessColoringPageImageInput = DetectionOptions & {
   readonly image: ColoringPageImageInput
+  /** Aborts an in-flight preprocess; rejects with `AbortError`. */
+  readonly signal?: AbortSignal
+  /** Coarse phase progress for status indicators. */
+  readonly onProgress?: (progress: WorkerPreprocessProgress) => void
+  /**
+   * `true` (default) routes detection through a Web Worker so the
+   * main thread is not blocked. `false` runs detection inline on the
+   * main thread — used by tests / debug paths and as automatic
+   * fallback when Worker construction fails.
+   */
+  readonly useWorker?: boolean
+}
+
+/** Back-compat alias for the original input type name. */
+export type PreprocessColoringPageInput = PreprocessColoringPageImageInput
+
+/**
+ * Module-level worker client. Reused across calls so we don't pay the
+ * worker startup cost on every preprocess. `disposeColoringPageRegionWorker`
+ * is exposed for tests / hot-reload teardown.
+ */
+let sharedWorkerClient: ColoringPageRegionWorkerClient | null = null
+const getSharedWorkerClient = (): ColoringPageRegionWorkerClient => {
+  if (!sharedWorkerClient) {
+    sharedWorkerClient = new ColoringPageRegionWorkerClient()
+  }
+  return sharedWorkerClient
+}
+
+/**
+ * Tear down the shared worker client (if any). Useful in tests and on
+ * hot-reload where the bundler reissues the worker URL.
+ */
+export const disposeColoringPageRegionWorker = (): void => {
+  if (sharedWorkerClient) {
+    sharedWorkerClient.dispose()
+    sharedWorkerClient = null
+  }
 }
 
 /**
@@ -29,13 +73,12 @@ export type PreprocessColoringPageInput = DetectionOptions & {
  * colorable pixels (a smoothed line would produce semi-transparent
  * fringes that union-find sees as borderline cases).
  *
- * NOTE: returns a Promise so a future Web Worker hop is API-compatible.
- * Today the work is synchronous on the main thread; the spec calls
- * worker move-out future work. Hosts should still show a loading state
- * around this call for large images.
+ * Returns a Promise. By default detection runs in a Web Worker so the
+ * UI stays responsive; pass `useWorker: false` to keep everything on
+ * the main thread (mainly for tests and headless environments).
  */
 export const preprocessColoringPageImage = async (
-  input: PreprocessColoringPageInput,
+  input: PreprocessColoringPageImageInput,
 ): Promise<ColoringPageRegionData> => {
   const { image } = input
   const width = imageWidth(image)
@@ -45,7 +88,25 @@ export const preprocessColoringPageImage = async (
     throw new Error(
       `preprocessColoringPageImage: image must report positive integer dimensions (got ${width}x${height})`)
   }
+  if (input.signal?.aborted) {
+    throw makeAbortError()
+  }
 
+  const useWorker = input.useWorker ?? true
+  if (useWorker) {
+    const client = getSharedWorkerClient()
+    return client.preprocess({
+      image,
+      ...(input.alphaThreshold !== undefined ? { alphaThreshold: input.alphaThreshold } : {}),
+      ...(input.darkThreshold !== undefined ? { darkThreshold: input.darkThreshold } : {}),
+      ...(input.connectivity !== undefined ? { connectivity: input.connectivity } : {}),
+      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      ...(input.onProgress !== undefined ? { onProgress: input.onProgress } : {}),
+    })
+  }
+
+  // Synchronous path: read the image on the main thread and run
+  // detection in-process. Equivalent to the pre-worker behavior.
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
@@ -53,10 +114,11 @@ export const preprocessColoringPageImage = async (
   if (!ctx) {
     throw new Error('preprocessColoringPageImage: 2d canvas context unavailable')
   }
-  // Drawtopia-derived: no smoothing on the read pass. See defaults.
   ctx.imageSmoothingEnabled = COLORING_PAGE_REGION_DEFAULTS.imageSmoothingEnabled
   ctx.drawImage(image as CanvasImageSource, 0, 0, width, height)
   const imageData = ctx.getImageData(0, 0, width, height)
+  if (input.signal?.aborted) throw makeAbortError()
+  input.onProgress?.({ phase: 'decode', completed: 0, total: width * height })
 
   return detectRegionsFromRGBA(
     imageData.data, width, height,
@@ -65,7 +127,20 @@ export const preprocessColoringPageImage = async (
       ...(input.darkThreshold !== undefined ? { darkThreshold: input.darkThreshold } : {}),
       ...(input.connectivity !== undefined ? { connectivity: input.connectivity } : {}),
     },
+    {
+      isCancelled: () => input.signal?.aborted === true,
+      ...(input.onProgress
+        ? { onProgress: (p) => input.onProgress!({ phase: p.phase, completed: p.completed, total: p.total }) }
+        : {}),
+    },
   )
+}
+
+const makeAbortError = (): DOMException => {
+  if (typeof DOMException !== 'undefined') return new DOMException('Aborted', 'AbortError')
+  const e = new Error('Aborted')
+  ;(e as { name: string }).name = 'AbortError'
+  return e as unknown as DOMException
 }
 
 const imageWidth = (img: ColoringPageImageInput): number => {
