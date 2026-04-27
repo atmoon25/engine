@@ -76,6 +76,44 @@ const acrylicFlat: BrushDefinition = {
 // simulation (K-M pigment deposition, and in later phases diffusion/drying).
 // Each preset tunes both the stamp shape (visible edge feel) and the wet
 // params (physical behaviour when those stamps are deposited into pigmentA).
+//
+// Round is the user-tuned baseline (settings panel → "watercolor round").
+// Every other preset starts from the same param block and only overrides
+// the knobs that define its identity (size, shape, pigment / water
+// balance, spread radius, backrun behaviour). That way they all share
+// one "feel" and the family stays internally consistent.
+
+const watercolorBaselineParams = {
+  // Water on the brush.
+  flow: 0.8,
+  wetness: 0.76,
+  dilution: 0.17,
+  // Pigment.
+  pigmentLoad: 0.85,
+  pigmentDensity: 1.0,
+  depositRate: 0.6,
+  pickup: 0.2,
+  pigmentStaining: 0.4,
+  // Paper.
+  paperGrainStrength: 0.12,
+  paperTooth: 0.14,
+  granulation: 0.19,
+  // How it spreads.
+  bleed: 0.5,
+  capillaryRadius: 1.5,
+  backrunStrength: 0.4,
+  surfaceTension: 0.55,
+  // Bloom & cell shape.
+  cellMode: 'natural' as const,
+  cellScale: 1.0,
+  cellThreshold: 0.5,
+  cellSoftness: 0.12,
+  // Drying & edges (not in the panel screenshot — keep prior round values).
+  edgeDarkening: 0.6,
+  dryingRate: 0.3,
+  rewetting: 0.5,
+  pigmentKS: 'custom-rgb',
+}
 
 const watercolorRound: BrushDefinition = {
   id: 'preset-watercolor-round',
@@ -95,22 +133,7 @@ const watercolorRound: BrushDefinition = {
   composite: { strokeOpacity: 1 },
   material: {
     family: 'watercolor',
-    params: {
-      flow: 0.7, wetness: 0.8, pigmentLoad: 0.6, pigmentDensity: 1.0,
-      dilution: 0.3, bleed: 0.5, edgeDarkening: 0.6,
-      dryingRate: 0.3, backrunStrength: 0.4, rewetting: 0.5,
-      pickup: 0.2, depositRate: 0.6,
-      paperGrainStrength: 0.5, pigmentStaining: 0.4,
-      pigmentKS: 'custom-rgb',
-      capillaryRadius: 1.5,
-      // Phase 3 shape knobs. paperTooth injects asymmetry (channelised
-      // capillary flow along paper grain); surfaceTension keeps the
-      // resulting front coherent rather than fingered; granulation adds
-      // light interior speckle in paper troughs as the stroke dries.
-      paperTooth: 0.45,
-      surfaceTension: 0.55,
-      granulation: 0.25,
-    },
+    params: { ...watercolorBaselineParams },
   },
 }
 
@@ -133,13 +156,17 @@ const watercolorFlat: BrushDefinition = {
   material: {
     family: 'watercolor',
     params: {
-      flow: 0.8, wetness: 0.7, pigmentLoad: 0.7, pigmentDensity: 1.1,
-      dilution: 0.25, bleed: 0.45, edgeDarkening: 0.7,
-      dryingRate: 0.3, backrunStrength: 0.3, rewetting: 0.4,
-      pickup: 0.4, depositRate: 0.7,
-      paperGrainStrength: 0.6, pigmentStaining: 0.45,
-      pigmentKS: 'custom-rgb',
+      ...watercolorBaselineParams,
+      // Flat differentiators: chunkier deposit, tighter capillary, more
+      // pickup (the angled edge drags more wet pigment under it).
+      pigmentLoad: 0.9,
+      pigmentDensity: 1.1,
+      dilution: 0.12,
+      depositRate: 0.7,
+      pickup: 0.3,
+      bleed: 0.45,
       capillaryRadius: 1.2,
+      paperTooth: 0.18,
     },
   },
 }
@@ -163,13 +190,28 @@ const watercolorWash: BrushDefinition = {
   material: {
     family: 'watercolor',
     params: {
-      flow: 1.0, wetness: 1.0, pigmentLoad: 0.35, pigmentDensity: 0.9,
-      dilution: 0.6, bleed: 0.75, edgeDarkening: 0.45,
-      dryingRate: 0.15, backrunStrength: 0.55, rewetting: 0.65,
-      pickup: 0.15, depositRate: 0.4,
-      paperGrainStrength: 0.7, pigmentStaining: 0.3,
-      pigmentKS: 'custom-rgb',
+      ...watercolorBaselineParams,
+      // Wash differentiators: water-heavy, low pigment, broad capillary
+      // for gradient floods, more backrun for soft pooling.
+      flow: 1.0,
+      wetness: 0.95,
+      dilution: 0.5,
+      pigmentLoad: 0.4,
+      pigmentDensity: 0.9,
+      depositRate: 0.4,
+      pickup: 0.15,
+      pigmentStaining: 0.3,
+      bleed: 0.7,
       capillaryRadius: 2.5,
+      backrunStrength: 0.5,
+      surfaceTension: 0.45,
+      paperGrainStrength: 0.2,
+      paperTooth: 0.18,
+      granulation: 0.15,
+      cellScale: 1.4,
+      cellThreshold: 0.55,
+      cellSoftness: 0.18,
+      dryingRate: 0.15,
     },
   },
 }
@@ -193,13 +235,27 @@ const watercolorDetail: BrushDefinition = {
   material: {
     family: 'watercolor',
     params: {
-      flow: 0.4, wetness: 0.55, pigmentLoad: 0.85, pigmentDensity: 1.4,
-      dilution: 0.15, bleed: 0.25, edgeDarkening: 0.8,
-      dryingRate: 0.45, backrunStrength: 0.2, rewetting: 0.35,
-      pickup: 0.15, depositRate: 0.85,
-      paperGrainStrength: 0.35, pigmentStaining: 0.7,
-      pigmentKS: 'custom-rgb',
+      ...watercolorBaselineParams,
+      // Detail differentiators: dense, decisive, very low spread, sticky.
+      flow: 0.55,
+      wetness: 0.55,
+      dilution: 0.1,
+      pigmentLoad: 0.95,
+      pigmentDensity: 1.3,
+      depositRate: 0.8,
+      pickup: 0.15,
+      pigmentStaining: 0.65,
+      bleed: 0.3,
       capillaryRadius: 0.8,
+      backrunStrength: 0.2,
+      surfaceTension: 0.65,
+      paperGrainStrength: 0.1,
+      paperTooth: 0.12,
+      granulation: 0.1,
+      cellScale: 0.8,
+      cellThreshold: 0.45,
+      cellSoftness: 0.06,
+      dryingRate: 0.45,
     },
   },
 }
@@ -223,18 +279,29 @@ const watercolorBloom: BrushDefinition = {
   material: {
     family: 'watercolor',
     params: {
-      // Tuned to match the Wet-Reference 'soft bloom' swatch character:
-      // backrun at maximum so the capillary pass dominates, and a larger
-      // diffusion kernel (2.5 vs the default 1.5) so pushed-back water
-      // travels far enough to produce visible cauliflowers rather than a
-      // tight halo around the stroke.
-      flow: 0.95, wetness: 0.95, pigmentLoad: 0.55, pigmentDensity: 1.0,
-      dilution: 0.45, bleed: 0.85, edgeDarkening: 0.5,
-      dryingRate: 0.1, backrunStrength: 1.0, rewetting: 0.7,
-      pickup: 0.25, depositRate: 0.5,
-      paperGrainStrength: 0.5, pigmentStaining: 0.35,
-      pigmentKS: 'custom-rgb',
+      ...watercolorBaselineParams,
+      // Bloom differentiators: very wet substrate, max backrun, slow dry,
+      // wide capillary so pushed-back water actually travels far enough
+      // to produce visible cauliflowers (matches the prior wet-reference
+      // 'soft bloom' tuning).
+      flow: 0.95,
+      wetness: 0.95,
+      dilution: 0.3,
+      pigmentLoad: 0.65,
+      pigmentDensity: 1.0,
+      depositRate: 0.55,
+      pickup: 0.25,
+      pigmentStaining: 0.35,
+      bleed: 0.8,
       capillaryRadius: 2.5,
+      backrunStrength: 1.0,
+      surfaceTension: 0.5,
+      paperTooth: 0.2,
+      granulation: 0.15,
+      cellScale: 1.3,
+      cellThreshold: 0.45,
+      cellSoftness: 0.18,
+      dryingRate: 0.1,
     },
   },
 }

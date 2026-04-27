@@ -55,6 +55,22 @@ export type {
   FlatExportOptions, FlatExportResult, ExportFormat, ExportBackground, ExportRegion,
 } from './types/export.js'
 export type {
+  FillAtPointInput, FillOperationResult, FillSkippedReason,
+  PaintSource, FillConstraint, FillConnectivity,
+  FillTuning, FillGapClosing, FillEdgeExpansion, FillSpeckleCleanup,
+} from './types/fill.js'
+export {
+  DEFAULT_FILL_TOLERANCE, DEFAULT_FILL_CONNECTIVITY,
+  DEFAULT_ALPHA_MASK_THRESHOLD, DEFAULT_MAX_FILL_PIXELS,
+  DEFAULT_FILL_LABEL, DEFAULT_EDGE_EXPAND_TOLERANCE,
+  DEFAULT_LINE_GAP_DARK_THRESHOLD, DEFAULT_LINE_GAP_DARK_NEIGHBORS,
+  DEFAULT_SPECKLE_FILL_TOLERANCE, DEFAULT_SPECKLE_FILL_NEIGHBORS,
+  MAX_EDGE_EXPAND_PASSES, MAX_LINE_GAP_CLOSE_PASSES, MAX_SPECKLE_FILL_PASSES,
+  FILL_PRESET_STRICT, FILL_PRESET_GENERAL, FILL_PRESET_SKETCHY_LINE,
+  FILL_PRESET_AGGRESSIVE_GAP_CLOSE, FILL_PRESET_COLORING_PAGE,
+  COLORING_PAGE_ALPHA_MASK_THRESHOLD,
+} from './types/fill.js'
+export type {
   DrawingRenderer, StampCommand, RendererCapabilities, RendererMemoryStats, BrushTextureSource,
 } from './types/renderer.js'
 export type {

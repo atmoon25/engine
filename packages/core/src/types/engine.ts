@@ -6,6 +6,7 @@ import type { StrokeInvocation } from './stroke.js'
 import type { NormalizedInputEvent } from './input.js'
 import type { CameraIntent, ViewportConstraints, ViewportState } from './viewport.js'
 import type { FlatExportOptions, FlatExportResult } from './export.js'
+import type { FillAtPointInput, FillOperationResult } from './fill.js'
 import type { EngineResult } from './result.js'
 import type { DrawingRenderer, BrushTextureSource } from './renderer.js'
 import type { HistoryBudget } from './history.js'
@@ -165,6 +166,16 @@ export interface DrawingEngine {
     readonly kind: 'shape' | 'texture'
     readonly source: BrushTextureSource
   }): EngineResult<void>
+
+  /**
+   * First-class bucket-fill primitive. Distinct from a stroke: produces
+   * exactly one undoable history entry and never goes through the brush
+   * pipeline. Optional `constraint` lets hosts (coloring-book mode,
+   * masked region paint) clip the fill without leaking the host concept
+   * into the engine. See `docs/fill-operations.md` for defaults and
+   * tuning guidance.
+   */
+  fillAtPoint(input: FillAtPointInput): EngineResult<FillOperationResult>
 
   beginStroke(invocation: StrokeInvocation, beginEvent: NormalizedInputEvent): EngineResult<{ readonly strokeId: StrokeId }>
   appendInput(strokeId: StrokeId, event: NormalizedInputEvent): EngineResult<void>
