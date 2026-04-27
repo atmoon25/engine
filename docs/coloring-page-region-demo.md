@@ -75,7 +75,8 @@ raster constraints.
 | `apps/demo/src/coloring-page/coloring-page-worker-protocol.ts` | Tagged-union message types shared by the worker and the client |
 | `apps/demo/src/coloring-page/coloring-page-mask.ts` | Boundary-aware dilation, nearest-region search, representative pixel |
 | `apps/demo/src/coloring-page/coloring-page-cache.ts` | Bounded LRU cache for expanded masks |
-| `apps/demo/src/ui/coloring-page-region-test.ts` | Panel wiring (isolated engine, tap-to-fill, debug overlays) |
+| `apps/demo/src/coloring-page/coloring-page-region-cleanup.ts` | Demo-side region-map cleanup / repair utilities (stats, tiny-region merge, renumber, line-noise / line-gap helpers) |
+| `apps/demo/src/ui/coloring-page-region-test.ts` | Panel wiring (isolated engine, tap-to-fill, debug overlays, cleanup controls) |
 | `apps/demo/src/ui/coloring-page-mode.ts` | Main-canvas integration: file picker, document swap, region-aware constraint provider |
 | `apps/demo/src/ui/coloring-page-region-test.css` | Panel layout styles |
 | `apps/demo/src/coloring-page/*.test.ts` | Vitest tests |
@@ -428,11 +429,141 @@ and `coloring-page-mask.test.ts` cover:
 - LRU cache respects capacity and reorders on `get`
 - cache keys include the region-map version stamp
 
+`coloring-page-region-cleanup.test.ts` adds:
+
+- region stats (counts, bounds, tiny / huge / edge flags, sorted by id)
+- sequential first-seen renumbering with region 0 preserved
+- tiny-region merge into a nearby larger region; deterministic
+  tie-break (larger pixel count, lower region id)
+- `mergeTinyRegions` never merges into region 0 and skips tinies above
+  `maxAutoMergeRegionPixels`
+- `cleanupRegionMap` does not mutate input, recomputes bounds + stats,
+  and reports merged / removed counts
+- `removeIsolatedLineNoise` removes dust pixels and (with the default
+  `maxLineNeighbors=1`) dangling endpoints; preserves real lines
+- `closeTinyLineGaps` closes 1-px gaps and leaves wide openings open
+
 Run them with:
 
 ```
 pnpm --filter @drawtopia/engine-demo run test
 ```
+
+---
+
+## Region cleanup / repair
+
+Real-world uploaded coloring pages often produce noisy region maps —
+dust speckles, tiny accidental islands at line crossings, dangling
+1-pixel barbs from anti-aliased outlines, and the occasional huge
+background region produced by a broken outline. The Coloring Page
+tab exposes a **Region Cleanup** panel for inspecting and repairing
+these issues *before* tap-fill / brush-inside-region run against the
+map.
+
+> **Important**: cleanup is demo-side. It modifies only the active
+> region map used for coloring, not the visible uploaded line-art
+> image. Cleanup is never applied automatically — the user has to
+> click **Apply Cleanup** explicitly. Clicking **Reset to Original
+> Regions** restores the pristine preprocessor output.
+
+```
+ColoringPageRegionData (original, never mutated)
+        │
+        ▼
+analyzeRegionMap → tiny / huge / edge flags + per-region pixel counts
+        │
+   "Apply Cleanup" ──→  cleanupRegionMap (mergeTinyRegions → renumber → re-stat)
+        │
+        ▼
+ColoringPageRegionData (active, version bumped)
+        │
+        ▼
+engine.releaseRegionMap (old) + engine.registerRegionMap (cleaned)
+        │
+        ▼
+expanded-mask cache cleared, expanded-mask asset released, selection cleared
+        │
+        ▼
+tap-fill / brush-inside-region resolve against the cleaned map
+```
+
+### Defaults
+
+```ts
+export const COLORING_PAGE_REGION_CLEANUP_DEFAULTS = {
+  minRegionPixels: 24,            // regions smaller than this are flagged tiny
+  tinyRegionMergeRadius: 8,       // search radius for nearest larger region
+  closeGapRadius: 1,              // optional line/barrier morphological close
+  removeIsolatedLinePixels: true, // helper for line-noise removal (opt-in)
+  maxAutoMergeRegionPixels: 256,  // never auto-merge a tiny above this size
+  preserveLargeRegions: true,     // never auto-merge two large regions
+} as const
+```
+
+### Operations
+
+- **`analyzeRegionMap`** — compute per-region pixel counts, bounds,
+  and "is this region suspicious?" flags (`isTiny`, `isHuge`,
+  `touchesEdge`). Drives the stats display and the highlight overlay.
+- **`mergeTinyRegions`** — for every region under
+  `minRegionPixels` (and at most `maxAutoMergeRegionPixels`), find
+  the nearest neighboring positive region within `searchRadius`
+  using a multi-source BFS. Tie-breaks: smaller distance, then
+  larger pixel count, then lower region id. Targets are never
+  region 0 (line / no-region) and chains of tiny→tiny merges
+  resolve to a final destination before the buffer is rewritten.
+  The output is renumbered into a contiguous 1..N id space.
+- **`renumberRegions`** — sequential first-seen renumbering with
+  region 0 preserved. Used both directly and as the final step of
+  `mergeTinyRegions`.
+- **`removeIsolatedLineNoise`** — count 8-way line neighbors per
+  line pixel; reclassify pixels with `<= maxLineNeighbors` as
+  non-line. Operates on the line/colorable classification mask;
+  region detection must be rerun afterward to see the effect, so
+  this helper is intentionally not wired into the v1 cleanup
+  pipeline. Exposed for tests / docs / future work.
+- **`closeTinyLineGaps`** — conservative morphological close
+  (separable Chebyshev dilate-then-erode) on the line mask. Closes
+  1-px (or `radius`-px) gaps in noisy outlines. Same caveat as the
+  noise helper: changes the line/barrier classification, so it
+  needs a re-run of detection. Opt-in only.
+- **`cleanupRegionMap`** — orchestrator: `analyzeRegionMap` →
+  optional `mergeTinyRegions` → renumber → recompute bounds + stats.
+  Returns a new region map plus the merge accounting; the input
+  buffer is never mutated.
+
+### Engine re-registration
+
+When the user applies cleanup or resets to the original, the panel:
+
+1. Cancels any in-flight stroke (its constraint mask is about to
+   become invalid).
+2. Releases the previously-registered expanded-mask asset, if any.
+3. Clears the expanded-mask LRU cache.
+4. Clears the selected region id.
+5. Calls `engine.registerRegionMap` with the new
+   `Uint16RegionMap` and only then calls `engine.releaseRegionMap`
+   on the previous map id — the engine is never left without a
+   region map registered, so a registration failure leaves the
+   prior session usable.
+6. Updates `loaded.regionMapId` and `loaded.activeRegionData`.
+
+Tap-fill and brush-inside-region read from `loaded.activeRegionData`
+so they immediately see the cleaned map after Apply Cleanup, and
+revert to the pristine map after Reset.
+
+### Future work
+
+- Better gap repair (multi-radius close with region-aware gating).
+- Manual merge / split tools (click two regions to merge, brush a
+  cut to split).
+- Workerized cleanup so very large maps don't block the main thread.
+- Region confidence scoring (size + bounding-box aspect + line-edge
+  density).
+- Persistent region edits across reloads.
+- Promotion of these tools into product-facing repair UX (currently
+  intentionally debug-only).
 
 ---
 
@@ -481,10 +612,12 @@ pnpm --filter @drawtopia/engine-demo run test
   above is available there.
 - Region maps are runtime-only (matches engine v1). No persistent
   export/import yet.
-- No automatic cleanup or merge UI for "bad" regions produced by
-  noisy line art. Hosts can post-process `regionMapData` themselves
-  if they want to merge tiny regions before registering. Region
-  cleanup / merge tooling remains future work.
+- The Region Cleanup panel ships an explicit (non-automatic) tiny-
+  region merge plus stats / highlight overlay; line-noise and
+  line-gap helpers are exported but not wired into the panel because
+  they require re-running region detection. Manual merge / split,
+  workerized cleanup, region confidence scoring, and persistent
+  region edits remain future work.
 - Complex pages can still produce many tiny regions if the line art
   has speckle. This is expected; the test harness exposes the alpha
   and dark thresholds so the user can re-preprocess with stricter
