@@ -80,6 +80,9 @@ describe('PaintImageRegistry', () => {
     data[0] = 7
     const got = reg.get(r.value.id)!
     expect(got.data[0]).toBe(255)
+    // And the zero-copy internal accessor agrees with the snapshot.
+    const sampled = reg.getForSampling(r.value.id)!
+    expect(sampled.data[0]).toBe(255)
   })
 
   it('rejects duplicate caller-supplied ids', () => {
@@ -103,15 +106,46 @@ describe('PaintImageRegistry', () => {
     expect((info as { data?: unknown }).data).toBeUndefined()
   })
 
-  it('getCopy returns a defensive copy of the data buffer', () => {
+  it('public get(id) returns a defensive copy — caller mutation is contained', () => {
     const reg = new PaintImageRegistry()
     const r = reg.register({ source: buildSource(1, 1, 9) })
     expect(r.ok).toBe(true)
     if (!r.ok) return
-    const copy = reg.getCopy(r.value.id)!
-    copy.data[0] = 99
-    const fresh = reg.get(r.value.id)!
-    expect(fresh.data[0]).toBe(9)
+    const first = reg.get(r.value.id)!
+    // Mutate the host-visible bytes; nothing the registry samples
+    // through later may observe the mutation.
+    first.data[0] = 99
+    const second = reg.get(r.value.id)!
+    expect(second.data[0]).toBe(9)
+    // The internal sampling accessor — which the paint source
+    // resolver uses on the per-fill hot path — also still sees the
+    // original byte, proving that mutating `get`'s result does not
+    // bleed into image-pattern fills.
+    const sampled = reg.getForSampling(r.value.id)!
+    expect(sampled.data[0]).toBe(9)
+  })
+
+  it('getForSampling returns the registered asset for resolver use', () => {
+    const reg = new PaintImageRegistry()
+    const data = new Uint8Array([1, 2, 3, 4])
+    const r = reg.register({
+      source: { kind: 'rgba8', width: 1, height: 1, data },
+    })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const a = reg.getForSampling(r.value.id)!
+    expect(a.id).toBe(r.value.id)
+    expect(a.width).toBe(1)
+    expect(a.height).toBe(1)
+    // Two consecutive zero-copy lookups return the same buffer
+    // reference — that is the whole point of `getForSampling`.
+    const b = reg.getForSampling(r.value.id)!
+    expect(b.data).toBe(a.data)
+  })
+
+  it('getForSampling returns null for unknown ids', () => {
+    const reg = new PaintImageRegistry()
+    expect(reg.getForSampling('missing')).toBeNull()
   })
 
   it('list reports all registered image metadata', () => {

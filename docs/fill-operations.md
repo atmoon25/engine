@@ -488,6 +488,20 @@ Validation: `width` / `height` must be finite positive integers;
 `data.length === width * height * 4`. The registry copies `data` on
 register so caller mutation does not bleed through.
 
+**Public access is defensive.** Both `engine.getPaintImage(id)` and
+`PaintImageRegistry.get(id)` (when host code constructs a registry
+directly) return a fresh `Uint8Array` copy of the pixels — mutating
+the returned buffer cannot affect future fills. `getPaintImageInfo`
+and `listPaintImages` only expose metadata (no pixel buffer).
+
+**Engine-internal sampling is zero-copy.** The paint source resolver
+uses an internal `PaintImageRegistry.getForSampling(id)` accessor
+that returns the registry-owned `Uint8Array` directly so per-pixel
+sampling does not pay a buffer copy on every fill. That accessor is
+documented `@internal` and is intentionally NOT routed through the
+`DrawingEngine` API. Host code should only ever call the defensive
+public accessors above.
+
 **Lifecycle**: paint images are runtime-only in v1. The registry is
 cleared every time the active document changes (create / close /
 importRich) and on `engine.dispose`. Hosts re-register on document

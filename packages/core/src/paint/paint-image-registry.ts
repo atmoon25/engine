@@ -107,24 +107,40 @@ export class PaintImageRegistry {
   }
 
   /**
-   * Read-only access to the registered asset. The returned `data`
-   * field is the registry's internal buffer; callers must not mutate
-   * it. Use {@link PaintImageRegistry.getCopy} when host code needs to
-   * write into the bytes.
+   * Public, host-safe accessor. Returns a **defensive copy** of the
+   * asset's pixel buffer so external code can read or mutate the
+   * returned `data` without affecting future fills. Returns `null`
+   * when the id is not registered.
+   *
+   * Engine hot paths (paint source resolution / per-pixel sampling)
+   * MUST NOT use this — they would copy the entire image buffer on
+   * every fill. Use {@link PaintImageRegistry.getForSampling} from
+   * inside the engine instead.
    */
   get(id: PaintImageAssetId): PaintImageAsset | null {
-    return this.entries.get(id) ?? null
-  }
-
-  /**
-   * Defensive-copy variant for host code that wants to read pixels
-   * out of the registry without risking accidental aliasing. Returns
-   * a new asset whose `data` is a fresh Uint8Array.
-   */
-  getCopy(id: PaintImageAssetId): PaintImageAsset | null {
     const a = this.entries.get(id)
     if (!a) return null
     return { ...a, data: new Uint8Array(a.data) }
+  }
+
+  /**
+   * @internal
+   *
+   * Engine-only zero-copy accessor used by the paint source resolver
+   * to attach the registered asset to the resolved record. The
+   * returned `data` is the registry-owned `Uint8Array` — DO NOT
+   * mutate it and DO NOT expose it through the public
+   * {@link DrawingEngine} surface. Host code should use
+   * {@link DrawingEngine.getPaintImage} (defensive copy),
+   * {@link DrawingEngine.getPaintImageInfo} (metadata only), or
+   * {@link DrawingEngine.listPaintImages}.
+   *
+   * This split mirrors the read-vs-mutate-safety contract that
+   * `MaskAssetRegistry` enforces between its inline resolver and its
+   * public `getRasterMask` accessor.
+   */
+  getForSampling(id: PaintImageAssetId): PaintImageAsset | null {
+    return this.entries.get(id) ?? null
   }
 
   /** Lighter-weight metadata view; pixel buffer is not exposed. */

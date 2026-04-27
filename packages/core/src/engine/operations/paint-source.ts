@@ -700,7 +700,12 @@ const resolveImagePattern = (
     return err('invalid_argument',
       'image-pattern paint source requires a paint image registry context')
   }
-  const image = context.paintImages.get(paint.imageId)
+  // Zero-copy lookup: per-pixel sampling iterates the asset's data
+  // buffer directly, so copying the whole image on every fill would
+  // be a regression. The internal `getForSampling` getter is
+  // documented as engine-only; the public host API
+  // (`DrawingEngine.getPaintImage`) still returns a defensive copy.
+  const image = context.paintImages.getForSampling(paint.imageId)
   if (!image) {
     return err('missing_target',
       `paint image '${paint.imageId}' not registered`)

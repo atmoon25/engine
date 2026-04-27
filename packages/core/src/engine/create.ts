@@ -387,9 +387,11 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     releasePaintImage: id => paintImages.release(id),
     getPaintImageInfo: id => paintImages.getInfo(id),
     listPaintImages: () => paintImages.list(),
-    // Defensive copy: registry-owned `data` must never escape into host
-    // hands by reference. Mirrors `getRasterMask`.
-    getPaintImage: id => paintImages.getCopy(id),
+    // `PaintImageRegistry.get` returns a defensive copy by contract,
+    // so the engine surface is host-safe without any extra wrapping.
+    // The zero-copy `getForSampling` accessor is reserved for the
+    // paint source resolver and intentionally NOT routed here.
+    getPaintImage: id => paintImages.get(id),
 
     getRegionIdAtPoint: input => {
       if (!input || typeof input !== 'object') {
