@@ -437,6 +437,8 @@ reusable cleanup primitives:
 - sequential first-seen renumbering with region 0 preserved
 - tiny-region merge into a nearby larger region; deterministic
   tie-break (larger pixel count, lower region id)
+- tiny → tiny → large chains resolve transitively via path
+  compression in a single pass
 - `mergeTinyRegions` never merges into region 0 and skips tinies above
   `maxAutoMergeRegionPixels`
 - `cleanupRegionMap` does not mutate input, recomputes bounds + stats,
@@ -476,13 +478,19 @@ import {
   renumberRegions,
   removeIsolatedLineNoise,
   closeTinyLineGaps,
-  COLORING_PAGE_REGION_CLEANUP_DEFAULTS,
+  REGION_MAP_CLEANUP_DEFAULTS,
   type RegionStats,
   type RegionMapStats,
   type RegionCleanupOptions,
   type RegionCleanupResult,
 } from '@drawtopia/engine-core'
 ```
+
+`REGION_MAP_CLEANUP_DEFAULTS` is the generic name new engine-side
+callers should prefer. `COLORING_PAGE_REGION_CLEANUP_DEFAULTS` is
+exported as a backwards-compatible alias for the existing demo
+panel (and any other coloring-page-specific code that already
+imports it); both names point at the same frozen object.
 
 The core utilities are pure on `Uint16Array` region maps (and
 `Uint8Array` line masks, where applicable). They never mutate
@@ -525,7 +533,7 @@ tap-fill / brush-inside-region resolve against the cleaned map
 ### Defaults
 
 ```ts
-export const COLORING_PAGE_REGION_CLEANUP_DEFAULTS = {
+export const REGION_MAP_CLEANUP_DEFAULTS = {
   minRegionPixels: 24,           // regions smaller than this are flagged tiny
   tinyRegionMergeRadius: 8,      // search radius for nearest larger region
   maxAutoMergeRegionPixels: 256, // never auto-merge a tiny above this size
@@ -555,11 +563,16 @@ export const COLORING_PAGE_REGION_CLEANUP_DEFAULTS = {
   region detection must be rerun afterward to see the effect, so
   this helper is intentionally not wired into the v1 cleanup
   pipeline. Exposed for tests / docs / future work.
-- **`closeTinyLineGaps`** — conservative morphological close
-  (separable Chebyshev dilate-then-erode) on the line mask. Closes
-  1-px (or `radius`-px) gaps in noisy outlines. Same caveat as the
-  noise helper: changes the line/barrier classification, so it
-  needs a re-run of detection. Opt-in only.
+- **`closeTinyLineGaps`** *(experimental, opt-in)* — conservative
+  morphological close (separable Chebyshev dilate-then-erode) on
+  the line / barrier mask. Closes 1-px (or `radius`-px) gaps in
+  noisy outlines. **Modifies only the hidden line / barrier mask**;
+  the visible line-art image is never touched. **Not part of the
+  default `cleanupRegionMap` pipeline** — closing gaps changes the
+  line / colorable classification, which can merge or split
+  regions once detection is rerun from the cleaned mask. Hosts
+  that wire it in should preview the resulting region map (e.g.
+  via the demo's region-map debug overlay) before registering it.
 - **`cleanupRegionMap`** — orchestrator: `analyzeRegionMap` →
   optional `mergeTinyRegions` → renumber → recompute bounds + stats.
   Returns a new region map plus the merge accounting; the input

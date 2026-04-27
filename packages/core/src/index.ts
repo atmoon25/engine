@@ -78,6 +78,7 @@ export {
   buildRegionBinaryMask, getRegionIdAtPointInMap, regionContainsId,
   resolveRegionMapSource,
   analyzeRegionMap,
+  REGION_MAP_CLEANUP_DEFAULTS,
   COLORING_PAGE_REGION_CLEANUP_DEFAULTS,
   cleanupRegionMap,
   closeTinyLineGaps,

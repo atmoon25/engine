@@ -8,6 +8,8 @@ export {
 export { analyzeRegionMap } from './region-map-analysis.js'
 export type { RegionStats, RegionMapStats } from './region-map-analysis.js'
 export {
+  REGION_MAP_CLEANUP_DEFAULTS,
+  // Backwards-compatible alias of REGION_MAP_CLEANUP_DEFAULTS.
   COLORING_PAGE_REGION_CLEANUP_DEFAULTS,
   cleanupRegionMap,
   closeTinyLineGaps,

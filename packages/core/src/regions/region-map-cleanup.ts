@@ -20,12 +20,24 @@ import {
   type RegionMapStats,
 } from './region-map-analysis.js'
 
-export const COLORING_PAGE_REGION_CLEANUP_DEFAULTS = Object.freeze({
+/**
+ * Generic defaults for the region-map cleanup pipeline. Hosts that
+ * are not specifically dealing with coloring pages should import
+ * this name; the algorithms have no coloring-page-specific behavior.
+ */
+export const REGION_MAP_CLEANUP_DEFAULTS = Object.freeze({
   minRegionPixels: 24,
   tinyRegionMergeRadius: 8,
   maxAutoMergeRegionPixels: 256,
   preserveLargeRegions: true,
 })
+
+/**
+ * Backwards-compatible alias of {@link REGION_MAP_CLEANUP_DEFAULTS}
+ * for existing demo / coloring-page callers. New engine usage should
+ * prefer the generic name.
+ */
+export const COLORING_PAGE_REGION_CLEANUP_DEFAULTS = REGION_MAP_CLEANUP_DEFAULTS
 
 export type RegionCleanupOptions = {
   readonly minRegionPixels?: number
@@ -148,10 +160,15 @@ export const removeIsolatedLineNoise = (input: {
  * `radius`-px) gaps between nearby line pixels without changing the
  * outline at points where it is already solid.
  *
- * This modifies a hidden line/barrier classification only — the
- * visible line-art image is untouched. Closing gaps changes region
- * segmentation, so this helper is opt-in and not part of the v1
- * `cleanupRegionMap` pipeline.
+ * **Experimental / opt-in.** This helper is intentionally NOT part
+ * of the default `cleanupRegionMap` pipeline. It modifies only a
+ * hidden line / barrier classification mask — the visible line-art
+ * image is never touched — but it can change which pixels are
+ * line vs. colorable, which in turn can merge or split regions
+ * once detection is rerun from the cleaned mask. Hosts that wire
+ * it in should re-run region detection on the returned mask and
+ * preview the resulting region map (e.g. via the demo's region-map
+ * overlay) before registering it with an engine.
  *
  * Returns a new Uint8Array; the input buffer is not mutated.
  */
@@ -308,9 +325,23 @@ const findMergeTarget = (
  * `maxAutoMergeRegionPixels` are skipped so pathological "every
  * region looks tiny" settings cannot collapse the whole map.
  *
- * The merge target is the nearest positive region within
- * `searchRadius`, with deterministic tie-breaks (larger pixel
- * count, then lower region id). Region 0 is never a target.
+ * **Target selection.** The merge target is the nearest *positive*
+ * neighboring region within `searchRadius`, with deterministic
+ * tie-breaks (larger pixel count, then lower region id). Region 0
+ * is never a target — tiny regions only ever merge into a real
+ * positive region. The target itself may be tiny: if the only
+ * neighbor in range is another tiny, the merge still happens and
+ * the resulting union may itself find a non-tiny target on the
+ * next pass. (`cleanupRegionMap` calls this once; chained
+ * tiny→tiny→tiny references are resolved transitively in a single
+ * pass via path compression below, so a tiny next to a tiny next
+ * to a large region all collapse into the large region together.)
+ *
+ * **Determinism.** Tinies are processed in ascending id order, so
+ * any cycle (theoretically impossible with strictly-increasing
+ * size targets, but possible if a host opts to allow same-size
+ * targets) resolves to a stable answer. The merge map is path-
+ * compressed before the buffer is rewritten.
  *
  * `removedRegionIds` is reported using the **original** ids before
  * renumbering. The output region map is renumbered to a
@@ -336,13 +367,13 @@ export const mergeTinyRegions = (input: {
       `mergeTinyRegions: regionMapData length ${regionMapData.length} != expected ${total}`)
   }
   const minRegionPixels = Math.max(0, Math.floor(
-    input.minRegionPixels ?? COLORING_PAGE_REGION_CLEANUP_DEFAULTS.minRegionPixels,
+    input.minRegionPixels ?? REGION_MAP_CLEANUP_DEFAULTS.minRegionPixels,
   ))
   const maxAutoMergeRegionPixels = Math.max(0, Math.floor(
-    input.maxAutoMergeRegionPixels ?? COLORING_PAGE_REGION_CLEANUP_DEFAULTS.maxAutoMergeRegionPixels,
+    input.maxAutoMergeRegionPixels ?? REGION_MAP_CLEANUP_DEFAULTS.maxAutoMergeRegionPixels,
   ))
   const searchRadius = Math.max(0, Math.floor(
-    input.searchRadius ?? COLORING_PAGE_REGION_CLEANUP_DEFAULTS.tinyRegionMergeRadius,
+    input.searchRadius ?? REGION_MAP_CLEANUP_DEFAULTS.tinyRegionMergeRadius,
   ))
 
   // Pass 1: per-region pixel counts and pixel-index lists. The
@@ -433,13 +464,13 @@ export const cleanupRegionMap = (input: {
       `cleanupRegionMap: regionMapData length ${regionMapData.length} != expected ${total}`)
   }
   const minRegionPixels = Math.max(0, Math.floor(
-    input.minRegionPixels ?? COLORING_PAGE_REGION_CLEANUP_DEFAULTS.minRegionPixels,
+    input.minRegionPixels ?? REGION_MAP_CLEANUP_DEFAULTS.minRegionPixels,
   ))
   const tinyRegionMergeRadius = Math.max(0, Math.floor(
-    input.tinyRegionMergeRadius ?? COLORING_PAGE_REGION_CLEANUP_DEFAULTS.tinyRegionMergeRadius,
+    input.tinyRegionMergeRadius ?? REGION_MAP_CLEANUP_DEFAULTS.tinyRegionMergeRadius,
   ))
   const maxAutoMergeRegionPixels = Math.max(0, Math.floor(
-    input.maxAutoMergeRegionPixels ?? COLORING_PAGE_REGION_CLEANUP_DEFAULTS.maxAutoMergeRegionPixels,
+    input.maxAutoMergeRegionPixels ?? REGION_MAP_CLEANUP_DEFAULTS.maxAutoMergeRegionPixels,
   ))
   const shouldMerge = input.mergeTinyRegions ?? true
 

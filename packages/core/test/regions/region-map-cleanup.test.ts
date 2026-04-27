@@ -246,6 +246,38 @@ describe('mergeTinyRegions', () => {
     expect(rerouted).toBe(region1)
   })
 
+  it('resolves tiny→tiny→large chains in a single pass', () => {
+    // Three positive regions in a 12x1 strip:
+    //   tiny A (id=2, 1 px)  ── 1 px gap ──  tiny B (id=3, 1 px)
+    //                                       │
+    //                                       1 px gap
+    //                                       │
+    //   large C (id=1, 5 px)
+    // With searchRadius=2: A's nearest is B (distance 2), B's
+    // nearest is C (distance 2). Path-compressed merge map
+    // collapses A→B→C into A→C and B→C, so both tinies resolve
+    // to C in one pass.
+    const { data, width, height } = regionGrid([
+      [2, 0, 3, 0, 1, 1, 1, 1, 1],
+    ])
+    const r = mergeTinyRegions({
+      regionMapData: data, width, height,
+      minRegionPixels: 2,
+      maxAutoMergeRegionPixels: 100,
+      searchRadius: 2,
+    })
+    // Both tiny ids reported as removed, using their **original** ids.
+    expect(r.removedRegionIds).toEqual([2, 3])
+    expect(r.mergedCount).toBe(2)
+    // After renumbering, every formerly-positive cell shares the same
+    // (renumbered) id — i.e. all three originally-distinct regions
+    // ended up in C's group.
+    const target = r.regionMapData[4]! // formerly id=1 (large C)
+    expect(target).toBeGreaterThan(0)
+    expect(r.regionMapData[0]).toBe(target) // formerly id=2 (tiny A)
+    expect(r.regionMapData[2]).toBe(target) // formerly id=3 (tiny B)
+  })
+
   it('skips tiny regions larger than maxAutoMergeRegionPixels', () => {
     // Region 2 has 4 pixels. minRegionPixels=10 → "tiny", but
     // maxAutoMergeRegionPixels=2 forbids the merge.
