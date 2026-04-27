@@ -99,15 +99,16 @@ on top of those pixels, so the user sees black, not paint.
 
 ---
 
-## How the line art stays unchanged
+## How the line art stays unchanged (and lets paint show through)
 
 The panel layers three canvases at the same dimensions inside a single
 stacking context:
 
 ```
 +----------------------------------+
-|  coloring-page-line-art          |  ← drawn from the uploaded image,
-|  (pointer-events: none, on top)  |    pixel-identical, no smoothing
+|  coloring-page-line-art          |  ← alpha-keyed view of the upload:
+|  (pointer-events: none, on top)  |    dark outline opaque, white →
+|                                  |    transparent so paint shows through
 +----------------------------------+
 |  coloring-page-debug             |  ← optional region/mask overlays
 |  (pointer-events: none)          |
@@ -119,9 +120,25 @@ stacking context:
 
 The stage canvas is owned by an isolated `DrawingEngine` instance with
 a single `paint_raster` layer; tap-to-fill and brush strokes write
-into that layer. The line-art overlay reads the original image with
-`imageSmoothingEnabled = false` so the black outline stays
-pixel-perfect at any zoom.
+into that layer. The line-art overlay does **not** draw the raw
+uploaded image — that would render the white background opaque and
+hide everything you painted. Instead, on load we call
+`buildAlphaKeyedLineArtFromImage` to build a derived RGBA buffer
+where:
+
+- pure black (`luminance = 0`) → fully opaque black,
+- pure white (`luminance = 255`) → fully transparent,
+- anti-aliased grey edges → semi-transparent dark (preserves smooth
+  edges without halos),
+- any input alpha less than 255 is multiplied through (no
+  double-keying for already-keyed PNGs).
+
+The original RGB is preserved, so a coloring page printed in sepia or
+dark grey keeps its color — only the white background becomes
+see-through. The uploaded image data is never modified; this is a
+fresh derived buffer drawn into the overlay with `putImageData` and
+`imageSmoothingEnabled = false` so outline pixels stay crisp at any
+zoom.
 
 ---
 

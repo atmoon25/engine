@@ -3,6 +3,7 @@ import {
   COLORING_PAGE_REGION_DEFAULTS,
   detectRegionsFromRGBA,
 } from './coloring-page-region-detection.js'
+import { buildAlphaKeyedLineArtRGBA } from './coloring-page-region-preprocessor.js'
 
 const BLACK = [0, 0, 0, 255] as const
 const WHITE = [255, 255, 255, 255] as const
@@ -144,5 +145,68 @@ describe('detectRegionsFromRGBA', () => {
   it('rejects ill-formed inputs', () => {
     expect(() => detectRegionsFromRGBA(new Uint8Array(0), 0, 0)).toThrow()
     expect(() => detectRegionsFromRGBA(new Uint8Array(3), 1, 1)).toThrow()
+  })
+})
+
+describe('buildAlphaKeyedLineArtRGBA', () => {
+  /** Helper: build a 1x4 buffer of black, white, mid-grey, half-alpha-grey. */
+  const buildSample = (): Uint8Array => {
+    const buf = new Uint8Array(4 * 4)
+    // px0: pure black, opaque
+    buf[0] = 0; buf[1] = 0; buf[2] = 0; buf[3] = 255
+    // px1: pure white, opaque
+    buf[4] = 255; buf[5] = 255; buf[6] = 255; buf[7] = 255
+    // px2: 50% grey, opaque
+    buf[8] = 128; buf[9] = 128; buf[10] = 128; buf[11] = 255
+    // px3: pure black, half input alpha
+    buf[12] = 0; buf[13] = 0; buf[14] = 0; buf[15] = 128
+    return buf
+  }
+
+  it('keys white background to transparent', () => {
+    const out = buildAlphaKeyedLineArtRGBA(buildSample())
+    expect(out[7]).toBe(0) // white alpha → 0
+  })
+
+  it('leaves dark outline pixels fully opaque', () => {
+    const out = buildAlphaKeyedLineArtRGBA(buildSample())
+    expect(out[3]).toBe(255) // pure-black opaque-input alpha → 255
+  })
+
+  it('produces semi-transparent output for mid-grey edges', () => {
+    const out = buildAlphaKeyedLineArtRGBA(buildSample())
+    // mid-grey luminance ~128, so output alpha ~127.
+    expect(out[11]).toBeGreaterThan(120)
+    expect(out[11]).toBeLessThan(135)
+  })
+
+  it('respects pre-keyed input alpha (no double-keying)', () => {
+    const out = buildAlphaKeyedLineArtRGBA(buildSample())
+    // px3: black with half input alpha → output alpha ~ 255 * 0.5 = 128.
+    expect(out[15]).toBeGreaterThan(120)
+    expect(out[15]).toBeLessThan(135)
+  })
+
+  it('preserves the original RGB so colored line art keeps its color', () => {
+    // Sepia-toned line: warm dark color on white.
+    const buf = new Uint8Array([
+      80, 50, 30, 255,    // dark sepia line pixel
+      255, 255, 255, 255, // white background
+    ])
+    const out = buildAlphaKeyedLineArtRGBA(buf)
+    expect(out[0]).toBe(80)
+    expect(out[1]).toBe(50)
+    expect(out[2]).toBe(30)
+    // Sepia line stays mostly opaque.
+    expect(out[3]).toBeGreaterThan(190)
+    // White stays transparent.
+    expect(out[7]).toBe(0)
+  })
+
+  it('does not modify the input buffer', () => {
+    const buf = buildSample()
+    const snapshot = new Uint8Array(buf)
+    buildAlphaKeyedLineArtRGBA(buf)
+    expect(Array.from(buf)).toEqual(Array.from(snapshot))
   })
 })

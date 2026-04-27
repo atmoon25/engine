@@ -26,6 +26,7 @@ import {
   type ColoringPageRegionData,
 } from '../coloring-page/coloring-page-region-detection.js'
 import {
+  buildAlphaKeyedLineArtFromImage,
   buildSampleColoringPageCanvas,
   preprocessColoringPageImage,
   type ColoringPageImageInput,
@@ -79,6 +80,24 @@ type LoadedPage = {
   readonly regionMapId: RegionMapId
   readonly engineState: EngineState
   readonly preprocessTimeMs: number
+  /**
+   * Pre-computed alpha-keyed view of the uploaded line art. The
+   * uploaded image data is NOT modified; this is a derived
+   * `ImageData`-shaped buffer where white background pixels become
+   * transparent and dark outline pixels stay opaque. Drawn into the
+   * overlay canvas above the engine so paint shows through everything
+   * but the actual line.
+   *
+   * Mapping: alpha = 255 - luminance (Rec. 709). RGB is kept as in
+   * the original, so a coloring page printed in dark grey or sepia
+   * keeps that color — only the white background becomes see-through.
+   * Anti-aliased edges fade gracefully via the continuous mapping.
+   */
+  readonly lineArtAlpha: {
+    readonly width: number
+    readonly height: number
+    readonly data: Uint8ClampedArray
+  }
 }
 
 const hexToRGBA = (hex: string): { r: number; g: number; b: number; a: number } => {
@@ -164,8 +183,25 @@ export const wireColoringPageRegionTestPanel = (
     ctx.clearRect(0, 0, w, h)
     if (!loaded) return
     if (!deps.debugLineArtToggle.checked) return
-    ctx.imageSmoothingEnabled = COLORING_PAGE_REGION_DEFAULTS.imageSmoothingEnabled
-    ctx.drawImage(loaded.image as CanvasImageSource, 0, 0, w, h)
+    // Use the pre-computed alpha-keyed view so paint underneath the
+    // line art shows through. The original uploaded image is not
+    // modified — `lineArtAlpha` is a derived buffer.
+    const { lineArtAlpha } = loaded
+    if (lineArtAlpha.width !== w || lineArtAlpha.height !== h) {
+      // Overlay canvas dimensions drift out of sync with the source —
+      // resize them to match before drawing.
+      deps.lineArtOverlay.width = lineArtAlpha.width
+      deps.lineArtOverlay.height = lineArtAlpha.height
+    }
+    // `new ImageData(Uint8ClampedArray, ...)` is technically the
+    // shorter path, but TS's lib types disagree about whether
+    // `Uint8ClampedArray<ArrayBufferLike>` satisfies the constructor's
+    // `ImageDataArray` (it accepts `ArrayBuffer` only). We round-trip
+    // through `createImageData → set` to dodge that mismatch without
+    // an unsafe cast.
+    const imageData = ctx.createImageData(lineArtAlpha.width, lineArtAlpha.height)
+    imageData.data.set(lineArtAlpha.data)
+    ctx.putImageData(imageData, 0, 0)
   }
 
   const drawDebugOverlay = (): void => {
@@ -278,12 +314,17 @@ export const wireColoringPageRegionTestPanel = (
       try { engineState.engine.dispose() } catch { /* contained */ }
       return
     }
+    // Build the alpha-keyed line art view once at load time. Drawing
+    // the raw image would also paint its white background opaque,
+    // covering the engine canvas underneath.
+    const lineArtAlpha = buildAlphaKeyedLineArtFromImage(image)
     loaded = {
       image,
       regionData,
       regionMapId: reg.value.regionMapId,
       engineState,
       preprocessTimeMs,
+      lineArtAlpha,
     }
     setStatus(`Loaded ${w}×${h} · ${regionData.regionCount} regions · ${preprocessTimeMs.toFixed(1)} ms`)
     refresh()

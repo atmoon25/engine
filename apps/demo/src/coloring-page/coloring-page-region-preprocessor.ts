@@ -82,6 +82,74 @@ const imageHeight = (img: ColoringPageImageInput): number => {
 }
 
 /**
+ * Pure helper: build an alpha-keyed copy of a line-art RGBA buffer so
+ * that white background pixels become transparent and dark outline
+ * pixels stay opaque. Used by the demo overlay to render the line art
+ * on top of paint without covering it.
+ *
+ * Mapping:
+ *   alpha_out = clamp(255 - lum, 0, 255)  // Rec. 709 luminance
+ *   rgb_out   = rgb_in   (preserves original line color, e.g. sepia)
+ *
+ * Pure black (lum=0)  → fully opaque black.
+ * Pure white (lum=255) → fully transparent.
+ * Anti-aliased grey (lum=128) → semi-transparent grey edge.
+ *
+ * If the source pixel has zero input alpha (already transparent), the
+ * output stays transparent. If a source pixel has reduced alpha, we
+ * scale by `alpha_in / 255` so the output respects an already-keyed
+ * input (no double-keying).
+ *
+ * The input buffer is not modified.
+ */
+export const buildAlphaKeyedLineArtRGBA = (
+  rgba: Uint8Array | Uint8ClampedArray,
+): Uint8ClampedArray => {
+  const out = new Uint8ClampedArray(rgba.length)
+  for (let i = 0; i < rgba.length; i += 4) {
+    const r = rgba[i]!
+    const g = rgba[i + 1]!
+    const b = rgba[i + 2]!
+    const aIn = rgba[i + 3]!
+    const lum = Math.round(r * 0.2126 + g * 0.7152 + b * 0.0722)
+    const aOut = Math.round((255 - lum) * (aIn / 255))
+    // Clamp explicitly: Uint8ClampedArray will clamp on assign, but
+    // the Math.round above means we never need to.
+    out[i] = r
+    out[i + 1] = g
+    out[i + 2] = b
+    out[i + 3] = aOut
+  }
+  return out
+}
+
+/**
+ * Convenience: decode a `ColoringPageImageInput` into an alpha-keyed
+ * RGBA byte buffer at the image's native dimensions. Caches go in the
+ * caller — this function always allocates a fresh buffer and never
+ * mutates the input image.
+ */
+export const buildAlphaKeyedLineArtFromImage = (
+  image: ColoringPageImageInput,
+): {
+  width: number
+  height: number
+  data: Uint8ClampedArray
+} => {
+  const width = image instanceof HTMLImageElement ? (image.naturalWidth || image.width) : image.width
+  const height = image instanceof HTMLImageElement ? (image.naturalHeight || image.height) : image.height
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) throw new Error('buildAlphaKeyedLineArtFromImage: 2d context unavailable')
+  ctx.imageSmoothingEnabled = COLORING_PAGE_REGION_DEFAULTS.imageSmoothingEnabled
+  ctx.drawImage(image as CanvasImageSource, 0, 0, width, height)
+  const imageData = ctx.getImageData(0, 0, width, height)
+  return { width, height, data: buildAlphaKeyedLineArtRGBA(imageData.data) }
+}
+
+/**
  * Build an in-memory canvas containing a small built-in sample
  * coloring page. Useful for "Load Sample" without shipping image
  * assets. The output is a black-on-white 240x180 outline of three
