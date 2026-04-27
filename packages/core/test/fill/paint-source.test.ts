@@ -364,4 +364,60 @@ describe('paint-source: resolvePaintSource', () => {
     const fromResolved = sampleResolvedPaintSourceAtPoint(resolved.value, { x: 5, y: 0 })
     expect(direct).toEqual(fromResolved)
   })
+
+  it('rejects invalid linear repeat mode at runtime', () => {
+    const r = resolvePaintSource({
+      kind: 'linear-gradient',
+      from: { x: 0, y: 0 },
+      to: { x: 10, y: 0 },
+      stops: [{ offset: 0, color: RED }, { offset: 1, color: BLUE }],
+      repeat: 'tile' as never,
+    })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('rejects invalid linear colorSpace at runtime', () => {
+    const r = resolvePaintSource({
+      kind: 'linear-gradient',
+      from: { x: 0, y: 0 },
+      to: { x: 10, y: 0 },
+      stops: [{ offset: 0, color: RED }, { offset: 1, color: BLUE }],
+      colorSpace: 'oklab' as never,
+    })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('rejects invalid radial repeat mode at runtime', () => {
+    const r = resolvePaintSource({
+      kind: 'radial-gradient',
+      center: { x: 0, y: 0 }, radius: 4,
+      stops: [{ offset: 0, color: RED }, { offset: 1, color: BLUE }],
+      repeat: 'wrap' as never,
+    })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('rejects invalid radial colorSpace at runtime', () => {
+    const r = resolvePaintSource({
+      kind: 'radial-gradient',
+      center: { x: 0, y: 0 }, radius: 4,
+      stops: [{ offset: 0, color: RED }, { offset: 1, color: BLUE }],
+      colorSpace: 'lab' as never,
+    })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('rejects invalid rainbow repeat mode at runtime', () => {
+    const r = resolvePaintSource({
+      kind: 'rainbow-gradient',
+      from: { x: 0, y: 0 }, to: { x: 10, y: 0 },
+      repeat: 'cycle' as never,
+    })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
 })

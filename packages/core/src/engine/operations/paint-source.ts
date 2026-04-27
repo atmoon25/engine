@@ -267,6 +267,38 @@ const hsvToSrgb = (h: number, s: number, v: number): ColorRGBA => {
 const EPSILON = 1e-9
 
 /**
+ * Validate a runtime `repeat` mode. The TypeScript union narrows it at
+ * compile time, but plain JS / JSON callers can pass arbitrary strings —
+ * silently falling back to a default would be a footgun, so we reject
+ * unknown values explicitly.
+ */
+const resolveGradientRepeatMode = (
+  value: unknown,
+): EngineResult<GradientRepeatMode> => {
+  if (value === undefined) return ok(DEFAULT_GRADIENT_REPEAT_MODE)
+  if (value === 'clamp' || value === 'repeat' || value === 'mirror') return ok(value)
+  return err('invalid_argument',
+    `invalid gradient repeat mode '${String(value)}'` +
+    ` (expected 'clamp' | 'repeat' | 'mirror')`)
+}
+
+/**
+ * Validate a runtime `colorSpace`. Same rationale as
+ * {@link resolveGradientRepeatMode}: silently ignoring an unknown
+ * colorSpace would change interpolation semantics in ways the caller
+ * can't notice, so we reject unknown values.
+ */
+const resolveGradientColorSpace = (
+  value: unknown,
+): EngineResult<GradientColorSpace> => {
+  if (value === undefined) return ok(DEFAULT_GRADIENT_COLOR_SPACE)
+  if (value === 'srgb' || value === 'linear-rgb') return ok(value)
+  return err('invalid_argument',
+    `invalid gradient colorSpace '${String(value)}'` +
+    ` (expected 'srgb' | 'linear-rgb')`)
+}
+
+/**
  * Validate + normalize a paint source for use by fill ops. Cheap to
  * call once per fill; expensive to call once per pixel (it sorts stops).
  *
@@ -317,13 +349,17 @@ const resolveLinear = (
   }
   const stops = normalizeGradientStops(paint.stops)
   if (!stops.ok) return stops
+  const colorSpace = resolveGradientColorSpace(paint.colorSpace)
+  if (!colorSpace.ok) return colorSpace
+  const repeat = resolveGradientRepeatMode(paint.repeat)
+  if (!repeat.ok) return repeat
   return ok({
     kind: 'linear-gradient',
     from: { x: paint.from.x, y: paint.from.y },
     to: { x: paint.to.x, y: paint.to.y },
     stops: stops.value,
-    colorSpace: paint.colorSpace ?? DEFAULT_GRADIENT_COLOR_SPACE,
-    repeat: paint.repeat ?? DEFAULT_GRADIENT_REPEAT_MODE,
+    colorSpace: colorSpace.value,
+    repeat: repeat.value,
     lenSq,
   })
 }
@@ -340,13 +376,17 @@ const resolveRadial = (
   }
   const stops = normalizeGradientStops(paint.stops)
   if (!stops.ok) return stops
+  const colorSpace = resolveGradientColorSpace(paint.colorSpace)
+  if (!colorSpace.ok) return colorSpace
+  const repeat = resolveGradientRepeatMode(paint.repeat)
+  if (!repeat.ok) return repeat
   return ok({
     kind: 'radial-gradient',
     center: { x: paint.center.x, y: paint.center.y },
     radius: paint.radius,
     stops: stops.value,
-    colorSpace: paint.colorSpace ?? DEFAULT_GRADIENT_COLOR_SPACE,
-    repeat: paint.repeat ?? DEFAULT_GRADIENT_REPEAT_MODE,
+    colorSpace: colorSpace.value,
+    repeat: repeat.value,
   })
 }
 
@@ -373,12 +413,14 @@ const resolveRainbow = (
     return err('invalid_argument',
       `rainbow gradient alpha must be a finite number (got ${paint.alpha})`)
   }
+  const repeat = resolveGradientRepeatMode(paint.repeat)
+  if (!repeat.ok) return repeat
   return ok({
     kind: 'rainbow-gradient',
     from: { x: paint.from.x, y: paint.from.y },
     to: { x: paint.to.x, y: paint.to.y },
     alpha,
-    repeat: paint.repeat ?? DEFAULT_GRADIENT_REPEAT_MODE,
+    repeat: repeat.value,
     lenSq,
   })
 }

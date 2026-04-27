@@ -297,3 +297,288 @@ describe('fillRegion — gradient PaintSources', () => {
     expect(tilePixelAt(renderer, id, 0, 0)).toEqual(after)
   })
 })
+
+describe('gradient fills — runtime validation rejects bad enums', () => {
+  it('fillAtPoint rejects invalid linear repeat mode', () => {
+    const { engine, renderer, layerId: id } = makeEngine({ width: 4, height: 4 })
+    seedWhite(renderer, id, 4, 4)
+    const r = engine.fillAtPoint({
+      point: { x: 0, y: 0 },
+      paint: {
+        kind: 'linear-gradient',
+        from: { x: 0, y: 0 },
+        to: { x: 4, y: 0 },
+        stops: [
+          { offset: 0, color: RED },
+          { offset: 1, color: BLUE },
+        ],
+        repeat: 'tile' as never,
+      },
+    })
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error.code).toBe('invalid_argument')
+    // Layer must remain untouched.
+    expect(tilePixelAt(renderer, id, 0, 0)).toEqual([255, 255, 255, 255])
+  })
+
+  it('fillAtPoint rejects invalid linear colorSpace', () => {
+    const { engine, renderer, layerId: id } = makeEngine({ width: 4, height: 4 })
+    seedWhite(renderer, id, 4, 4)
+    const r = engine.fillAtPoint({
+      point: { x: 0, y: 0 },
+      paint: {
+        kind: 'linear-gradient',
+        from: { x: 0, y: 0 },
+        to: { x: 4, y: 0 },
+        stops: [
+          { offset: 0, color: RED },
+          { offset: 1, color: BLUE },
+        ],
+        colorSpace: 'oklab' as never,
+      },
+    })
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('fillRegion rejects invalid radial colorSpace', () => {
+    const W = 4, H = 4
+    const { engine, renderer, layerId: id } = makeEngine({ width: W, height: H })
+    seedWhite(renderer, id, W, H)
+    const map = new Uint8Array(W * H).fill(1)
+    const reg = engine.registerRegionMap({
+      source: { kind: 'uint8-region-map', width: W, height: H, data: map },
+    })
+    if (!reg.ok) return
+    const r = engine.fillRegion({
+      regionMapId: reg.value.regionMapId,
+      regionId: 1,
+      paint: {
+        kind: 'radial-gradient',
+        center: { x: 2, y: 2 }, radius: 2,
+        stops: [
+          { offset: 0, color: RED },
+          { offset: 1, color: BLUE },
+        ],
+        colorSpace: 'lab' as never,
+      },
+    })
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error.code).toBe('invalid_argument')
+    expect(tilePixelAt(renderer, id, 0, 0)).toEqual([255, 255, 255, 255])
+  })
+
+  it('fillRegion rejects invalid rainbow repeat mode', () => {
+    const W = 4, H = 4
+    const { engine, renderer, layerId: id } = makeEngine({ width: W, height: H })
+    seedWhite(renderer, id, W, H)
+    const map = new Uint8Array(W * H).fill(1)
+    const reg = engine.registerRegionMap({
+      source: { kind: 'uint8-region-map', width: W, height: H, data: map },
+    })
+    if (!reg.ok) return
+    const r = engine.fillRegion({
+      regionMapId: reg.value.regionMapId,
+      regionId: 1,
+      paint: {
+        kind: 'rainbow-gradient',
+        from: { x: 0, y: 0 }, to: { x: W, y: 0 },
+        repeat: 'cycle' as never,
+      },
+    })
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error.code).toBe('invalid_argument')
+  })
+})
+
+describe('gradient fills — no-op history suppression', () => {
+  /**
+   * Pop every undoable entry off the history. Returns the count we
+   * peeled off — handy for asserting "exactly N history entries
+   * since the last fixed point" without needing a `historyLen`
+   * accessor on the engine.
+   */
+  const drainUndo = (engine: ReturnType<typeof makeEngine>['engine']): number => {
+    let n = 0
+    while (engine.undo().ok) n++
+    return n
+  }
+
+  it('fillRegion: re-applying the same gradient produces no second history entry', () => {
+    const W = 4, H = 4
+    const { engine, renderer, layerId: id } = makeEngine({ width: W, height: H })
+    seedWhite(renderer, id, W, H)
+    const map = new Uint8Array(W * H).fill(1)
+    const reg = engine.registerRegionMap({
+      source: { kind: 'uint8-region-map', width: W, height: H, data: map },
+    })
+    if (!reg.ok) return
+    const paint = {
+      kind: 'linear-gradient' as const,
+      from: { x: 0, y: 0 },
+      to: { x: W, y: 0 },
+      stops: [
+        { offset: 0, color: RED },
+        { offset: 1, color: BLUE },
+      ],
+    }
+    const first = engine.fillRegion({
+      regionMapId: reg.value.regionMapId, regionId: 1, paint,
+    })
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.changedPixelCount).toBeGreaterThan(0)
+    const afterFirst = tilePixelAt(renderer, id, 0, 0)
+
+    const second = engine.fillRegion({
+      regionMapId: reg.value.regionMapId, regionId: 1, paint,
+    })
+    expect(second.ok).toBe(true)
+    if (!second.ok) return
+    expect(second.value.changedPixelCount).toBe(0)
+    expect(second.value.bounds).toBeNull()
+    expect(second.value.skippedReason).toBe('replacement_matches_target')
+
+    // Single undo restores the original white pixels — that proves
+    // the second fill never created its own history entry.
+    expect(engine.undo().ok).toBe(true)
+    expect(tilePixelAt(renderer, id, 0, 0)).toEqual([255, 255, 255, 255])
+
+    // Redo restores the post-first-fill pixels.
+    expect(engine.redo().ok).toBe(true)
+    expect(tilePixelAt(renderer, id, 0, 0)).toEqual(afterFirst)
+  })
+
+  it('fillAtPoint: re-applying the same gradient produces no second history entry', () => {
+    const W = 4, H = 4
+    const { engine, renderer, layerId: id } = makeEngine({ width: W, height: H })
+    seedWhite(renderer, id, W, H)
+    const paint = {
+      kind: 'linear-gradient' as const,
+      from: { x: 0, y: 0 },
+      to: { x: W, y: 0 },
+      stops: [
+        { offset: 0, color: RED },
+        { offset: 1, color: BLUE },
+      ],
+    }
+    const first = engine.fillAtPoint({
+      point: { x: 0, y: 0 }, paint,
+    })
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.value.changedPixelCount).toBeGreaterThan(0)
+    const afterFirst = tilePixelAt(renderer, id, 0, 0)
+
+    const second = engine.fillAtPoint({
+      point: { x: 0, y: 0 }, paint,
+    })
+    expect(second.ok).toBe(true)
+    if (!second.ok) return
+    expect(second.value.changedPixelCount).toBe(0)
+    expect(second.value.bounds).toBeNull()
+    expect(second.value.skippedReason).toBe('replacement_matches_target')
+
+    // Same evidence: a single undo restores the pre-first-fill pixels.
+    expect(engine.undo().ok).toBe(true)
+    expect(tilePixelAt(renderer, id, 0, 0)).toEqual([255, 255, 255, 255])
+    expect(engine.redo().ok).toBe(true)
+    expect(tilePixelAt(renderer, id, 0, 0)).toEqual(afterFirst)
+    drainUndo(engine)
+  })
+
+  it('solid fill — re-application is still a no-op (regression)', () => {
+    const { engine, renderer, layerId: id } = makeEngine({ width: 4, height: 4 })
+    seedWhite(renderer, id, 4, 4)
+    const first = engine.fillAtPoint({
+      point: { x: 0, y: 0 },
+      paint: { kind: 'solid', color: RED },
+    })
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    const second = engine.fillAtPoint({
+      point: { x: 0, y: 0 },
+      paint: { kind: 'solid', color: RED },
+    })
+    expect(second.ok).toBe(true)
+    if (!second.ok) return
+    expect(second.value.changedPixelCount).toBe(0)
+    expect(second.value.skippedReason).toBe('replacement_matches_target')
+    // Single undo restores white.
+    expect(engine.undo().ok).toBe(true)
+    expect(tilePixelAt(renderer, id, 0, 0)).toEqual([255, 255, 255, 255])
+  })
+})
+
+describe('gradient fills — maxPixels budget behavior', () => {
+  it('fillRegion: gradient over budget returns budget_exceeded with no commit', () => {
+    const W = 8, H = 8
+    const { engine, renderer, layerId: id } = makeEngine({ width: W, height: H })
+    seedWhite(renderer, id, W, H)
+    const map = new Uint8Array(W * H).fill(1)
+    const reg = engine.registerRegionMap({
+      source: { kind: 'uint8-region-map', width: W, height: H, data: map },
+    })
+    if (!reg.ok) return
+    const r = engine.fillRegion({
+      regionMapId: reg.value.regionMapId,
+      regionId: 1,
+      paint: {
+        kind: 'linear-gradient',
+        from: { x: 0, y: 0 },
+        to: { x: W, y: 0 },
+        stops: [
+          { offset: 0, color: RED },
+          { offset: 1, color: BLUE },
+        ],
+      },
+      maxPixels: 4,
+    })
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error.code).toBe('budget_exceeded')
+    // Renderer pixels remain untouched.
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        expect(tilePixelAt(renderer, id, x, y)).toEqual([255, 255, 255, 255])
+      }
+    }
+    // No history was recorded for this fill — the only undoable
+    // entry is the addLayer.
+    expect(engine.undo().ok).toBe(true)
+    expect(engine.undo().ok).toBe(false)
+  })
+
+  it('fillAtPoint: gradient over budget returns budget_exceeded with no commit', () => {
+    const W = 8, H = 8
+    const { engine, renderer, layerId: id } = makeEngine({ width: W, height: H })
+    seedWhite(renderer, id, W, H)
+    const r = engine.fillAtPoint({
+      point: { x: 0, y: 0 },
+      paint: {
+        kind: 'radial-gradient',
+        center: { x: W / 2, y: H / 2 },
+        radius: W / 2,
+        stops: [
+          { offset: 0, color: RED },
+          { offset: 1, color: BLUE },
+        ],
+      },
+      maxPixels: 4,
+    })
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error.code).toBe('budget_exceeded')
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        expect(tilePixelAt(renderer, id, x, y)).toEqual([255, 255, 255, 255])
+      }
+    }
+    expect(engine.undo().ok).toBe(true)
+    expect(engine.undo().ok).toBe(false)
+  })
+})

@@ -138,17 +138,18 @@ export const fillRegionPixels = (input: {
     if (regionData[i] !== regionId) continue
     const px = i * 4
     let nr = r, ng = g, nb = b, na = a
+    const x = i % width
+    const y = (i - x) / width
     if (paintSampler !== null) {
-      const x = i % width
-      const y = (i - x) / width
       const c = paintSampler(x, y)
       nr = c.r; ng = c.g; nb = c.b; na = c.a
     }
-    // Identity-skip is only a true no-op for the solid path — for
-    // gradients the per-pixel target color almost always differs and
-    // the comparison would just slow us down.
-    if (paintSampler === null
-        && working[px] === nr && working[px + 1] === ng
+    // Identity-skip applies to BOTH paths — for solids it's the
+    // existing fast no-op; for gradients it suppresses no-op history
+    // when the sampled bytes already match (e.g. user re-applies the
+    // same gradient to the same region twice). Cost is one byte
+    // compare per region pixel either way.
+    if (working[px] === nr && working[px + 1] === ng
         && working[px + 2] === nb && working[px + 3] === na) {
       continue
     }
@@ -160,8 +161,6 @@ export const fillRegionPixels = (input: {
     working[px + 2] = nb
     working[px + 3] = na
     changed++
-    const x = i % width
-    const y = (i - x) / width
     if (x < minX) minX = x
     if (y < minY) minY = y
     if (x > maxX) maxX = x

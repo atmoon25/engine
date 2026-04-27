@@ -35,7 +35,7 @@ import {
 import type { ResolvedPaintSource } from './paint-source.js'
 import {
   extractTileFromDocumentBuffer, readLayerToDocumentBuffer,
-  tileDeltaBytesFromTiles,
+  tileDeltaBytesFromTiles, tilePixelsEqual,
 } from './raster-tile-buffer.js'
 
 /**
@@ -277,10 +277,18 @@ export const fillAtPointOp = (
   // Determine which TILE_SIZE-aligned tiles intersect the dirty rect.
   const affectedTiles = tilesForRect(dirty, { width, height }, TILE_SIZE)
 
-  // Build BEFORE / AFTER tile arrays for the history payload, then commit
-  // each AFTER tile to the renderer.
+  // Build BEFORE / AFTER tile arrays. We DEFER the renderer write so a
+  // gradient that produced byte-identical tiles (e.g. user re-applies
+  // the same gradient to the same region) can short-circuit without
+  // touching either the renderer or history. For solid fills the
+  // algorithm's seed-color no-op already covers this case, but the
+  // gradient path bypasses that check by design (a single seed sample
+  // can't represent the whole fill), so we do a tile-level equality
+  // pass here. The check is only performed when a paint sampler was
+  // installed — keeps the solid hot path zero-overhead.
   const beforeTiles: PaintRasterTileDelta['tiles'][number][] = []
   const afterTiles: PaintRasterTileDelta['tiles'][number][] = []
+  let allTilesIdentical = paintSampler !== undefined
   for (const t of affectedTiles) {
     const beforePixels = tileBefore.get(`${t.tileX}:${t.tileY}`)
       ?? new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
@@ -295,8 +303,22 @@ export const fillAtPointOp = (
       tileX: t.tileX, tileY: t.tileY, tileSize: TILE_SIZE,
       pixels: afterPixels,
     })
+    if (allTilesIdentical && !tilePixelsEqual(beforePixels, afterPixels)) {
+      allTilesIdentical = false
+    }
+  }
+  if (allTilesIdentical) {
+    // Gradient sampler produced bytes that already match the layer.
+    // No renderer write, no history entry — same shape the existing
+    // `replacement_matches_target` no-op returns for solid.
+    return ok({
+      changedPixelCount: 0, bounds: null,
+      skippedReason: 'replacement_matches_target',
+    })
+  }
+  for (const after of afterTiles) {
     ctx.renderer.writeLayerTile(
-      targetLayerId, t.tileX, t.tileY, TILE_SIZE, afterPixels,
+      targetLayerId, after.tileX, after.tileY, TILE_SIZE, after.pixels,
     )
   }
 

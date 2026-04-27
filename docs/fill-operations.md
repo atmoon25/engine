@@ -367,9 +367,35 @@ Gradient fills behave **exactly like solid fills** with respect to:
   BEFORE/AFTER tiles. Undo and redo restore exactly the gradient pixels
   the original fill produced (sampling is deterministic).
 
-The `replacement_matches_target` no-op short-circuit is **disabled** for
-gradient fills — each pixel may sample a different color, and a single
-seed-sample comparison would be misleading.
+### No-op suppression
+
+Gradient fills do not use the cheap seed-color no-op short-circuit
+(`replacement_matches_target`) that solid fills run before flooding,
+because a seed sample cannot represent every pixel of a gradient.
+Instead the engine suppresses no-op history *after* sampling:
+
+- **`fillAtPoint`**: after the scanline fill mutates the working
+  buffer, the engine compares each affected tile's BEFORE bytes to
+  its AFTER bytes. If every affected tile is byte-identical, the
+  renderer is **not written** and **no history entry is recorded** —
+  the call returns `{ changedPixelCount: 0, bounds: null,
+  skippedReason: 'replacement_matches_target' }`.
+- **`fillRegion`**: the per-pixel write loop does a byte compare
+  between the sampled gradient color and the existing pixel; if every
+  region pixel already matches, `changedPixelCount` is `0`, the
+  renderer is not written, and no history entry is recorded.
+
+The post-fill tile equality check is gated on `paintSampler !==
+undefined`, so solid fills keep their zero-overhead fast path.
+
+### Runtime enum validation
+
+`repeat` and `colorSpace` are validated at runtime, not just at the
+type level. Plain JS / JSON callers that pass an unknown value
+(`repeat: 'tile'`, `colorSpace: 'oklab'`) get an `invalid_argument`
+result rather than a silent fallback to a default — silent fallback
+would change interpolation semantics in ways the caller can't
+notice.
 
 ### Coloring-page demo
 
