@@ -7,7 +7,7 @@ import {
   mergeTinyRegions,
   removeIsolatedLineNoise,
   renumberRegions,
-} from './coloring-page-region-cleanup.js'
+} from '../../src/regions/index.js'
 
 /** Build a Uint16Array region map from a 2D array of ids. */
 const regionGrid = (rows: readonly (readonly number[])[]): {
@@ -22,18 +22,6 @@ const regionGrid = (rows: readonly (readonly number[])[]): {
     }
   }
   return { data, width, height }
-}
-
-/**
- * Build a `lineMask` matching a region map: 1 wherever id === 0,
- * 0 elsewhere. Most cleanup tests don't care about the line/colorable
- * distinction (they only feed `regionMapData`), but `analyzeRegionMap`
- * and `cleanupRegionMap` both consume a parallel mask.
- */
-const lineMaskFor = (regionData: Uint16Array): Uint8Array => {
-  const out = new Uint8Array(regionData.length)
-  for (let i = 0; i < regionData.length; i++) out[i] = regionData[i] === 0 ? 1 : 0
-  return out
 }
 
 const lineGrid = (rows: readonly string[]): {
@@ -55,8 +43,6 @@ describe('COLORING_PAGE_REGION_CLEANUP_DEFAULTS', () => {
   it('matches the spec', () => {
     expect(COLORING_PAGE_REGION_CLEANUP_DEFAULTS.minRegionPixels).toBe(24)
     expect(COLORING_PAGE_REGION_CLEANUP_DEFAULTS.tinyRegionMergeRadius).toBe(8)
-    expect(COLORING_PAGE_REGION_CLEANUP_DEFAULTS.closeGapRadius).toBe(1)
-    expect(COLORING_PAGE_REGION_CLEANUP_DEFAULTS.removeIsolatedLinePixels).toBe(true)
     expect(COLORING_PAGE_REGION_CLEANUP_DEFAULTS.maxAutoMergeRegionPixels).toBe(256)
     expect(COLORING_PAGE_REGION_CLEANUP_DEFAULTS.preserveLargeRegions).toBe(true)
   })
@@ -76,9 +62,7 @@ describe('analyzeRegionMap', () => {
       [0, 0, 0, 0],
     ])
     const stats = analyzeRegionMap({
-      regionMapData: data,
-      lineMask: lineMaskFor(data),
-      width, height,
+      regionMapData: data, width, height,
       minRegionPixels: 2,
     })
     expect(stats.regionCount).toBe(2)
@@ -107,17 +91,13 @@ describe('analyzeRegionMap', () => {
       [5, 5, 3, 3],
       [9, 9, 3, 3],
     ])
-    const stats = analyzeRegionMap({
-      regionMapData: data,
-      lineMask: lineMaskFor(data),
-      width, height,
-    })
+    const stats = analyzeRegionMap({ regionMapData: data, width, height })
     expect(stats.regions.map(r => r.regionId)).toEqual([3, 5, 9])
   })
 
   it('flags edge regions and huge regions', () => {
-    // Region 1 is the entire row → touches every edge, dominates the
-    // map → huge. Region 2 is a single interior pixel.
+    // Region 1 covers most of the map → touches every edge → huge.
+    // Region 2 is a single interior pixel.
     const { data, width, height } = regionGrid([
       [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
       [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
@@ -125,9 +105,7 @@ describe('analyzeRegionMap', () => {
       [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
     ])
     const stats = analyzeRegionMap({
-      regionMapData: data,
-      lineMask: lineMaskFor(data),
-      width, height,
+      regionMapData: data, width, height,
       minRegionPixels: 2,
     })
     const r1 = stats.regions.find(r => r.regionId === 1)!
@@ -139,11 +117,24 @@ describe('analyzeRegionMap', () => {
     expect(stats.edgeRegionCount).toBe(1)
   })
 
+  it('linePixelCount counts cells with id 0', () => {
+    const { data, width, height } = regionGrid([
+      [0, 1],
+      [1, 0],
+    ])
+    const stats = analyzeRegionMap({ regionMapData: data, width, height })
+    expect(stats.linePixelCount).toBe(2)
+    expect(stats.colorablePixelCount).toBe(2)
+  })
+
   it('rejects malformed inputs', () => {
     expect(() => analyzeRegionMap({
       regionMapData: new Uint16Array(3),
-      lineMask: new Uint8Array(3),
       width: 2, height: 2,
+    })).toThrow()
+    expect(() => analyzeRegionMap({
+      regionMapData: new Uint16Array(0),
+      width: 0, height: 0,
     })).toThrow()
   })
 })
@@ -180,7 +171,7 @@ describe('renumberRegions', () => {
 
 describe('mergeTinyRegions', () => {
   it('merges a tiny region into a nearby larger one', () => {
-    // Big region 1 covers 6 pixels; tiny region 2 is a single pixel
+    // Region 1 covers 10 pixels; tiny region 2 is a single pixel
     // adjacent to it. With minRegionPixels=4, region 2 is tiny and
     // gets merged into 1.
     const { data, width, height } = regionGrid([
@@ -222,15 +213,15 @@ describe('mergeTinyRegions', () => {
     })
     expect(r.mergedCount).toBe(0)
     expect(r.removedRegionIds).toEqual([])
-    // Renumbering may compact the ids but every original pixel must
-    // still belong to some positive region.
+    // Renumbering may compact the ids but every original pixel
+    // still belongs to some positive region.
     expect(r.regionMapData[2 * 6 + 2]).toBeGreaterThan(0)
   })
 
   it('breaks ties deterministically (larger pixel count wins)', () => {
     // Tiny region 3 sits 1 step away from BOTH region 1 (4 pixels)
-    // and region 2 (2 pixels) — they're equidistant. Tie-break: the
-    // larger one (region 1) wins.
+    // and region 2 (2 pixels) — they are equidistant. Tie-break:
+    // the larger one (region 1) wins.
     //   1 1 . .
     //   1 1 3 2
     //   . . . 2
@@ -247,11 +238,8 @@ describe('mergeTinyRegions', () => {
       maxAutoMergeRegionPixels: 100,
       searchRadius: 2,
     })
-    // Region 3 had 1 pixel < minRegionPixels=2 → tiny; targets are
-    // both region 1 (size 4) and region 2 (size 2). Region 1 wins.
     expect(r.removedRegionIds).toContain(3)
-    // Find the original (1,1) cell now → renumbered region id of
-    // the pixel formerly at (2,1) (region 3) should match the
+    // The pixel formerly at (2,1) (region 3) should match the
     // renumbered id of region 1.
     const rerouted = r.regionMapData[1 * 4 + 2]
     const region1 = r.regionMapData[0 * 4 + 0]
@@ -294,18 +282,17 @@ describe('mergeTinyRegions', () => {
 
 describe('cleanupRegionMap', () => {
   it('merges, renumbers, recomputes bounds and stats, leaves input intact', () => {
-    // Region 9 is tiny (1 px) adjacent to region 5 (8 px). Cleanup
-    // should: merge 9 → 5, then renumber 5 → 1.
+    // Region 9 is tiny (1 px) adjacent to region 5 (8 px). Cleanup:
+    // merge 9 → 5, then renumber 5 → 1.
     const { data, width, height } = regionGrid([
       [5, 5, 5, 5],
       [5, 5, 5, 5],
       [0, 0, 0, 9],
       [0, 0, 0, 0],
     ])
-    const lineMask = lineMaskFor(data)
     const snapshot = Array.from(data)
     const r = cleanupRegionMap({
-      regionMapData: data, lineMask, width, height,
+      regionMapData: data, width, height,
       minRegionPixels: 4,
       tinyRegionMergeRadius: 2,
       maxAutoMergeRegionPixels: 100,
@@ -313,13 +300,10 @@ describe('cleanupRegionMap', () => {
     })
     expect(r.mergedTinyRegionCount).toBe(1)
     expect(r.removedRegionIds).toEqual([9])
-    // After renumbering there is exactly one region with id 1.
     expect(r.regionCount).toBe(1)
     expect(r.regionBounds).toHaveLength(1)
     expect(r.regionBounds[0]!.regionId).toBe(1)
-    // The previously-9 pixel is now part of region 1.
     expect(r.regionMapData[2 * 4 + 3]).toBe(1)
-    // Stats and bounds are recomputed.
     expect(r.stats.regionCount).toBe(1)
     expect(r.stats.colorablePixelCount).toBe(9)
     // Original input untouched.
@@ -331,15 +315,13 @@ describe('cleanupRegionMap', () => {
       [5, 5, 0, 9],
       [5, 5, 0, 0],
     ])
-    const lineMask = lineMaskFor(data)
     const r = cleanupRegionMap({
-      regionMapData: data, lineMask, width, height,
+      regionMapData: data, width, height,
       minRegionPixels: 100, // everything is tiny
       mergeTinyRegions: false,
     })
     expect(r.mergedTinyRegionCount).toBe(0)
     expect(r.regionCount).toBe(2)
-    // Region ids renumbered to 1..N in scan order.
     expect(r.regionMapData[0]).toBe(1)
     expect(r.regionMapData[3]).toBe(2)
   })
@@ -347,7 +329,6 @@ describe('cleanupRegionMap', () => {
 
 describe('removeIsolatedLineNoise', () => {
   it('removes a truly isolated dust pixel and preserves a real 3-px line', () => {
-    // Layout (B=line, .=non-line):
     //   . . . . . . .
     //   . B . . . . .   <- isolated dust pixel at (1,1)
     //   . . . . . . .
@@ -367,7 +348,7 @@ describe('removeIsolatedLineNoise', () => {
       maxLineNeighbors: 0,
     })
     expect(out[1 * width + 1]).toBe(0) // dust gone
-    expect(out[3 * width + 3]).toBe(1) // line preserved
+    expect(out[3 * width + 3]).toBe(1)
     expect(out[3 * width + 4]).toBe(1)
     expect(out[3 * width + 5]).toBe(1)
   })
@@ -384,8 +365,6 @@ describe('removeIsolatedLineNoise', () => {
       'BB..',
     ])
     const out = removeIsolatedLineNoise({ lineMask: mask, width, height })
-    // Default maxLineNeighbors=1 → both dust and the 2-px endpoints
-    // are removed.
     expect(out[1 * width + 1]).toBe(0)
     expect(out[3 * width + 0]).toBe(0)
     expect(out[3 * width + 1]).toBe(0)
@@ -401,8 +380,6 @@ describe('removeIsolatedLineNoise', () => {
 
 describe('closeTinyLineGaps', () => {
   it('closes a 1-px gap between two adjacent line segments', () => {
-    // Two horizontal line segments separated by a single non-line
-    // pixel at column 3 in row 1. Close-by-1 should fill the gap.
     //   B B B B B B B
     //   B B B . B B B   <- 1-px gap at (3,1)
     //   B B B B B B B
@@ -416,18 +393,10 @@ describe('closeTinyLineGaps', () => {
   })
 
   it('leaves a wide opening open', () => {
-    // A 3-pixel-wide gap is wider than the closure radius=1 along the
-    // horizontal axis — but the dilation also brings in line pixels
-    // from the rows above and below, which have no gap. To keep the
-    // opening genuinely open, build a fixture where no line pixel is
-    // within `radius` along ANY axis of the gap interior.
-    //   B B B B B B B B B
-    //   B . . . . . . . B
-    //   B . . . . . . . B
-    //   B . . . . . . . B
-    //   B . . . . . . . B
-    //   B . . . . . . . B
-    //   B B B B B B B B B
+    // 9-wide × 7-tall fixture: the inside of the box is 7 columns
+    // wide and 5 rows tall. With radius=1, the close should pull
+    // the wall inward by one but leave the interior pixels
+    // > radius from any edge non-line.
     const { mask, width, height } = lineGrid([
       'BBBBBBBBB',
       'B.......B',

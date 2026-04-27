@@ -1,180 +1,52 @@
 /**
- * Demo-side region-map cleanup / repair utilities.
+ * Reusable region-map cleanup / repair primitives.
  *
- * Real uploaded coloring pages frequently produce noisy region maps —
- * dust speckles, dangling line bits, tiny disconnected islands, and
- * the like. The engine treats `regionMapData` as opaque: cleanup must
- * happen on the host side before `registerRegionMap`. This module is
- * pure on typed-array inputs so it stays unit-testable without a DOM,
- * and it never mutates its inputs.
+ * Real-world preprocessing pipelines (e.g. uploaded coloring pages,
+ * scanned line art, machine-segmented imagery) often produce noisy
+ * region maps: dust speckles, tiny disconnected islands, dangling
+ * line bits, and the occasional accidentally-merged background.
+ * These utilities give hosts a way to inspect and clean a region
+ * map *before* registering it with an engine.
  *
- * Scope: this is a debug / tuning helper for the demo panel. It does
- * not touch the visible uploaded line-art image, it does not run
- * AI / image-model cleanup, and it is intentionally not wired into
- * the core engine.
+ * The functions here are pure on typed-array inputs — no DOM, no
+ * canvas, no engine state. They never mutate their inputs. Region
+ * 0 is reserved for line / no-region and is preserved through
+ * every transformation.
  */
 
-/**
- * Threshold for `RegionStats.isHuge`: a region is considered huge if
- * it covers more than this fraction of all colorable pixels. Useful
- * for surfacing accidental "everything merged into the background"
- * cases in the debug stats.
- */
-const HUGE_REGION_FRACTION = 0.35
+import {
+  analyzeRegionMap,
+  validateRegionMapDimensions,
+  type RegionMapStats,
+} from './region-map-analysis.js'
 
 export const COLORING_PAGE_REGION_CLEANUP_DEFAULTS = Object.freeze({
   minRegionPixels: 24,
   tinyRegionMergeRadius: 8,
-  closeGapRadius: 1,
-  removeIsolatedLinePixels: true,
   maxAutoMergeRegionPixels: 256,
   preserveLargeRegions: true,
 })
 
-export type RegionStats = {
-  readonly regionId: number
-  readonly pixelCount: number
-  readonly minX: number
-  readonly minY: number
-  readonly maxX: number
-  readonly maxY: number
-  readonly width: number
-  readonly height: number
-  readonly touchesEdge: boolean
-  readonly isTiny: boolean
-  readonly isHuge: boolean
-}
-
-export type RegionMapStats = {
-  readonly width: number
-  readonly height: number
-  readonly regionCount: number
-  readonly colorablePixelCount: number
-  readonly linePixelCount: number
-  readonly tinyRegionCount: number
-  readonly edgeRegionCount: number
-  readonly largestRegionId: number | null
-  readonly largestRegionPixels: number
-  readonly regions: readonly RegionStats[]
-}
-
-const validateDimensions = (width: number, height: number, ctx: string): void => {
-  if (!Number.isFinite(width) || !Number.isFinite(height) ||
-      width <= 0 || height <= 0 ||
-      Math.floor(width) !== width || Math.floor(height) !== height) {
-    throw new Error(`${ctx}: dimensions must be positive integers (got ${width}x${height})`)
-  }
-}
-
-/**
- * Compute per-region pixel counts, bounds, and a few "is this region
- * suspicious?" flags. Region 0 is reserved for line / no-region and
- * is intentionally excluded from the returned regions array.
- */
-export const analyzeRegionMap = (input: {
-  readonly regionMapData: Uint16Array
-  readonly lineMask: Uint8Array
-  readonly width: number
-  readonly height: number
+export type RegionCleanupOptions = {
   readonly minRegionPixels?: number
-}): RegionMapStats => {
-  const { regionMapData, lineMask, width, height } = input
-  validateDimensions(width, height, 'analyzeRegionMap')
-  const total = width * height
-  if (regionMapData.length !== total) {
-    throw new Error(
-      `analyzeRegionMap: regionMapData length ${regionMapData.length} != expected ${total}`)
-  }
-  if (lineMask.length !== total) {
-    throw new Error(
-      `analyzeRegionMap: lineMask length ${lineMask.length} != expected ${total}`)
-  }
-  const minRegionPixels = Math.max(
-    0,
-    Math.floor(input.minRegionPixels ?? COLORING_PAGE_REGION_CLEANUP_DEFAULTS.minRegionPixels),
-  )
+  readonly tinyRegionMergeRadius?: number
+  readonly maxAutoMergeRegionPixels?: number
+  readonly mergeTinyRegions?: boolean
+}
 
-  // We don't know up front how many positive ids appear, so per-region
-  // accumulators live in a Map keyed by id. The map iteration order is
-  // first-seen, but we'll re-sort by regionId at the end for the
-  // deterministic output the spec requires.
-  type Acc = {
-    pixelCount: number
-    minX: number; minY: number; maxX: number; maxY: number
-  }
-  const accs = new Map<number, Acc>()
-  let colorablePixelCount = 0
-  let linePixelCount = 0
-
-  for (let y = 0; y < height; y++) {
-    const rowStart = y * width
-    for (let x = 0; x < width; x++) {
-      const i = rowStart + x
-      if (lineMask[i] === 1) linePixelCount++
-      const id = regionMapData[i]!
-      if (id === 0) continue
-      colorablePixelCount++
-      let acc = accs.get(id)
-      if (!acc) {
-        acc = { pixelCount: 0, minX: x, minY: y, maxX: x, maxY: y }
-        accs.set(id, acc)
-      }
-      acc.pixelCount++
-      if (x < acc.minX) acc.minX = x
-      if (y < acc.minY) acc.minY = y
-      if (x > acc.maxX) acc.maxX = x
-      if (y > acc.maxY) acc.maxY = y
-    }
-  }
-
-  const hugeThreshold = colorablePixelCount > 0
-    ? colorablePixelCount * HUGE_REGION_FRACTION
-    : Number.POSITIVE_INFINITY
-  const ids = [...accs.keys()].sort((a, b) => a - b)
-  const regions: RegionStats[] = []
-  let tinyRegionCount = 0
-  let edgeRegionCount = 0
-  let largestRegionId: number | null = null
-  let largestRegionPixels = 0
-  for (const id of ids) {
-    const acc = accs.get(id)!
-    const touchesEdge =
-      acc.minX === 0 || acc.minY === 0 ||
-      acc.maxX === width - 1 || acc.maxY === height - 1
-    const isTiny = acc.pixelCount < minRegionPixels
-    const isHuge = acc.pixelCount > hugeThreshold
-    if (isTiny) tinyRegionCount++
-    if (touchesEdge) edgeRegionCount++
-    if (acc.pixelCount > largestRegionPixels) {
-      largestRegionPixels = acc.pixelCount
-      largestRegionId = id
-    }
-    regions.push({
-      regionId: id,
-      pixelCount: acc.pixelCount,
-      minX: acc.minX,
-      minY: acc.minY,
-      maxX: acc.maxX,
-      maxY: acc.maxY,
-      width: acc.maxX - acc.minX + 1,
-      height: acc.maxY - acc.minY + 1,
-      touchesEdge,
-      isTiny,
-      isHuge,
-    })
-  }
-  return {
-    width,
-    height,
-    regionCount: regions.length,
-    colorablePixelCount,
-    linePixelCount,
-    tinyRegionCount,
-    edgeRegionCount,
-    largestRegionId,
-    largestRegionPixels,
-    regions,
-  }
+export type RegionCleanupResult = {
+  readonly regionMapData: Uint16Array
+  readonly regionCount: number
+  readonly regionBounds: readonly {
+    readonly regionId: number
+    readonly minX: number
+    readonly minY: number
+    readonly maxX: number
+    readonly maxY: number
+  }[]
+  readonly stats: RegionMapStats
+  readonly mergedTinyRegionCount: number
+  readonly removedRegionIds: readonly number[]
 }
 
 /**
@@ -193,7 +65,7 @@ export const renumberRegions = (input: {
   readonly oldToNew: ReadonlyMap<number, number>
 } => {
   const { regionMapData, width, height } = input
-  validateDimensions(width, height, 'renumberRegions')
+  validateRegionMapDimensions(width, height, 'renumberRegions')
   const total = width * height
   if (regionMapData.length !== total) {
     throw new Error(
@@ -219,17 +91,20 @@ export const renumberRegions = (input: {
 
 /**
  * Remove single-pixel / dust line noise from a binary line mask. For
- * each line pixel, we count its 8-way line neighbors; a pixel with
- * fewer than `maxLineNeighbors` is reclassified as non-line.
+ * each line pixel, count its 8-way line neighbors; pixels with at
+ * most `maxLineNeighbors` are reclassified as non-line.
  *
- * This is a preprocessing helper that operates on the line/colorable
- * classification buffer. After modifying the line mask, region
- * detection must be rerun from the cleaned classification — the
- * helper does not touch any region map by itself.
+ * This helper operates on a hidden line/barrier classification
+ * buffer — it does not touch any visible line-art image. After
+ * modifying the line mask, region detection must be rerun from the
+ * cleaned classification: this function does not touch any region
+ * map by itself.
  *
  * Default `maxLineNeighbors = 1` removes both isolated dust pixels
  * (0 neighbors) and dangling 1-neighbor endpoints. Pass `0` for a
  * stricter "only remove truly isolated pixels" behavior.
+ *
+ * Returns a new Uint8Array; the input buffer is not mutated.
  */
 export const removeIsolatedLineNoise = (input: {
   readonly lineMask: Uint8Array
@@ -238,7 +113,7 @@ export const removeIsolatedLineNoise = (input: {
   readonly maxLineNeighbors?: number
 }): Uint8Array => {
   const { lineMask, width, height } = input
-  validateDimensions(width, height, 'removeIsolatedLineNoise')
+  validateRegionMapDimensions(width, height, 'removeIsolatedLineNoise')
   const total = width * height
   if (lineMask.length !== total) {
     throw new Error(
@@ -273,9 +148,10 @@ export const removeIsolatedLineNoise = (input: {
  * `radius`-px) gaps between nearby line pixels without changing the
  * outline at points where it is already solid.
  *
- * This modifies the hidden line/barrier classification only — the
- * visible uploaded line-art image is untouched. Closing gaps changes
- * region segmentation, so the helper is opt-in.
+ * This modifies a hidden line/barrier classification only — the
+ * visible line-art image is untouched. Closing gaps changes region
+ * segmentation, so this helper is opt-in and not part of the v1
+ * `cleanupRegionMap` pipeline.
  *
  * Returns a new Uint8Array; the input buffer is not mutated.
  */
@@ -286,21 +162,18 @@ export const closeTinyLineGaps = (input: {
   readonly radius?: number
 }): Uint8Array => {
   const { lineMask, width, height } = input
-  validateDimensions(width, height, 'closeTinyLineGaps')
+  validateRegionMapDimensions(width, height, 'closeTinyLineGaps')
   const total = width * height
   if (lineMask.length !== total) {
     throw new Error(
       `closeTinyLineGaps: lineMask length ${lineMask.length} != expected ${total}`)
   }
-  const radius = Math.max(0, Math.floor(
-    input.radius ?? COLORING_PAGE_REGION_CLEANUP_DEFAULTS.closeGapRadius,
-  ))
+  const radius = Math.max(0, Math.floor(input.radius ?? 1))
   if (radius === 0) return new Uint8Array(lineMask)
 
-  // Separable Chebyshev dilation: horizontal max-pass then vertical
-  // max-pass. Then the same with min-pass for erosion. Same shape as
-  // the expanded-region-mask code path, simpler kernel because we
-  // only care about a single binary mask here.
+  // Separable Chebyshev close: horizontal max → vertical max →
+  // horizontal min → vertical min. Same shape as `buildRegionBinaryMask`'s
+  // dilation, simplified to a single binary plane.
   const dilateH = new Uint8Array(total)
   for (let y = 0; y < height; y++) {
     const rowStart = y * width
@@ -430,15 +303,18 @@ const findMergeTarget = (
 }
 
 /**
- * Merge tiny regions into a nearby larger region. A region is "tiny"
- * iff its pixel count is `< minRegionPixels`. Tinies above
- * `maxAutoMergeRegionPixels` are skipped — the parameter exists so
- * that pathological "minRegionPixels is huge, every region looks
- * tiny" settings cannot accidentally collapse a real coloring page
- * into one large region.
+ * Merge tiny regions into a nearby larger region. A region is
+ * "tiny" iff its pixel count is `< minRegionPixels`. Tinies above
+ * `maxAutoMergeRegionPixels` are skipped so pathological "every
+ * region looks tiny" settings cannot collapse the whole map.
  *
- * The output region map is renumbered to be sequential. Original
- * input is not mutated.
+ * The merge target is the nearest positive region within
+ * `searchRadius`, with deterministic tie-breaks (larger pixel
+ * count, then lower region id). Region 0 is never a target.
+ *
+ * `removedRegionIds` is reported using the **original** ids before
+ * renumbering. The output region map is renumbered to a
+ * contiguous 1..N space; the original input is not mutated.
  */
 export const mergeTinyRegions = (input: {
   readonly regionMapData: Uint16Array
@@ -453,7 +329,7 @@ export const mergeTinyRegions = (input: {
   readonly removedRegionIds: readonly number[]
 } => {
   const { regionMapData, width, height } = input
-  validateDimensions(width, height, 'mergeTinyRegions')
+  validateRegionMapDimensions(width, height, 'mergeTinyRegions')
   const total = width * height
   if (regionMapData.length !== total) {
     throw new Error(
@@ -469,10 +345,10 @@ export const mergeTinyRegions = (input: {
     input.searchRadius ?? COLORING_PAGE_REGION_CLEANUP_DEFAULTS.tinyRegionMergeRadius,
   ))
 
-  // Pass 1: per-region pixel counts and a list of pixel indices for
-  // every region. The pixel-index list is only retained for tiny
-  // regions (we discard it for non-tinies after the first pass) but
-  // building it inline keeps the algorithm to a single scan.
+  // Pass 1: per-region pixel counts and pixel-index lists. The
+  // pixel-index lists are only retained for tiny regions (we discard
+  // them for non-tinies after the first pass) but building them
+  // inline keeps the algorithm to a single scan.
   const regionSizes = new Map<number, number>()
   const regionPixels = new Map<number, number[]>()
   for (let i = 0; i < total; i++) {
@@ -504,11 +380,10 @@ export const mergeTinyRegions = (input: {
     if (target !== null) mergeMap.set(tinyId, target)
   }
 
-  // Resolve chains so a tiny region whose target is itself a tiny
-  // region (and got merged elsewhere) follows the chain to its final
-  // destination. With `<= maxAutoMergeRegionPixels` and a radius that
-  // can include other tinies, the chain depth is bounded by the
-  // number of tinies; a small loop is enough.
+  // Resolve chains so a tiny whose target is itself a tiny (and
+  // got merged elsewhere) follows through to its final destination.
+  // Chain depth is bounded by the number of tinies; a small loop
+  // is enough.
   const resolve = (id: number): number => {
     let cur = id
     let guard = mergeMap.size + 1
@@ -526,8 +401,6 @@ export const mergeTinyRegions = (input: {
     merged[i] = resolve(id)
   }
 
-  // Renumber sequentially so the engine sees a clean 1..N map. Use the
-  // public renumberRegions helper to keep behavior in sync.
   const renumbered = renumberRegions({ regionMapData: merged, width, height })
 
   const removedRegionIds = [...mergeMap.keys()].sort((a, b) => a - b)
@@ -538,33 +411,13 @@ export const mergeTinyRegions = (input: {
   }
 }
 
-export type RegionCleanupResult = {
-  readonly regionMapData: Uint16Array
-  readonly regionCount: number
-  readonly regionBounds: readonly {
-    readonly regionId: number
-    readonly minX: number
-    readonly minY: number
-    readonly maxX: number
-    readonly maxY: number
-  }[]
-  readonly stats: RegionMapStats
-  readonly mergedTinyRegionCount: number
-  readonly removedRegionIds: readonly number[]
-}
-
 /**
  * Run the v1 cleanup pipeline on a region map: optional tiny-region
- * merge → renumber → recompute bounds + stats. Original input is not
- * mutated.
- *
- * The line mask flows through unchanged — line-mask cleanup
- * (`removeIsolatedLineNoise`, `closeTinyLineGaps`) requires a
- * recomputed region map and is not wired into this v1 pipeline.
+ * merge → renumber → recompute bounds + stats. The original input
+ * is not mutated.
  */
 export const cleanupRegionMap = (input: {
   readonly regionMapData: Uint16Array
-  readonly lineMask: Uint8Array
   readonly width: number
   readonly height: number
   readonly minRegionPixels?: number
@@ -572,16 +425,12 @@ export const cleanupRegionMap = (input: {
   readonly maxAutoMergeRegionPixels?: number
   readonly mergeTinyRegions?: boolean
 }): RegionCleanupResult => {
-  const { regionMapData, lineMask, width, height } = input
-  validateDimensions(width, height, 'cleanupRegionMap')
+  const { regionMapData, width, height } = input
+  validateRegionMapDimensions(width, height, 'cleanupRegionMap')
   const total = width * height
   if (regionMapData.length !== total) {
     throw new Error(
       `cleanupRegionMap: regionMapData length ${regionMapData.length} != expected ${total}`)
-  }
-  if (lineMask.length !== total) {
-    throw new Error(
-      `cleanupRegionMap: lineMask length ${lineMask.length} != expected ${total}`)
   }
   const minRegionPixels = Math.max(0, Math.floor(
     input.minRegionPixels ?? COLORING_PAGE_REGION_CLEANUP_DEFAULTS.minRegionPixels,
@@ -611,14 +460,15 @@ export const cleanupRegionMap = (input: {
     removedRegionIds = merged.removedRegionIds
   } else {
     // Renumber even when not merging: the input may already have
-    // gaps in its id space, and the engine prefers contiguous ids.
+    // gaps in its id space, and downstream code prefers contiguous
+    // ids.
     workingData = renumberRegions({
       regionMapData, width, height,
     }).regionMapData
   }
 
   const stats = analyzeRegionMap({
-    regionMapData: workingData, lineMask, width, height, minRegionPixels,
+    regionMapData: workingData, width, height, minRegionPixels,
   })
   const regionBounds = stats.regions.map(r => ({
     regionId: r.regionId,

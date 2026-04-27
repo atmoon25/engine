@@ -13,12 +13,16 @@
  */
 
 import {
+  COLORING_PAGE_REGION_CLEANUP_DEFAULTS,
+  analyzeRegionMap,
+  cleanupRegionMap,
   createDrawingEngine,
   documentId,
   type DrawingEngine,
   type LayerId,
   type RegionMapId,
   type MaskAssetId,
+  type RegionMapStats,
   type StrokeId,
   type NormalizedInputSample,
 } from '@drawtopia/engine-core'
@@ -42,12 +46,6 @@ import {
   findRepresentativePixelInRegion,
 } from '../coloring-page/coloring-page-mask.js'
 import { ExpandedMaskCache } from '../coloring-page/coloring-page-cache.js'
-import {
-  COLORING_PAGE_REGION_CLEANUP_DEFAULTS,
-  analyzeRegionMap,
-  cleanupRegionMap,
-  type RegionMapStats,
-} from '../coloring-page/coloring-page-region-cleanup.js'
 
 const PENCIL_BRUSH_ID = 'coloring-page-pencil'
 
@@ -469,7 +467,6 @@ export const wireColoringPageRegionTestPanel = (
     const minRegionPixels = parseCleanupMinPixels()
     const initialStats = analyzeRegionMap({
       regionMapData: regionData.regionMapData,
-      lineMask: regionData.lineMask,
       width: regionData.imageWidth,
       height: regionData.imageHeight,
       minRegionPixels,
@@ -590,7 +587,6 @@ export const wireColoringPageRegionTestPanel = (
     const t0 = performance.now()
     const result = cleanupRegionMap({
       regionMapData: original.regionMapData,
-      lineMask: original.lineMask,
       width: original.imageWidth,
       height: original.imageHeight,
       minRegionPixels,
@@ -1043,7 +1039,6 @@ export const wireColoringPageRegionTestPanel = (
       // originalStats while no cleanup was applied.
       const fresh = analyzeRegionMap({
         regionMapData: loaded.originalRegionData.regionMapData,
-        lineMask: loaded.originalRegionData.lineMask,
         width: loaded.originalRegionData.imageWidth,
         height: loaded.originalRegionData.imageHeight,
         minRegionPixels,
@@ -1054,7 +1049,6 @@ export const wireColoringPageRegionTestPanel = (
       // Already cleaned: only re-tag tinies on the active map.
       loaded.activeStats = analyzeRegionMap({
         regionMapData: loaded.activeRegionData.regionMapData,
-        lineMask: loaded.activeRegionData.lineMask,
         width: loaded.activeRegionData.imageWidth,
         height: loaded.activeRegionData.imageHeight,
         minRegionPixels,
