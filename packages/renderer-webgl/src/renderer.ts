@@ -73,7 +73,12 @@ const groupContains = (group: GroupLayer, targetId: LayerId, snapshot: DocumentS
 }
 
 const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilities => {
-  const caps: { gpuVendor?: string; gpuRenderer?: string; maxTextureSize?: number } = {}
+  const caps: {
+    gpuVendor?: string;
+    gpuRenderer?: string;
+    maxTextureSize?: number;
+    supportsConstrainedWetStrokes?: boolean;
+  } = {}
   try {
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE)
     if (typeof maxTex === 'number') caps.maxTextureSize = maxTex
@@ -87,6 +92,12 @@ const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilitie
   } catch {
     // getParameter can throw in locked-down contexts — fall through with partial data.
   }
+  // The wet-deposit fragment shader multiplies pigment mass by the
+  // mask sample, so disallowed pixels accumulate zero mass. wetMap
+  // therefore stays zero outside the mask and diffusion / capillary
+  // have no source to spread across the boundary. The engine is safe
+  // to begin a constrained watercolor stroke against this renderer.
+  caps.supportsConstrainedWetStrokes = true
   return caps
 }
 

@@ -154,6 +154,35 @@ By the time the renderer runs the masked composite, the source buffer
 could have been zeroed, re-registered, or thrown away — the stroke does
 not care.
 
+## Wet / watercolor strokes
+
+The wet pipeline writes pigment into per-layer float textures, not into
+the layer's RGBA8. The engine's post-finalize tile read-modify-write
+backstop only covers the RGBA8 path, so it cannot enforce a constraint
+on wet strokes by itself. Behaviour:
+
+- The bundled WebGL renderer multiplies the mask into pigment mass
+  inside the `WET_DEPOSIT_FRAG` fragment shader. Pigment never lands
+  outside the mask, which keeps `wetMap` zero outside too — diffusion
+  / capillary therefore have no source to spread across the boundary
+  on subsequent ticks. The renderer reports
+  `supportsConstrainedWetStrokes: true` from `getCapabilities()`.
+- `engine.beginStroke` checks the renderer capability before locking a
+  watercolor brush + watercolor layer combo with a `mask` constraint.
+  When the renderer doesn't advertise support, the call returns
+  `unsupported_feature` rather than silently leaking pigment outside
+  the mask. Hosts that need watercolor + masks must use a renderer
+  that advertises support.
+
+## No-op detection at finalize
+
+A constrained stroke whose entire dirty region lands outside the mask
+finalizes correctly but never produces an "undo does nothing" history
+entry. After the post-composite mask runs, the engine compares
+BEFORE / AFTER tile bytes; equal payloads cause the entry to be dropped
+while still discarding the active surface, finalizing the session, and
+emitting `stroke_finalized`.
+
 ## Performance posture
 
 - Unconstrained strokes (`constraint: undefined` or `kind: 'none'`) hit the

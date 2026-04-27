@@ -29,6 +29,18 @@ export type RendererCapabilities = {
   readonly gpuVendor?: string
   readonly gpuRenderer?: string
   readonly maxTextureSize?: number
+  /**
+   * Whether the renderer applies an engine-native raster constraint to
+   * wet/watercolor strokes. The engine refuses to begin a constrained
+   * watercolor stroke when this is not advertised, because the wet
+   * pipeline writes pigment outside the regular tile-delta path the
+   * engine's post-finalize mask backstop covers — silently accepting
+   * the stroke would let pigment escape the mask. Set true only when
+   * the renderer's wet-deposit / wet-display path multiplies the mask
+   * into pigment mass (or otherwise guarantees no pigment lands
+   * outside the mask).
+   */
+  readonly supportsConstrainedWetStrokes?: boolean
 }
 
 export type RendererMemoryStats = {

@@ -253,6 +253,28 @@ export const beginStrokeOp = (
       return err('blocked',
         'stroke start point is outside the supplied raster constraint')
     }
+    // Wet/watercolor pipeline check. The wet sim writes pigment into
+    // float textures the engine doesn't tile-RMW at finalize, so the
+    // engine's mask backstop can't reach it. We refuse the stroke
+    // unless the renderer advertises that its wet pipeline applies
+    // the mask itself (e.g. masking pigment mass at deposit time).
+    // This is the brush+layer combination isWetStroke() will pick at
+    // session-begin time; checking here without a session lets us
+    // reject before any GPU resources are allocated.
+    const wouldBeWet =
+      ctx.performance.getTier() !== 'low' &&
+      brush.material?.family === 'watercolor' &&
+      layer.kind === 'material_raster' &&
+      layer.materialFamily === 'watercolor'
+    if (wouldBeWet) {
+      const caps = ctx.renderer.getCapabilities?.() ?? {}
+      if (!caps.supportsConstrainedWetStrokes) {
+        return err('unsupported_feature',
+          'this renderer does not advertise constrained wet-stroke support; ' +
+          'either drop the constraint, switch to a non-watercolor brush, or ' +
+          'paint on a non-watercolor layer')
+      }
+    }
   }
   const id = strokeId(nextId('stroke'))
   const startedAt = now()
@@ -316,6 +338,38 @@ export const beginStrokeOp = (
   return ok({ strokeId: id })
 }
 
+/**
+ * Byte-level equality between an undo and redo paint-raster tile delta.
+ * Used at finalize to detect a constrained stroke whose committed
+ * result equals its pre-composite state — i.e. the mask clipped every
+ * pixel back. Such a stroke should not produce an "undo does nothing"
+ * history entry. Tiles align by (tileX, tileY); a missing match on
+ * either side counts as not equal so we err on the side of keeping the
+ * entry.
+ */
+const tilePayloadsEqual = (
+  undoPayload: import('../../types/history.js').HistoryPayload,
+  redoPayload: import('../../types/history.js').HistoryPayload,
+): boolean => {
+  if (undoPayload.kind !== 'paint_raster_tile_delta') return false
+  if (redoPayload.kind !== 'paint_raster_tile_delta') return false
+  const u = undoPayload.data.tiles
+  const r = redoPayload.data.tiles
+  if (u.length !== r.length) return false
+  if (u.length === 0) return true
+  const rByCoord = new Map<string, Uint8Array>()
+  for (const t of r) rByCoord.set(`${t.tileX}:${t.tileY}`, t.pixels)
+  for (const ut of u) {
+    const rt = rByCoord.get(`${ut.tileX}:${ut.tileY}`)
+    if (!rt) return false
+    if (rt.length !== ut.pixels.length) return false
+    for (let i = 0; i < rt.length; i++) {
+      if (rt[i] !== ut.pixels[i]) return false
+    }
+  }
+  return true
+}
+
 const accumulateDirty = (managed: ManagedSession, stamps: readonly { position: { x: number; y: number }; size: number }[]): void => {
   const dirty = dirtyByStroke.get(managed)
   if (!dirty) return
@@ -324,31 +378,28 @@ const accumulateDirty = (managed: ManagedSession, stamps: readonly { position: {
   }
 }
 
-/**
- * Engine-side stamp clip — DEFERRED. v1 leaves stamp dispatch to the
- * renderer, which applies the resolved mask in the composite shader so
- * the preview is pixel-perfect. Skipping stamps in the engine layer
- * would discard partial-coverage pixels that the shader correctly
- * paints right up to the mask boundary; tracking the helper here so a
- * future renderer that doesn't carry mask-aware composite (e.g. a
- * software fallback) can opt in.
- */
-const _clipStampsByConstraint_unused = (
-  stamps: readonly StampCommand[],
-  config: { resolvedConstraint: ResolvedRasterConstraint },
-  docWidth: number, docHeight: number,
-): readonly StampCommand[] => {
-  const c = config.resolvedConstraint
-  if (c.kind !== 'mask') return stamps
-  const out: StampCommand[] = []
-  for (const s of stamps) {
-    if (isPointAllowedByConstraint(c, s.position.x, s.position.y, docWidth, docHeight)) {
-      out.push(s)
-    }
-  }
-  return out
-}
-void _clipStampsByConstraint_unused
+// Stroke + raster constraint, where the clipping actually happens:
+//
+//  1. Path generation runs unchanged. We do not skip input points
+//     based on mask membership — that would create broken / choppy
+//     strokes on the input side.
+//  2. Stamp dispatch is unchanged. The renderer is free to apply the
+//     mask in its own composite path; the bundled WebGL renderer
+//     samples a NEAREST-filtered mask texture in the composite
+//     fragment shader, multiplies it into the active stroke during
+//     both preview and finalize, and (for watercolor) multiplies it
+//     into deposit mass at the wet-deposit fragment shader so pigment
+//     never accumulates outside the mask.
+//  3. After `compositeActiveStrokeIntoLayer`, the engine runs
+//     `applyConstraintToTiles` as a cross-renderer correctness
+//     backstop: it reads the affected tiles, restores BEFORE bytes
+//     for every disallowed pixel, and writes back. Renderers that
+//     don't apply the mask in shader still produce correct committed
+//     pixels; renderers that do (WebGL) hit a no-op tile pass.
+//  4. If the post-mask AFTER tiles equal the BEFORE tiles, the engine
+//     drops the history entry — a constrained stroke that lands
+//     entirely outside the mask should not produce an "undo does
+//     nothing" entry.
 
 export const appendInputOp = (
   ctx: StrokeOpsContext,
@@ -473,13 +524,22 @@ export const finalizeStrokeOp = (
     undoPayload = buildTileDelta(ctx.renderer, layerId, [])
     redoPayload = buildTileDelta(ctx.renderer, layerId, [])
   }
-  ctx.history.record({
-    kind: 'stroke',
-    affectedLayerIds: [layerId],
-    undoPayload, redoPayload,
-    approxBytes,
-    metadata: { brushId: managed.session.config.brush.id },
-  })
+  // No-op detection: a constrained stroke whose entire dirty region is
+  // disallowed by the mask leaves every AFTER tile byte-equal to its
+  // BEFORE tile. Recording history here would create an "undo does
+  // nothing" entry. Drop it. We still discard the active surface,
+  // finalize the session, and emit the lifecycle event — only the
+  // history entry is suppressed.
+  const noOpAfterClip = tilePayloadsEqual(undoPayload, redoPayload)
+  if (!noOpAfterClip) {
+    ctx.history.record({
+      kind: 'stroke',
+      affectedLayerIds: [layerId],
+      undoPayload, redoPayload,
+      approxBytes,
+      metadata: { brushId: managed.session.config.brush.id },
+    })
+  }
   ctx.renderer.discardActiveStroke(id)
   ctx.sessions.setPhase(id, 'finalized')
   ctx.modules.dispatch('onStrokeFinalize', managed.session, ctx.buildModuleContext())

@@ -36,7 +36,19 @@ export const applyConstraintToTiles = (
   documentWidth: number,
   documentHeight: number,
   tileSize = TILE_SIZE,
-): { readonly maskedAfterTiles: ReadonlyArray<{ readonly tileX: number; readonly tileY: number; readonly tileSize: number; readonly pixels: Uint8Array }>; readonly clippedPixelCount: number } => {
+): {
+  readonly maskedAfterTiles: ReadonlyArray<{ readonly tileX: number; readonly tileY: number; readonly tileSize: number; readonly pixels: Uint8Array }>;
+  readonly clippedPixelCount: number;
+  /**
+   * Tiles in `tiles` that had no matching entry in `beforeTiles`. The
+   * caller asked us to clip post-composite pixels by restoring the
+   * BEFORE bytes, but we have no BEFORE for those tiles. We refuse to
+   * touch their pixels — clearing to transparent here would silently
+   * delete pre-existing artwork — and surface the count so the caller
+   * can decide whether this is an invariant break worth aborting on.
+   */
+  readonly missingBeforeTileCount: number;
+} => {
   type Tile = { readonly tileX: number; readonly tileY: number; readonly tileSize: number; readonly pixels: Uint8Array }
   if (constraint.kind !== 'mask') {
     // Defensive — alpha-lock and 'none' should never reach this path.
@@ -46,7 +58,7 @@ export const applyConstraintToTiles = (
       tileSize,
       pixels: renderer.readLayerTile(layerId, t.tileX, t.tileY, tileSize),
     }))
-    return { maskedAfterTiles: after, clippedPixelCount: 0 }
+    return { maskedAfterTiles: after, clippedPixelCount: 0, missingBeforeTileCount: 0 }
   }
 
   // Build a lookup from "tileX:tileY" → BEFORE pixel buffer (FBO row order).
@@ -57,10 +69,20 @@ export const applyConstraintToTiles = (
 
   const maskedAfterTiles: Tile[] = []
   let clipped = 0
+  let missingBeforeTileCount = 0
 
   for (const t of tiles) {
     const after = renderer.readLayerTile(layerId, t.tileX, t.tileY, tileSize)
     const before = beforeByCoord.get(`${t.tileX}:${t.tileY}`)
+    if (!before) {
+      // No BEFORE captured for this tile. Refuse to mutate. Clearing to
+      // transparent would silently delete any pre-existing artwork the
+      // caller didn't snapshot. Record the miss and pass the AFTER bytes
+      // through unchanged so the redo payload still reflects truth.
+      missingBeforeTileCount++
+      maskedAfterTiles.push({ tileX: t.tileX, tileY: t.tileY, tileSize, pixels: after })
+      continue
+    }
     const baseX = t.tileX * tileSize
     const baseY = t.tileY * tileSize
     let mutated = false
@@ -74,29 +96,15 @@ export const applyConstraintToTiles = (
         const pixelIndex = docY * documentWidth + docX
         if (isPixelAllowedByConstraint(constraint, pixelIndex)) continue
         const off = (r * tileSize + c) * 4
-        if (before) {
-          // Restore BEFORE bytes — pixel was disallowed by mask.
-          if (after[off] !== before[off] || after[off + 1] !== before[off + 1] ||
-              after[off + 2] !== before[off + 2] || after[off + 3] !== before[off + 3]) {
-            after[off] = before[off]!
-            after[off + 1] = before[off + 1]!
-            after[off + 2] = before[off + 2]!
-            after[off + 3] = before[off + 3]!
-            mutated = true
-            clipped++
-          }
-        } else {
-          // No BEFORE captured — fall back to clear bytes. Means the
-          // pixel was outside the BEFORE bounds; restoring to 0 keeps
-          // the constraint truthful even if it loses a tiny preexisting
-          // detail in the corner. Conservative.
-          if (after[off] !== 0 || after[off + 1] !== 0 ||
-              after[off + 2] !== 0 || after[off + 3] !== 0) {
-            after[off] = 0; after[off + 1] = 0
-            after[off + 2] = 0; after[off + 3] = 0
-            mutated = true
-            clipped++
-          }
+        // Restore BEFORE bytes — pixel was disallowed by mask.
+        if (after[off] !== before[off] || after[off + 1] !== before[off + 1] ||
+            after[off + 2] !== before[off + 2] || after[off + 3] !== before[off + 3]) {
+          after[off] = before[off]!
+          after[off + 1] = before[off + 1]!
+          after[off + 2] = before[off + 2]!
+          after[off + 3] = before[off + 3]!
+          mutated = true
+          clipped++
         }
       }
     }
@@ -106,5 +114,5 @@ export const applyConstraintToTiles = (
     maskedAfterTiles.push({ tileX: t.tileX, tileY: t.tileY, tileSize, pixels: after })
   }
 
-  return { maskedAfterTiles, clippedPixelCount: clipped }
+  return { maskedAfterTiles, clippedPixelCount: clipped, missingBeforeTileCount }
 }

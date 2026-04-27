@@ -323,7 +323,14 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       return ok({ maskId: r.value.id })
     },
     releaseRasterMask: id => maskAssets.release(id),
-    getRasterMask: id => maskAssets.get(id),
+    // Defensive copy: registry-owned `data` must never escape into host
+    // hands by reference. A caller mutating the returned buffer would
+    // affect every future mask-ref resolution against this asset.
+    // `getRasterMaskInfo` covers callers that only need metadata.
+    getRasterMask: id => {
+      const asset = maskAssets.get(id)
+      return asset ? { ...asset, data: new Uint8Array(asset.data) } : null
+    },
     getRasterMaskInfo: id => maskAssets.getInfo(id),
 
     beginStroke: (invocation, e) => beginStrokeOp(strokeCtx, invocation, e),
