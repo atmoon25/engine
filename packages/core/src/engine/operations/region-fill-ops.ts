@@ -20,6 +20,10 @@ import {
 } from '../../history/payloads/paint-raster-tile-delta.js'
 import { colorRGBAToBytes } from './fill-algorithm.js'
 import {
+  resolvePaintSource, sampleResolvedPaintSourceAtPoint, sampledColorToBytes,
+} from './paint-source.js'
+import type { ResolvedPaintSource } from './paint-source.js'
+import {
   extractTileFromDocumentBuffer, readLayerToDocumentBuffer,
   tileDeltaBytesFromTiles,
 } from './raster-tile-buffer.js'
@@ -109,9 +113,17 @@ export const fillRegionPixels = (input: {
   readonly regionData: Uint8Array | Uint16Array
   readonly regionId: RegionId
   readonly replacement: { r: number; g: number; b: number; a: number }
+  /**
+   * Optional per-pixel paint sampler. When supplied, every region pixel
+   * receives `paintSampler(x, y)` instead of the constant `replacement`.
+   * Used by gradient PaintSources. Solid fills omit it for the fast
+   * constant-color + identity-skip path.
+   */
+  readonly paintSampler?: (x: number, y: number) => { r: number; g: number; b: number; a: number }
   readonly maxPixels: number
 }): FillRegionPixelsResult => {
   const { working, width, height, regionData, regionId, replacement, maxPixels } = input
+  const paintSampler = input.paintSampler ?? null
   // Belt-and-braces: NaN / negative would silently disable the budget
   // check below. Fail-closed at zero. Public API also validates — this
   // is for direct algorithm callers in tests.
@@ -125,17 +137,28 @@ export const fillRegionPixels = (input: {
   for (let i = 0; i < total; i++) {
     if (regionData[i] !== regionId) continue
     const px = i * 4
-    if (working[px] === r && working[px + 1] === g &&
-        working[px + 2] === b && working[px + 3] === a) {
+    let nr = r, ng = g, nb = b, na = a
+    if (paintSampler !== null) {
+      const x = i % width
+      const y = (i - x) / width
+      const c = paintSampler(x, y)
+      nr = c.r; ng = c.g; nb = c.b; na = c.a
+    }
+    // Identity-skip is only a true no-op for the solid path — for
+    // gradients the per-pixel target color almost always differs and
+    // the comparison would just slow us down.
+    if (paintSampler === null
+        && working[px] === nr && working[px + 1] === ng
+        && working[px + 2] === nb && working[px + 3] === na) {
       continue
     }
     if (changed >= cap) {
       return { changedPixelCount: 0, bounds: null, budgetExceeded: true }
     }
-    working[px] = r
-    working[px + 1] = g
-    working[px + 2] = b
-    working[px + 3] = a
+    working[px] = nr
+    working[px + 1] = ng
+    working[px + 2] = nb
+    working[px + 3] = na
     changed++
     const x = i % width
     const y = (i - x) / width
@@ -205,9 +228,8 @@ export const fillRegionOp = (
     return err('invalid_argument',
       `fillRegion regionId must be a positive integer (got ${input.regionId})`)
   }
-  if (!input.paint || input.paint.kind !== 'solid') {
-    return err('invalid_argument', 'only solid PaintSource is supported in v1')
-  }
+  const paintResolved = resolvePaintSource(input.paint)
+  if (!paintResolved.ok) return paintResolved
   const maxPixelsResult = validateMaxPixels(input.maxPixels)
   if (!maxPixelsResult.ok) return maxPixelsResult
   const validated = validateRegionFillCommon(ctx, 'fillRegion', input.layerId)
@@ -233,7 +255,7 @@ export const fillRegionOp = (
     ctx,
     targetLayerId, width, height,
     map, regionId: input.regionId,
-    paint: input.paint,
+    paint: paintResolved.value,
     label: input.label ?? DEFAULT_FILL_LABEL,
     maxPixels: maxPixelsResult.value,
   })
@@ -254,9 +276,8 @@ export const fillRegionAtPointOp = (
       !Number.isFinite(input.point.x) || !Number.isFinite(input.point.y)) {
     return err('invalid_argument', 'fillRegionAtPoint point must have finite x/y')
   }
-  if (!input.paint || input.paint.kind !== 'solid') {
-    return err('invalid_argument', 'only solid PaintSource is supported in v1')
-  }
+  const paintResolved = resolvePaintSource(input.paint)
+  if (!paintResolved.ok) return paintResolved
   const maxPixelsResult = validateMaxPixels(input.maxPixels)
   if (!maxPixelsResult.ok) return maxPixelsResult
   const validated = validateRegionFillCommon(ctx, 'fillRegionAtPoint', input.layerId)
@@ -283,7 +304,7 @@ export const fillRegionAtPointOp = (
     ctx,
     targetLayerId, width, height,
     map, regionId,
-    paint: input.paint,
+    paint: paintResolved.value,
     label: input.label ?? DEFAULT_FILL_LABEL,
     maxPixels: maxPixelsResult.value,
   })
@@ -296,16 +317,28 @@ const commitRegionFill = (params: {
   readonly height: number
   readonly map: RegionMapAsset
   readonly regionId: RegionId
-  readonly paint: PaintSource
+  readonly paint: ResolvedPaintSource
   readonly label: string
   readonly maxPixels: number
 }): EngineResult<FillOperationResult> => {
   const { ctx, targetLayerId, width, height, map, regionId, paint, label, maxPixels } = params
-  if (paint.kind !== 'solid') {
-    return err('invalid_argument', 'only solid PaintSource is supported in v1')
-  }
 
-  const replacement = colorRGBAToBytes(paint.color)
+  // Solid path: cache the byte color once and skip per-pixel sampling.
+  // Gradient path: install a per-pixel sampler against the resolved
+  // (validated, sorted) paint source. The replacement bytes are the
+  // sampled color at the document origin in the gradient case — a
+  // representative value for the algorithm's identity-skip heuristic.
+  const replacement = paint.kind === 'solid'
+    ? colorRGBAToBytes(paint.color)
+    : sampledColorToBytes(
+        sampleResolvedPaintSourceAtPoint(paint, { x: 0.5, y: 0.5 }),
+      )
+  const paintSampler = paint.kind === 'solid'
+    ? undefined
+    : (x: number, y: number) => sampledColorToBytes(
+        sampleResolvedPaintSourceAtPoint(paint, { x: x + 0.5, y: y + 0.5 }),
+      )
+
   const { buffer, tileBefore } = readLayerToDocumentBuffer(
     ctx.renderer, targetLayerId, width, height,
   )
@@ -316,6 +349,7 @@ const commitRegionFill = (params: {
     regionData: map.data,
     regionId,
     replacement,
+    ...(paintSampler !== undefined ? { paintSampler } : {}),
     maxPixels,
   })
 

@@ -204,7 +204,10 @@ the expanded-mask path, because that's what users perceive as
    `getBoundingClientRect`.
 2. `engine.getRegionIdAtPoint({ regionMapId, point })`. If the result
    is `0`, fall back to `findNearestRegion` (default radius 20 px).
-3. Pick the path matching the panel's **Fill mode**:
+3. Build the `PaintSource` from the panel's **Fill Style** controls
+   (Color A / B, direction, scope) — see [Fill style](#fill-style)
+   below.
+4. Pick the path matching the panel's **Fill mode**:
    - **Region fill (strict)**: call `engine.fillRegion({ regionMapId,
      regionId, paint })`. No expanded mask; no flood traversal. Only
      strict region pixels change.
@@ -215,6 +218,32 @@ the expanded-mask path, because that's what users perceive as
      the region's bounding rect, snapped to a pixel that actually
      belongs to the region), and call `engine.fillAtPoint` with
      `constraint: { kind: 'mask-ref', maskId }`.
+
+### Fill style
+
+Both fill paths above accept any `PaintSource`. The panel exposes:
+
+- **Solid** — uses Color A.
+- **Linear gradient** — Color A → Color B along the chosen direction.
+- **Radial gradient** — Color A at the center, Color B at the edge.
+- **Rainbow gradient** — sweeps the hue spectrum along the direction.
+
+The **Direction** select controls linear / rainbow gradients
+(`vertical`, `horizontal`, `diagonal`). The **Scope** select picks
+between **Region bounds** (gradient endpoints derived from the tapped
+region's bounding box for a region-local look) and **Whole document**
+(endpoints span the entire document so adjacent regions share one
+continuous gradient).
+
+The bound-derivation helper lives in `coloring-page-region-test.ts`,
+not in core — engine fill behavior is identical regardless of where
+the gradient endpoints come from. See `docs/fill-operations.md` for
+the full `PaintSource` reference.
+
+Gradient fills inherit every other fill behaviour: mask constraints,
+region maps, locked layers, active-stroke blocking, `maxPixels`, and
+deterministic undo/redo. The expanded-mask path keeps tucking paint
+under the line, so gradients also avoid white halos.
 
 ---
 

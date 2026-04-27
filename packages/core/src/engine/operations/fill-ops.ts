@@ -28,6 +28,11 @@ import {
 import {
   colorRGBAToBytes, computeLineGapMask, runScanlineFill,
 } from './fill-algorithm.js'
+import type { FillPaintSampler } from './fill-algorithm.js'
+import {
+  resolvePaintSource, sampleResolvedPaintSourceAtPoint, sampledColorToBytes,
+} from './paint-source.js'
+import type { ResolvedPaintSource } from './paint-source.js'
 import {
   extractTileFromDocumentBuffer, readLayerToDocumentBuffer,
   tileDeltaBytesFromTiles,
@@ -125,9 +130,12 @@ export const fillAtPointOp = (
       !Number.isFinite(input.point.x) || !Number.isFinite(input.point.y)) {
     return err('invalid_argument', 'fill point must have finite x/y')
   }
-  if (!input.paint || input.paint.kind !== 'solid') {
-    return err('invalid_argument', 'only solid PaintSource is supported in v1')
-  }
+  // Validate + normalize the paint source ONCE per fill. Per-pixel
+  // sampling reuses the resolved value, so stops are not re-sorted and
+  // colors are not re-validated for each pixel write.
+  const paintResolved = resolvePaintSource(input.paint)
+  if (!paintResolved.ok) return paintResolved
+  const resolvedPaint: ResolvedPaintSource = paintResolved.value
 
   const targetLayerId: LayerId | null =
     input.layerId ?? snapshot.activeLayerId ?? null
@@ -173,7 +181,24 @@ export const fillAtPointOp = (
   }
   const maxPixels = Math.floor(input.maxPixels ?? DEFAULT_MAX_FILL_PIXELS)
   const label = input.label ?? DEFAULT_FILL_LABEL
-  const replacement = colorRGBAToBytes(input.paint.color)
+  // Solid path keeps its constant-color fast path; gradients install a
+  // per-pixel sampler. The replacement color is also kept around as the
+  // seed-sampled value so the algorithm's edge-expand match check has a
+  // representative value (it was originally the only "what color am I
+  // writing?" signal).
+  const seedPoint = {
+    x: Math.floor(input.point.x) + 0.5,
+    y: Math.floor(input.point.y) + 0.5,
+  }
+  const seedColor = sampleResolvedPaintSourceAtPoint(resolvedPaint, seedPoint)
+  const replacement = resolvedPaint.kind === 'solid'
+    ? colorRGBAToBytes(resolvedPaint.color)
+    : sampledColorToBytes(seedColor)
+  const paintSampler: FillPaintSampler | undefined = resolvedPaint.kind === 'solid'
+    ? undefined
+    : (x: number, y: number) => sampledColorToBytes(
+        sampleResolvedPaintSourceAtPoint(resolvedPaint, { x: x + 0.5, y: y + 0.5 }),
+      )
 
   // Read the layer up-front into a doc-sized RGBA8 buffer. Tiles also
   // come back as the BEFORE snapshot for history.
@@ -211,6 +236,7 @@ export const fillAtPointOp = (
     startX: input.point.x,
     startY: input.point.y,
     replacement,
+    ...(paintSampler !== undefined ? { paintSampler } : {}),
     tolerance,
     connectivity,
     constraint,

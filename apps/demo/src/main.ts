@@ -365,6 +365,10 @@ const cpClearBtn = document.getElementById('cp-clear') as HTMLButtonElement | nu
 const cpMode = document.getElementById('cp-mode') as HTMLSelectElement | null
 const cpFillMode = document.getElementById('cp-fill-mode') as HTMLSelectElement | null
 const cpColor = document.getElementById('cp-color') as HTMLInputElement | null
+const cpColorB = document.getElementById('cp-color-b') as HTMLInputElement | null
+const cpFillStyle = document.getElementById('cp-fill-style') as HTMLSelectElement | null
+const cpGradientDirection = document.getElementById('cp-gradient-direction') as HTMLSelectElement | null
+const cpGradientScope = document.getElementById('cp-gradient-scope') as HTMLSelectElement | null
 const cpAlpha = document.getElementById('cp-alpha') as HTMLInputElement | null
 const cpDark = document.getElementById('cp-dark') as HTMLInputElement | null
 const cpDilation = document.getElementById('cp-dilation') as HTMLInputElement | null
@@ -384,7 +388,9 @@ const cpCleanupApply = document.getElementById('cp-cleanup-apply') as HTMLButton
 const cpCleanupReset = document.getElementById('cp-cleanup-reset') as HTMLButtonElement | null
 if (
   !cpStage || !cpLineArt || !cpDebug || !cpFile || !cpSampleBtn || !cpGenerateBtn
-  || !cpClearBtn || !cpMode || !cpFillMode || !cpColor || !cpAlpha || !cpDark || !cpDilation
+  || !cpClearBtn || !cpMode || !cpFillMode || !cpColor || !cpColorB
+  || !cpFillStyle || !cpGradientDirection || !cpGradientScope
+  || !cpAlpha || !cpDark || !cpDilation
   || !cpNearest || !cpStats || !cpStatus || !cpDebugRegionMap
   || !cpDebugSelectedMask || !cpDebugExpandedMask || !cpDebugLineArt
   || !cpCleanupMerge || !cpCleanupHighlightTiny || !cpCleanupMinPixels
@@ -404,6 +410,10 @@ const coloringPagePanel = wireColoringPageRegionTestPanel({
   modeSelect: cpMode,
   fillModeSelect: cpFillMode,
   colorPicker: cpColor,
+  colorBPicker: cpColorB,
+  fillStyleSelect: cpFillStyle,
+  gradientDirectionSelect: cpGradientDirection,
+  gradientScopeSelect: cpGradientScope,
   alphaInput: cpAlpha,
   darkInput: cpDark,
   dilationInput: cpDilation,

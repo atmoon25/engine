@@ -115,8 +115,9 @@ type FillOperationResult = {
 }
 ```
 
-`PaintSource` is a discriminated union so future `gradient`, `pattern`, or
-`rainbow` sources fit without rewriting the API.
+`PaintSource` is a discriminated union — solid color today, plus three
+gradient variants. See [Gradient paint sources](#gradient-paint-sources)
+below for the full shape.
 
 ## Engine defaults (no preset, no overrides)
 
@@ -268,10 +269,131 @@ engine.fillAtPoint({
 })
 ```
 
+## Gradient paint sources
+
+`PaintSource` accepts four kinds:
+
+```ts
+type PaintSource =
+  | { kind: 'solid'; color: ColorRGBA }
+  | { kind: 'linear-gradient';
+      from: DocumentPoint; to: DocumentPoint;
+      stops: readonly GradientStop[];
+      colorSpace?: 'srgb' | 'linear-rgb';
+      repeat?: 'clamp' | 'repeat' | 'mirror' }
+  | { kind: 'radial-gradient';
+      center: DocumentPoint; radius: number;
+      stops: readonly GradientStop[];
+      colorSpace?: 'srgb' | 'linear-rgb';
+      repeat?: 'clamp' | 'repeat' | 'mirror' }
+  | { kind: 'rainbow-gradient';
+      from: DocumentPoint; to: DocumentPoint;
+      alpha?: number;
+      repeat?: 'clamp' | 'repeat' | 'mirror' }
+```
+
+Defaults: `colorSpace = 'srgb'`, `repeat = 'clamp'`, rainbow `alpha = 1`.
+
+### Coordinate semantics
+
+Gradient coordinates are **document-space**. A linear gradient from
+`{ x: 0, y: 0 }` to `{ x: width, y: 0 }` covers the entire document;
+filling a small region samples the same continuous gradient. Reusing
+the same `PaintSource` across multiple `fillAtPoint` / `fillRegion`
+calls gives you one continuous gradient across regions.
+
+If you want a region-local look, derive `from` / `to` / `center` from
+the region's bounding box before passing the source in. The demo's
+"Coloring Page Region Test" panel does exactly this — it lives in the
+demo, not the engine, because region-local convenience must not leak
+into core fill semantics.
+
+### Stop rules
+
+- Linear and radial gradients require **at least 2 stops**.
+- Stop offsets are clamped to `[0, 1]`.
+- Stops are sorted ascending by offset (stable; equal offsets preserve
+  insertion order).
+- At an exact-offset duplicate, the **last** stop wins. (`offset: 0.5`
+  duplicates: stops `[(0.5, RED), (0.5, BLUE)]` produce BLUE at exactly
+  `t = 0.5`.)
+- Color channels are clamped to `[0, 1]`.
+
+### Repeat modes
+
+- `clamp` (default): `t` is clamped to `[0, 1]`.
+- `repeat`: `t = t - floor(t)` — saw-tooth wrap.
+- `mirror`: ping-pong: `0 → 1 → 0 → 1 → …`.
+
+### Color spaces
+
+- `srgb` (default): straight-line interpolation in sRGB. Intuitive,
+  fast, and matches what the eye sees on a screen for most palettes.
+- `linear-rgb`: convert to linear RGB, interpolate, convert back. Avoids
+  the muddy mid-tones you get when interpolating saturated colors in
+  sRGB. Alpha always interpolates linearly (it represents coverage).
+
+### Validation
+
+The same validation applies to every variant via `resolvePaintSource`:
+
+- Coordinates must be finite.
+- Linear / rainbow `from` and `to` must not be identical (zero-length
+  rejects with `invalid_argument`).
+- Radial `radius` must be finite and `> 0`.
+- Stops length `>= 2`; offsets and color channels must be finite.
+- Unknown kinds reject with `invalid_argument`.
+
+### Performance
+
+Validation + stop sorting happens **once per fill operation**. Per-pixel
+sampling reuses the resolved value — no re-sorting, no re-validation
+inside the hot loop.
+
+The fill algorithm takes an optional `paintSampler` callback. Solid
+fills omit it and write a constant color; gradient fills install a
+sampler that reads the resolved paint at the pixel's document-space
+coordinate (centered on the pixel, `(x + 0.5, y + 0.5)`).
+
+### Masks, constraints, history
+
+Gradient fills behave **exactly like solid fills** with respect to:
+
+- `FillConstraint` masks (mask-inline, mask-ref, alpha-lock, regions).
+- Locked layers (rejected with `blocked`).
+- Active stroke blocking (rejected with `blocked`).
+- `maxPixels` budget enforcement (no partial commits).
+- History — a single `paint_raster_tile_delta` entry per fill, with
+  BEFORE/AFTER tiles. Undo and redo restore exactly the gradient pixels
+  the original fill produced (sampling is deterministic).
+
+The `replacement_matches_target` no-op short-circuit is **disabled** for
+gradient fills — each pixel may sample a different color, and a single
+seed-sample comparison would be misleading.
+
+### Coloring-page demo
+
+The "Coloring Page Region Test" panel exposes:
+
+- **Color A** / **Color B** pickers.
+- **Fill Style**: Solid, Linear gradient, Radial gradient, Rainbow.
+- **Direction** (linear / rainbow): vertical, horizontal, diagonal.
+- **Scope**: Region bounds (default — gradient fits inside the tapped
+  region's bounding box) or Whole document (continuous across all
+  regions).
+
+This works in both fill modes:
+
+- **Expanded mask / no-halo fill**: gradient extends under the black
+  outline so paint tucks against the line — no white halo.
+- **Strict region fill**: gradient is clamped to the exact region
+  pixels; the outline is preserved.
+
+Strokes (brush-inside-region) still use solid color from Color A — this
+PR did not add brush gradient dynamics; that is a separate feature.
+
 ## Known v1 limitations
 
-- Solid color only (gradient / pattern / rainbow are designed-in but not
-  implemented).
 - No region-map object / magic-wand-style selection UI.
 - No automatic line-art detection.
 - Mask dimensions must exactly match the document dimensions.

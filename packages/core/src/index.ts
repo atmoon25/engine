@@ -56,10 +56,27 @@ export type {
 } from './types/export.js'
 export type {
   FillAtPointInput, FillOperationResult, FillSkippedReason,
-  PaintSource, FillConstraint, FillConnectivity,
+  PaintSource, SolidPaintSource,
+  LinearGradientPaintSource, RadialGradientPaintSource, RainbowGradientPaintSource,
+  GradientStop, GradientColorSpace, GradientRepeatMode,
+  FillConstraint, FillConnectivity,
   FillTuning, FillGapClosing, FillEdgeExpansion, FillSpeckleCleanup,
   LegacyAlphaMaskFillConstraint, LegacyBinaryMaskFillConstraint,
 } from './types/fill.js'
+export {
+  DEFAULT_GRADIENT_COLOR_SPACE, DEFAULT_GRADIENT_REPEAT_MODE,
+  DEFAULT_RAINBOW_ALPHA,
+} from './types/fill.js'
+export {
+  resolvePaintSource, samplePaintSourceAtPoint,
+  sampleResolvedPaintSourceAtPoint, sampleGradientStops,
+  normalizeGradientStops,
+} from './engine/operations/paint-source.js'
+export type {
+  ResolvedPaintSource, ResolvedSolidPaintSource,
+  ResolvedLinearGradientPaintSource, ResolvedRadialGradientPaintSource,
+  ResolvedRainbowGradientPaintSource,
+} from './engine/operations/paint-source.js'
 export type {
   RasterConstraint, ResolvedRasterConstraint, RegionConstraint,
   RasterMaskSource, BinaryMaskSource, AlphaMaskSource, RgbaMaskSource,
