@@ -256,16 +256,22 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
       return
     }
     if (route === 'gesture') {
-      // Promoting to gesture: if any touch pointer is currently mid-draw,
-      // cancel its stroke and fold that pointer into the gesture using its
-      // last-known position. Without this, a single-finger draw would keep
-      // drawing while only the new pointer sits in the gesture's 2-finger map,
-      // which never fires.
+      // Promoting to gesture: every currently-down touch pointer needs
+      // to be in the gesture's 2-finger map so the pinch fires. We
+      // fold:
+      //   - mid-draw pointers (finalize their stroke first), AND
+      //   - pointers that never started a stroke (rejected by palm
+      //     policy, by an engine-level raster constraint, or by any
+      //     other beginStroke failure). Without this fallback fold,
+      //     a user starts a pinch in a region the constraint blocked
+      //     and the gesture handler only sees the second finger,
+      //     so pan/zoom silently does nothing.
       for (const [pid, pt] of activePointers) {
         if (pid === event.pointerId) continue
         if (pt !== 'touch') continue
-        if (!activeStrokes.has(pid)) continue
-        finalizeActiveDrawStroke(pid, pt, event.timeStamp)
+        if (activeStrokes.has(pid)) {
+          finalizeActiveDrawStroke(pid, pt, event.timeStamp)
+        }
         const last = lastClient.get(pid)
         if (last) {
           const local = toCanvasCss(last.x, last.y)
