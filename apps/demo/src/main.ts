@@ -105,7 +105,7 @@ const eraseBtn = document.getElementById('btn-tool-erase') as HTMLButtonElement 
 // the stroke + fill pipelines whenever the toggle is on. Demonstrates the
 // engine-native raster constraint system without coloring-book UI.
 const maskBtn = document.getElementById('btn-tool-mask') as HTMLButtonElement | null
-const maskDemo = wireMaskDemo({ engine, toggle: maskBtn })
+const maskDemo = wireMaskDemo({ engine, stage, toggle: maskBtn })
 const bucket = wireBucketTool({
   engine, stage,
   getColor: () => palette.getColor(),
@@ -353,6 +353,14 @@ const adapter = createWebInputAdapter({
   getBrushId: () => toolbar.getBrushId(),
   getActiveLayerId: () => engine.getSnapshot()?.activeLayerId ?? null,
   getStrokeConstraint: () => maskDemo.getConstraint(),
+  onStrokeRejected: info => {
+    // Surface the reason so a "Mask: on" + click-outside-the-box doesn't
+    // look like the canvas is broken. The stroke really was blocked
+    // intentionally — this just makes that visible to the user.
+    if (maskDemo.isActive() && info.code === 'blocked') {
+      console.info('[mask-demo] stroke blocked: start point is outside the mask region')
+    }
+  },
 })
 
 // Initial fit

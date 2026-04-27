@@ -34,6 +34,16 @@ export type WebInputAdapterOptions = {
    * engine clips committed pixels at composite time.
    */
   readonly getStrokeConstraint?: () => RasterConstraint | undefined
+  /**
+   * Optional callback fired when `engine.beginStroke` rejects an attempt
+   * (e.g. constraint blocked the start, layer locked, no active layer).
+   * Useful so hosts can surface the reason to the user — without this,
+   * a blocked stroke is silently dropped on the floor.
+   */
+  readonly onStrokeRejected?: (info: {
+    readonly code: string
+    readonly message: string
+  }) => void
   readonly touchRouting?: TouchRoutingPolicy
   readonly palmRejection?: PalmRejectionPolicy
   readonly observeResize?: boolean
@@ -278,7 +288,12 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
       layerId,
       ...(constraint && constraint.kind !== 'none' ? { constraint } : {}),
     }, begin)
-    if (!result.ok) return
+    if (!result.ok) {
+      options.onStrokeRejected?.({
+        code: result.error.code, message: result.error.message,
+      })
+      return
+    }
     activeStrokes.set(event.pointerId, result.value.strokeId)
     capturePointer(canvas, event.pointerId)
   }
