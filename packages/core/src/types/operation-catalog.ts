@@ -191,6 +191,72 @@ export const OPERATION_CATALOG: Readonly<Record<string, OperationDescriptor>> = 
     requiresDocument: true,
     blockedDuringStroke: true,
   },
+  /**
+   * Region-map registration. Engine-owned, document-bound, runtime-only
+   * in v1. Mutates the registry but not the document, so history is
+   * `none`. Asset-style lifecycle: blocked while a stroke is active.
+   */
+  registerRegionMap: {
+    name: 'registerRegionMap',
+    category: 'stateless_output',
+    mutability: 'none',
+    historyBehavior: 'none',
+    transactional: false,
+    allowedStatuses: ['success', 'blocked', 'failed'],
+    owningSubsystem: 'engine',
+    requiresDocument: true,
+    blockedDuringStroke: true,
+  },
+  releaseRegionMap: {
+    name: 'releaseRegionMap',
+    category: 'stateless_output',
+    mutability: 'none',
+    historyBehavior: 'none',
+    transactional: false,
+    allowedStatuses: ['success', 'failed'],
+    owningSubsystem: 'engine',
+    requiresDocument: false,
+    blockedDuringStroke: true,
+  },
+  /** Read-only point hit-test against a registered region map. */
+  getRegionIdAtPoint: {
+    name: 'getRegionIdAtPoint',
+    category: 'stateless_output',
+    mutability: 'none',
+    historyBehavior: 'none',
+    transactional: false,
+    allowedStatuses: ['success', 'failed'],
+    owningSubsystem: 'engine',
+    requiresDocument: true,
+    blockedDuringStroke: false,
+  },
+  /**
+   * Deterministic region fill — rewrites every pixel matching a known
+   * region id. Records exactly one undoable history entry. Same
+   * mutability / blocking profile as `fillAtPoint`.
+   */
+  fillRegion: {
+    name: 'fillRegion',
+    category: 'document_mutation',
+    mutability: 'document',
+    historyBehavior: 'immediate',
+    transactional: false,
+    allowedStatuses: ['success', 'blocked', 'failed'],
+    owningSubsystem: 'document',
+    requiresDocument: true,
+    blockedDuringStroke: true,
+  },
+  fillRegionAtPoint: {
+    name: 'fillRegionAtPoint',
+    category: 'document_mutation',
+    mutability: 'document',
+    historyBehavior: 'immediate',
+    transactional: false,
+    allowedStatuses: ['success', 'blocked', 'failed'],
+    owningSubsystem: 'document',
+    requiresDocument: true,
+    blockedDuringStroke: true,
+  },
   registerModule: {
     name: 'registerModule',
     category: 'stateless_output',

@@ -8,7 +8,7 @@ import type { EngineStateMachine } from '../state-machine.js'
 import type {
   FillOperationResult, PaintSource,
 } from '../../types/fill.js'
-import { DEFAULT_FILL_LABEL } from '../../types/fill.js'
+import { DEFAULT_FILL_LABEL, DEFAULT_MAX_FILL_PIXELS } from '../../types/fill.js'
 import type { RegionMapAsset, RegionMapId, RegionId } from '../../types/region-map.js'
 import type { RegionMapRegistry } from '../../regions/region-map-registry.js'
 import type { PaintRasterTileDelta, HistoryPayload } from '../../types/history.js'
@@ -19,6 +19,10 @@ import {
   TILE_SIZE, tilesForRect,
 } from '../../history/payloads/paint-raster-tile-delta.js'
 import { colorRGBAToBytes } from './fill-algorithm.js'
+import {
+  extractTileFromDocumentBuffer, readLayerToDocumentBuffer,
+  tileDeltaBytesFromTiles,
+} from './raster-tile-buffer.js'
 import { getRegionIdAtPointInMap } from '../../regions/region-map-evaluator.js'
 
 export type RegionFillOpsContext = {
@@ -33,7 +37,23 @@ export type RegionFillOpsContext = {
   scheduleRender: () => void
 }
 
-export type FillRegionInput = {
+/**
+ * Optional caller-tunable knobs for region fill. Deliberately a strict
+ * subset of {@link FillTuning}: tolerance / connectivity / gap-closing /
+ * edge-expansion / speckle-cleanup do not apply to a deterministic
+ * region fill, so they are not exposed.
+ */
+export type RegionFillOptions = {
+  /**
+   * Hard upper bound on changed pixel count. Defaults to
+   * {@link DEFAULT_MAX_FILL_PIXELS}. Exceeding the budget returns
+   * `budget_exceeded` with no partial commit. A non-finite or negative
+   * value is rejected at the public boundary.
+   */
+  readonly maxPixels?: number
+}
+
+export type FillRegionInput = RegionFillOptions & {
   readonly layerId?: LayerId
   readonly regionMapId: RegionMapId
   readonly regionId: RegionId
@@ -41,7 +61,7 @@ export type FillRegionInput = {
   readonly label?: string
 }
 
-export type FillRegionAtPointInput = {
+export type FillRegionAtPointInput = RegionFillOptions & {
   readonly layerId?: LayerId
   readonly regionMapId: RegionMapId
   readonly point: DocumentPoint
@@ -49,72 +69,22 @@ export type FillRegionAtPointInput = {
   readonly label?: string
 }
 
-/**
- * Read every persistent tile of the layer into a doc-sized RGBA8 buffer
- * and a `tileBefore` map keyed by `tileX:tileY`. The renderer returns
- * tile pixels in OpenGL FBO (y-up) row order; doc-space is y-down, so
- * each tile row is reflected vertically as it's spliced in. The raw
- * FBO-order bytes are kept in `tileBefore` so we can write them back
- * through the renderer at undo time without a second flip.
- */
-const readLayerToBuffer = (
-  renderer: DrawingRenderer,
-  layerId: LayerId,
-  width: number, height: number,
-): { buffer: Uint8Array; tileBefore: Map<string, Uint8Array> } => {
-  const buffer = new Uint8Array(width * height * 4)
-  const tileBefore = new Map<string, Uint8Array>()
-  const allTiles = tilesForRect(
-    { x: 0, y: 0, width, height },
-    { width, height },
-    TILE_SIZE,
-  )
-  for (const t of allTiles) {
-    const tilePixels = renderer.readLayerTile(layerId, t.tileX, t.tileY, TILE_SIZE)
-    tileBefore.set(`${t.tileX}:${t.tileY}`, tilePixels)
-    const baseX = t.tileX * TILE_SIZE
-    const baseY = t.tileY * TILE_SIZE
-    const copyW = Math.min(TILE_SIZE, width - baseX)
-    const copyH = Math.min(TILE_SIZE, height - baseY)
-    if (copyW <= 0 || copyH <= 0) continue
-    for (let r = 0; r < copyH; r++) {
-      const fboRow = TILE_SIZE - 1 - r
-      const srcStart = fboRow * TILE_SIZE * 4
-      const srcEnd = srcStart + copyW * 4
-      const dstStart = ((baseY + r) * width + baseX) * 4
-      buffer.set(tilePixels.subarray(srcStart, srcEnd), dstStart)
-    }
+const validateMaxPixels = (
+  value: number | undefined,
+): EngineResult<number> => {
+  if (value !== undefined &&
+      (!Number.isFinite(value) || value < 0)) {
+    return err('invalid_argument',
+      `maxPixels must be a finite non-negative number (got ${value})`)
   }
-  return { buffer, tileBefore }
+  return ok(Math.floor(value ?? DEFAULT_MAX_FILL_PIXELS))
 }
-
-const extractTileFromBuffer = (
-  buffer: Uint8Array, width: number, height: number,
-  tileX: number, tileY: number,
-): Uint8Array => {
-  const out = new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
-  const baseX = tileX * TILE_SIZE
-  const baseY = tileY * TILE_SIZE
-  const copyW = Math.min(TILE_SIZE, width - baseX)
-  const copyH = Math.min(TILE_SIZE, height - baseY)
-  if (copyW <= 0 || copyH <= 0) return out
-  for (let r = 0; r < copyH; r++) {
-    const fboRow = TILE_SIZE - 1 - r
-    const srcStart = ((baseY + r) * width + baseX) * 4
-    const srcEnd = srcStart + copyW * 4
-    const dstStart = fboRow * TILE_SIZE * 4
-    out.set(buffer.subarray(srcStart, srcEnd), dstStart)
-  }
-  return out
-}
-
-const tileDeltaBytesFromTiles = (
-  tiles: ReadonlyArray<{ pixels: Uint8Array }>,
-): number => tiles.reduce((sum, t) => sum + t.pixels.byteLength, 0)
 
 export type FillRegionPixelsResult = {
   readonly changedPixelCount: number
   readonly bounds: Rect | null
+  /** Set when the linear pass aborted because it would have crossed `maxPixels`. */
+  readonly budgetExceeded?: boolean
 }
 
 /**
@@ -126,6 +96,11 @@ export type FillRegionPixelsResult = {
  *
  * Deterministic: no traversal, no flood, no tolerance — every region
  * pixel is rewritten in a single linear pass.
+ *
+ * Budget: if more than `maxPixels` pixels would change, the pass aborts
+ * and returns `budgetExceeded: true`. The caller is responsible for
+ * discarding `working` (we mutate in place; partial bytes will be
+ * present). Mirrors {@link runScanlineFill}'s caller contract.
  */
 export const fillRegionPixels = (input: {
   readonly working: Uint8Array
@@ -134,8 +109,15 @@ export const fillRegionPixels = (input: {
   readonly regionData: Uint8Array | Uint16Array
   readonly regionId: RegionId
   readonly replacement: { r: number; g: number; b: number; a: number }
+  readonly maxPixels: number
 }): FillRegionPixelsResult => {
-  const { working, width, height, regionData, regionId, replacement } = input
+  const { working, width, height, regionData, regionId, replacement, maxPixels } = input
+  // Belt-and-braces: NaN / negative would silently disable the budget
+  // check below. Fail-closed at zero. Public API also validates — this
+  // is for direct algorithm callers in tests.
+  const cap = Number.isFinite(maxPixels)
+    ? Math.max(0, Math.floor(maxPixels))
+    : 0
   const total = width * height
   let changed = 0
   let minX = width, minY = height, maxX = -1, maxY = -1
@@ -146,6 +128,9 @@ export const fillRegionPixels = (input: {
     if (working[px] === r && working[px + 1] === g &&
         working[px + 2] === b && working[px + 3] === a) {
       continue
+    }
+    if (changed >= cap) {
+      return { changedPixelCount: 0, bounds: null, budgetExceeded: true }
     }
     working[px] = r
     working[px + 1] = g
@@ -172,13 +157,14 @@ export const fillRegionPixels = (input: {
 
 const validateRegionFillCommon = (
   ctx: RegionFillOpsContext,
+  opName: 'fillRegion' | 'fillRegionAtPoint',
   layerIdOpt: LayerId | undefined,
 ): EngineResult<{
   readonly layerId: LayerId
   readonly width: number
   readonly height: number
 }> => {
-  const allowed = ctx.stateMachine.assertOpAllowed('fillAtPoint')
+  const allowed = ctx.stateMachine.assertOpAllowed(opName)
   if (!allowed.ok) return allowed
   if (ctx.sessions.hasActive()) {
     return err('blocked', 'Cannot region fill while a stroke is active')
@@ -222,7 +208,9 @@ export const fillRegionOp = (
   if (!input.paint || input.paint.kind !== 'solid') {
     return err('invalid_argument', 'only solid PaintSource is supported in v1')
   }
-  const validated = validateRegionFillCommon(ctx, input.layerId)
+  const maxPixelsResult = validateMaxPixels(input.maxPixels)
+  if (!maxPixelsResult.ok) return maxPixelsResult
+  const validated = validateRegionFillCommon(ctx, 'fillRegion', input.layerId)
   if (!validated.ok) return validated
   const { layerId: targetLayerId, width, height } = validated.value
 
@@ -247,6 +235,7 @@ export const fillRegionOp = (
     map, regionId: input.regionId,
     paint: input.paint,
     label: input.label ?? DEFAULT_FILL_LABEL,
+    maxPixels: maxPixelsResult.value,
   })
 }
 
@@ -268,7 +257,9 @@ export const fillRegionAtPointOp = (
   if (!input.paint || input.paint.kind !== 'solid') {
     return err('invalid_argument', 'only solid PaintSource is supported in v1')
   }
-  const validated = validateRegionFillCommon(ctx, input.layerId)
+  const maxPixelsResult = validateMaxPixels(input.maxPixels)
+  if (!maxPixelsResult.ok) return maxPixelsResult
+  const validated = validateRegionFillCommon(ctx, 'fillRegionAtPoint', input.layerId)
   if (!validated.ok) return validated
   const { layerId: targetLayerId, width, height } = validated.value
 
@@ -294,6 +285,7 @@ export const fillRegionAtPointOp = (
     map, regionId,
     paint: input.paint,
     label: input.label ?? DEFAULT_FILL_LABEL,
+    maxPixels: maxPixelsResult.value,
   })
 }
 
@@ -306,14 +298,15 @@ const commitRegionFill = (params: {
   readonly regionId: RegionId
   readonly paint: PaintSource
   readonly label: string
+  readonly maxPixels: number
 }): EngineResult<FillOperationResult> => {
-  const { ctx, targetLayerId, width, height, map, regionId, paint, label } = params
+  const { ctx, targetLayerId, width, height, map, regionId, paint, label, maxPixels } = params
   if (paint.kind !== 'solid') {
     return err('invalid_argument', 'only solid PaintSource is supported in v1')
   }
 
   const replacement = colorRGBAToBytes(paint.color)
-  const { buffer, tileBefore } = readLayerToBuffer(
+  const { buffer, tileBefore } = readLayerToDocumentBuffer(
     ctx.renderer, targetLayerId, width, height,
   )
   const working = new Uint8Array(buffer)
@@ -323,8 +316,15 @@ const commitRegionFill = (params: {
     regionData: map.data,
     regionId,
     replacement,
+    maxPixels,
   })
 
+  if (algoResult.budgetExceeded) {
+    // Discard the working copy without touching the renderer or
+    // history — partial commits are not allowed.
+    return err('budget_exceeded',
+      `fillRegion would exceed maxPixels=${maxPixels}`)
+  }
   if (algoResult.changedPixelCount === 0) {
     // Region exists in the map but every matching pixel already has the
     // replacement byte — legitimate no-op, no history.
@@ -343,7 +343,7 @@ const commitRegionFill = (params: {
   for (const t of affectedTiles) {
     const beforePixels = tileBefore.get(`${t.tileX}:${t.tileY}`)
       ?? new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
-    const afterPixels = extractTileFromBuffer(
+    const afterPixels = extractTileFromDocumentBuffer(
       working, width, height, t.tileX, t.tileY,
     )
     beforeTiles.push({

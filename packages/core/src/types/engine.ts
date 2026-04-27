@@ -239,6 +239,13 @@ export interface DrawingEngine {
     readonly regionId: RegionId
     readonly paint: PaintSource
     readonly label?: string
+    /**
+     * Hard upper bound on changed pixel count. Defaults to
+     * `DEFAULT_MAX_FILL_PIXELS`. Exceeding the budget returns
+     * `budget_exceeded` with no partial commit. NaN / negative is
+     * `invalid_argument`.
+     */
+    readonly maxPixels?: number
   }): EngineResult<FillOperationResult>
 
   /**
@@ -253,6 +260,8 @@ export interface DrawingEngine {
     readonly point: DocumentPoint
     readonly paint: PaintSource
     readonly label?: string
+    /** See {@link DrawingEngine.fillRegion}'s `maxPixels`. */
+    readonly maxPixels?: number
   }): EngineResult<FillOperationResult>
 
   beginStroke(invocation: StrokeInvocation, beginEvent: NormalizedInputEvent): EngineResult<{ readonly strokeId: StrokeId }>

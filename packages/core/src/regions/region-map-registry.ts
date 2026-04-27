@@ -86,7 +86,9 @@ export class RegionMapRegistry {
       format: a.format,
       ...(a.name !== undefined ? { name: a.name } : {}),
       createdAt: a.createdAt,
-      regionIds: a.regionIds,
+      // Defensive copy: callers that mutate the returned array must not
+      // be able to corrupt the registry's internal id index.
+      regionIds: [...a.regionIds],
     }
   }
 
@@ -117,7 +119,7 @@ export class RegionMapRegistry {
       format: a.format,
       ...(a.name !== undefined ? { name: a.name } : {}),
       createdAt: a.createdAt,
-      regionIds: a.regionIds,
+      regionIds: [...a.regionIds],
     }))
   }
 }

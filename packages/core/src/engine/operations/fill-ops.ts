@@ -28,6 +28,10 @@ import {
 import {
   colorRGBAToBytes, computeLineGapMask, runScanlineFill,
 } from './fill-algorithm.js'
+import {
+  extractTileFromDocumentBuffer, readLayerToDocumentBuffer,
+  tileDeltaBytesFromTiles,
+} from './raster-tile-buffer.js'
 
 /**
  * Clamp a host-supplied pass count to [0, max]. Negative / NaN /
@@ -102,81 +106,6 @@ const SKIPPED_NOOP: ReadonlySet<FillSkippedReason> = new Set([
   'blocked_by_constraint',
 ])
 
-/**
- * Build the document-sized RGBA8 buffer by reading the layer's persistent
- * tiles. The renderer returns each tile in OpenGL **y-up** (FBO) order —
- * row 0 of the tile buffer is the BOTTOM row of the tile in document
- * space, row N-1 is the TOP. The fill algorithm operates in document
- * (y-down) space, so each tile row is reflected vertically as it is
- * spliced into the doc buffer. Out-of-document bytes (when tile size
- * exceeds the doc edge) stay zero.
- *
- * The raw FBO-order tile bytes are kept in `tileBefore` so the history
- * undo payload can write them straight back through the renderer without
- * a second flip.
- */
-const readLayerToBuffer = (
-  renderer: DrawingRenderer,
-  layerId: LayerId,
-  width: number, height: number,
-): { buffer: Uint8Array; tileBefore: Map<string, Uint8Array> } => {
-  const buffer = new Uint8Array(width * height * 4)
-  const tileBefore = new Map<string, Uint8Array>()
-  const allTiles = tilesForRect(
-    { x: 0, y: 0, width, height },
-    { width, height },
-    TILE_SIZE,
-  )
-  for (const t of allTiles) {
-    const tilePixels = renderer.readLayerTile(layerId, t.tileX, t.tileY, TILE_SIZE)
-    tileBefore.set(`${t.tileX}:${t.tileY}`, tilePixels)
-    const baseX = t.tileX * TILE_SIZE
-    const baseY = t.tileY * TILE_SIZE
-    const copyW = Math.min(TILE_SIZE, width - baseX)
-    const copyH = Math.min(TILE_SIZE, height - baseY)
-    if (copyW <= 0 || copyH <= 0) continue
-    for (let r = 0; r < copyH; r++) {
-      // FBO orientation: row 0 of tilePixels is the bottom row of the
-      // doc tile. Map doc-y row `r` (top-down) to its FBO sibling.
-      const fboRow = TILE_SIZE - 1 - r
-      const srcStart = fboRow * TILE_SIZE * 4
-      const srcEnd = srcStart + copyW * 4
-      const dstStart = ((baseY + r) * width + baseX) * 4
-      buffer.set(tilePixels.subarray(srcStart, srcEnd), dstStart)
-    }
-  }
-  return { buffer, tileBefore }
-}
-
-/**
- * Extract a tile-sized RGBA8 buffer from the doc-sized buffer at the given
- * tile coordinates, converting back to the renderer's FBO (y-up) format.
- * Out-of-doc bytes stay zero — the renderer's tile-write path ignores them.
- */
-const extractTileFromBuffer = (
-  buffer: Uint8Array, width: number, height: number,
-  tileX: number, tileY: number,
-): Uint8Array => {
-  const out = new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
-  const baseX = tileX * TILE_SIZE
-  const baseY = tileY * TILE_SIZE
-  const copyW = Math.min(TILE_SIZE, width - baseX)
-  const copyH = Math.min(TILE_SIZE, height - baseY)
-  if (copyW <= 0 || copyH <= 0) return out
-  for (let r = 0; r < copyH; r++) {
-    const fboRow = TILE_SIZE - 1 - r
-    const srcStart = ((baseY + r) * width + baseX) * 4
-    const srcEnd = srcStart + copyW * 4
-    const dstStart = fboRow * TILE_SIZE * 4
-    out.set(buffer.subarray(srcStart, srcEnd), dstStart)
-  }
-  return out
-}
-
-const tileDeltaBytesFromTiles = (
-  tiles: ReadonlyArray<{ pixels: Uint8Array }>,
-): number => tiles.reduce((sum, t) => sum + t.pixels.byteLength, 0)
-
 export const fillAtPointOp = (
   ctx: FillOpsContext,
   input: FillAtPointInput,
@@ -248,7 +177,7 @@ export const fillAtPointOp = (
 
   // Read the layer up-front into a doc-sized RGBA8 buffer. Tiles also
   // come back as the BEFORE snapshot for history.
-  const { buffer, tileBefore } = readLayerToBuffer(
+  const { buffer, tileBefore } = readLayerToDocumentBuffer(
     ctx.renderer, targetLayerId, width, height,
   )
 
@@ -329,7 +258,7 @@ export const fillAtPointOp = (
   for (const t of affectedTiles) {
     const beforePixels = tileBefore.get(`${t.tileX}:${t.tileY}`)
       ?? new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
-    const afterPixels = extractTileFromBuffer(
+    const afterPixels = extractTileFromDocumentBuffer(
       working, width, height, t.tileX, t.tileY,
     )
     beforeTiles.push({

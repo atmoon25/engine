@@ -299,6 +299,75 @@ describe('engine.fillRegion — deterministic region fill', () => {
     if (r.ok) return
     expect(r.error.code).toBe('blocked')
   })
+
+  it('returns budget_exceeded with no partial commit when maxPixels is exceeded', () => {
+    const { engine, renderer, layerId } = setupEngine()
+    seedRendererWhite(renderer, layerId)
+    const rm = registerFixtureMap(engine)
+    const before = renderer.readLayerTile(layerId, 0, 0, TILE_SIZE).slice()
+    // Region 1 has 3 matching pixels; budget of 2 must fail.
+    const r = engine.fillRegion({
+      regionMapId: rm, regionId: 1,
+      paint: { kind: 'solid', color: SOLID_RED },
+      maxPixels: 2,
+    })
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error.code).toBe('budget_exceeded')
+    // No partial commit reaches the renderer.
+    expect(renderer.readLayerTile(layerId, 0, 0, TILE_SIZE)).toEqual(before)
+    // No history entry — undo of addLayer is the only undoable.
+    expect(engine.undo().ok).toBe(true)
+    expect(engine.undo().ok).toBe(false)
+  })
+
+  it('rejects a non-finite or negative maxPixels at the public boundary', () => {
+    const { engine } = setupEngine()
+    const rm = registerFixtureMap(engine)
+    const r1 = engine.fillRegion({
+      regionMapId: rm, regionId: 1,
+      paint: { kind: 'solid', color: SOLID_RED },
+      maxPixels: Number.NaN,
+    })
+    expect(r1.ok).toBe(false)
+    if (r1.ok) return
+    expect(r1.error.code).toBe('invalid_argument')
+
+    const r2 = engine.fillRegion({
+      regionMapId: rm, regionId: 1,
+      paint: { kind: 'solid', color: SOLID_RED },
+      maxPixels: -5,
+    })
+    expect(r2.ok).toBe(false)
+    if (r2.ok) return
+    expect(r2.error.code).toBe('invalid_argument')
+
+    const r3 = engine.fillRegion({
+      regionMapId: rm, regionId: 1,
+      paint: { kind: 'solid', color: SOLID_RED },
+      maxPixels: Number.POSITIVE_INFINITY,
+    })
+    expect(r3.ok).toBe(false)
+    if (r3.ok) return
+    expect(r3.error.code).toBe('invalid_argument')
+  })
+})
+
+describe('engine.getRegionMapInfo defensive copy', () => {
+  it('mutating the returned regionIds does not affect the registry', () => {
+    const { engine } = setupEngine()
+    const rm = registerFixtureMap(engine)
+    const info = engine.getRegionMapInfo(rm)
+    expect(info).not.toBeNull()
+    if (!info) return
+    expect(info.regionIds).toEqual([1, 2])
+    // Sabotage the returned array.
+    ;(info.regionIds as number[]).push(99)
+    ;(info.regionIds as number[])[0] = 7
+    // A second read must still report the unmodified set.
+    const reread = engine.getRegionMapInfo(rm)
+    expect(reread?.regionIds).toEqual([1, 2])
+  })
 })
 
 describe('engine.fillRegionAtPoint', () => {
@@ -461,10 +530,11 @@ describe('engine — region-ref bucket fill constraint', () => {
     const { engine, renderer, layerId } = setupEngine()
     seedRendererWhite(renderer, layerId)
     const rm = registerFixtureMap(engine)
-    // Tap inside the (4-connected) outer "no-region" frame. Without
-    // the constraint this would fill the entire white area; with the
-    // region-ref pinned to id 1 the fill is only allowed inside region
-    // 1's three pixels — and the seed itself sits in region 0 → blocked.
+    // Seed inside region 1. Without the constraint, a 4-connected
+    // bucket fill of a uniform white canvas would consume every
+    // matching pixel. With the region-ref constraint pinned to id 1
+    // (default `inside` mode), only pixels inside region 1 are allowed
+    // — region 2 and the no-region frame stay white.
     const r = engine.fillAtPoint({
       point: { x: 1, y: 1 }, // inside region 1
       paint: { kind: 'solid', color: SOLID_RED },
@@ -488,6 +558,36 @@ describe('engine — region map lifecycle clearing', () => {
     const rm = registerFixtureMap(engine)
     expect(engine.getRegionMapInfo(rm)).not.toBeNull()
     expect(engine.closeDocument().ok).toBe(true)
+    expect(engine.getRegionMapInfo(rm)).toBeNull()
+  })
+
+  it('clears region maps on a direct createDocument replacement', () => {
+    // closeDocument() returns the engine to `booted`, which is what
+    // createDocument expects. The lifecycle clear runs through the same
+    // setStore() hook in either path; this test pins the createDocument
+    // half down so a future refactor that drops the booted-side clear
+    // would fail loudly.
+    const { engine } = setupEngine()
+    const rm = registerFixtureMap(engine)
+    expect(engine.getRegionMapInfo(rm)).not.toBeNull()
+    expect(engine.closeDocument().ok).toBe(true)
+    const created = engine.createDocument({
+      id: documentId('d2'), name: 'D2',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    expect(engine.getRegionMapInfo(rm)).toBeNull()
+  })
+
+  it('clears region maps on importRich', () => {
+    const { engine } = setupEngine()
+    const exported = engine.exportRich()
+    if (!exported.ok) throw new Error('exportRich failed')
+    const rm = registerFixtureMap(engine)
+    expect(engine.getRegionMapInfo(rm)).not.toBeNull()
+    expect(engine.closeDocument().ok).toBe(true)
+    const imported = engine.importRich(exported.value)
+    expect(imported.ok).toBe(true)
     expect(engine.getRegionMapInfo(rm)).toBeNull()
   })
 

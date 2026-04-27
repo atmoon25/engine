@@ -197,6 +197,7 @@ engine.fillRegion({
   regionId,            // must be > 0
   paint,               // PaintSource — solid RGBA in v1
   label?,
+  maxPixels?,          // defaults to DEFAULT_MAX_FILL_PIXELS
 })
 ```
 
@@ -213,6 +214,12 @@ Behavior:
   entry that round-trips with redo, identical to `fillAtPoint`.
 * Blocked while a stroke is active; rejected on locked / non-raster
   layers; rejected when no document is open.
+* Honors `maxPixels` (default `DEFAULT_MAX_FILL_PIXELS`). Exceeding the
+  budget returns `budget_exceeded` with no partial commit. Region fill
+  walks the whole document, so this guards against accidental gigantic
+  fills (e.g., a host registering a region map that covers the entire
+  canvas with a single id). NaN / negative `maxPixels` is
+  `invalid_argument`.
 
 ### fillRegionAtPoint
 
