@@ -2,7 +2,13 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "dist",
-    "noEmit": true
+    "noEmit": true,
+    // Node types are needed only by `test/renderer-init-parity.test.ts`,
+    // which reads renderer.ts off disk via `node:fs` / `node:url` to
+    // verify a regression where the two GL bring-up paths drifted.
+    // Pulling in @types/node here keeps that test honest without
+    // leaking Node ambients into any production build.
+    "types": ["node"]
   },
   "include": ["src/**/*", "test/**/*"]
 }

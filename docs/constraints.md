@@ -194,12 +194,38 @@ emitting `stroke_finalized`.
 - Constrained fills check the mask byte once per traversal candidate. The
   evaluator is a single inline branch on `kind` + a byte compare.
 
+## Mask asset lifecycle
+
+Mask assets are runtime-only and bound to the document they were
+registered against. The engine treats them as document-scoped state:
+
+- `engine.registerRasterMask` requires an open document and validates
+  the source against the document's current `width × height`.
+- The engine clears every mask asset whenever the active document
+  changes — `createDocument`, `closeDocument`, and `importRich` all
+  flow through the same internal hook. After a swap, every previously
+  registered `MaskAssetId` returns `null` from `getRasterMask` /
+  `getRasterMaskInfo` and `missing_target` from `mask-ref` resolution.
+- An in-flight operation that already locked a constraint is
+  unaffected — the resolver snapshots the binary buffer at op start,
+  so releasing or clearing the asset mid-stroke / mid-fill cannot
+  reach the running op.
+
+This is intentional. Stale ids from a previous document silently
+resolving against a new one would be a real footgun. Hosts must
+re-register their masks after each document open / replace.
+
+A future `resizeDocument` operation must clear (or revalidate) mask
+assets too — a registered mask is invalid the moment the document
+size changes.
+
 ## Runtime-only mask assets
 
-In v1, registered mask assets live for the duration of the engine
-instance. They are NOT included in `exportRich` / `importRich` document
-manifests, and are NOT persisted to the asset registry. Hosts that ship
-coloring-page region maps must re-register on document load.
+In v1, registered mask assets live for the lifetime of the engine
+instance + the active document only. They are NOT included in
+`exportRich` / `importRich` document manifests, and are NOT persisted
+to the asset registry. Hosts that ship coloring-page region maps must
+re-register on document load.
 
 This is a deliberate trade-off — getting the runtime semantics right
 first. The persistence design lives under "Future work".
@@ -207,7 +233,9 @@ first. The persistence design lives under "Future work".
 ## Future work
 
 - Persistent mask assets — round-trip masks through the rich document
-  manifest so coloring books / region maps survive save/reload.
+  manifest so coloring books / region maps survive save/reload. This
+  needs document-format support and shouldn't be bolted onto the
+  runtime registry.
 - Real `alpha-lock` — derived from a source layer's alpha channel,
   refreshed on each operation. v1 stubs the type and rejects at resolve
   time; the implementation is its own follow-up.

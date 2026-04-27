@@ -226,6 +226,15 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
   const docCtx = {
     get store() { return store },
     setStore(s: SnapshotStore | null) {
+      // Document lifecycle hook: clear runtime mask assets every time
+      // the active document changes (create, close, importRich all
+      // route through here). Mask assets are runtime-only and bound to
+      // the document size/identity at registration; surviving across a
+      // document swap would let stale ids from the old document silently
+      // resolve against the new one. Stroke / fill ops that hold a
+      // copy of the resolved mask in flight are unaffected — they
+      // snapshot at op start, not by reference.
+      maskAssets.clear()
       store = s
       if (s) {
         const size = s.getSnapshot().size
