@@ -1118,8 +1118,44 @@
             </select>
           </div>
           <div class="cp-color">
-            <label for="cp-color">Color</label>
+            <label for="cp-color">Color A</label>
             <input id="cp-color" type="color" value="#4f7cff" />
+          </div>
+          <div class="cp-color">
+            <label for="cp-color-b">Color B</label>
+            <input id="cp-color-b" type="color" value="#ff4fb1" />
+          </div>
+        </div>
+        <div class="cp-group">
+          <h3>Fill Style</h3>
+          <div class="cp-row">
+            <label for="cp-fill-style">Style</label>
+            <select id="cp-fill-style" aria-label="Fill style">
+              <option value="solid" selected>Solid</option>
+              <option value="linear">Linear gradient</option>
+              <option value="radial">Radial gradient</option>
+              <option value="rainbow">Rainbow gradient</option>
+            </select>
+          </div>
+          <div class="cp-row">
+            <label for="cp-gradient-direction">Direction</label>
+            <select id="cp-gradient-direction" aria-label="Gradient direction">
+              <option value="vertical" selected>Vertical</option>
+              <option value="horizontal">Horizontal</option>
+              <option value="diagonal">Diagonal</option>
+            </select>
+          </div>
+          <div class="cp-row">
+            <label for="cp-gradient-scope">Scope</label>
+            <select id="cp-gradient-scope" aria-label="Gradient scope">
+              <option value="region" selected>Region bounds</option>
+              <option value="document">Whole document</option>
+            </select>
+          </div>
+          <div class="cp-hint">
+            Linear / Radial use Color A → Color B. Rainbow ignores the
+            colors and sweeps the hue spectrum across the chosen
+            direction.
           </div>
         </div>
         <div class="cp-group">

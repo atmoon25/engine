@@ -95,3 +95,18 @@ export const extractTileFromDocumentBuffer = (
 export const tileDeltaBytesFromTiles = (
   tiles: ReadonlyArray<{ pixels: Uint8Array }>,
 ): number => tiles.reduce((sum, t) => sum + t.pixels.byteLength, 0)
+
+/**
+ * Byte-level equality between two RGBA8 tile buffers. Returns false on
+ * length mismatch. Used by fill ops to detect a no-op gradient fill
+ * (e.g. user re-applies the same gradient to the same region) and
+ * suppress the renderer write + history entry that would otherwise
+ * record a visually-identical result.
+ */
+export const tilePixelsEqual = (a: Uint8Array, b: Uint8Array): boolean => {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}

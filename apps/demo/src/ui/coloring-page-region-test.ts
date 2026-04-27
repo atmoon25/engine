@@ -25,6 +25,9 @@ import {
   type RegionMapStats,
   type StrokeId,
   type NormalizedInputSample,
+  type PaintSource,
+  type ColorRGBA,
+  type Rect,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import {
@@ -66,6 +69,28 @@ export type WireColoringPageRegionTestDeps = {
    */
   readonly fillModeSelect: HTMLSelectElement
   readonly colorPicker: HTMLInputElement
+  /**
+   * Secondary color picker for two-color gradients (linear, radial).
+   * Ignored when the fill style is `solid` or `rainbow`.
+   */
+  readonly colorBPicker: HTMLInputElement
+  /**
+   * Fill style selector — `solid`, `linear`, `radial`, `rainbow`. Drives
+   * which `PaintSource` shape we hand to the engine on tap-fill.
+   */
+  readonly fillStyleSelect: HTMLSelectElement
+  /**
+   * Direction for linear and rainbow gradients — `vertical`,
+   * `horizontal`, `diagonal`. Ignored for radial / solid.
+   */
+  readonly gradientDirectionSelect: HTMLSelectElement
+  /**
+   * `region` (default) — gradient endpoints derived from the tapped
+   * region's bounding box for a region-local look. `document` —
+   * endpoints span the entire document so adjacent regions share one
+   * continuous gradient.
+   */
+  readonly gradientScopeSelect: HTMLSelectElement
   readonly alphaInput: HTMLInputElement
   readonly darkInput: HTMLInputElement
   readonly dilationInput: HTMLInputElement
@@ -168,6 +193,112 @@ const hexToRGBA = (hex: string): { r: number; g: number; b: number; a: number } 
     g: ((v >> 8) & 0xff) / 255,
     b: (v & 0xff) / 255,
     a: 1,
+  }
+}
+
+type FillStyle = 'solid' | 'linear' | 'radial' | 'rainbow'
+type GradientDirection = 'vertical' | 'horizontal' | 'diagonal'
+type GradientScope = 'region' | 'document'
+
+const parseFillStyle = (v: string): FillStyle =>
+  (v === 'linear' || v === 'radial' || v === 'rainbow') ? v : 'solid'
+
+const parseGradientDirection = (v: string): GradientDirection =>
+  (v === 'horizontal' || v === 'diagonal') ? v : 'vertical'
+
+const parseGradientScope = (v: string): GradientScope =>
+  v === 'document' ? 'document' : 'region'
+
+/**
+ * Demo-only helper. Build a `PaintSource` for the tapped region with
+ * the chosen style, colors, direction, and scope. Lives in the demo
+ * (not in core) per the spec — region-local convenience must not leak
+ * into engine fill semantics.
+ *
+ * For `region` scope, gradient endpoints are derived from the region
+ * bounding box so the gradient looks contained inside the region. For
+ * `document` scope, endpoints span the whole document — multiple
+ * regions filled with the same source share one continuous gradient.
+ */
+const buildPaintSourceForRegion = (params: {
+  readonly style: FillStyle
+  readonly direction: GradientDirection
+  readonly scope: GradientScope
+  readonly colorA: ColorRGBA
+  readonly colorB: ColorRGBA
+  readonly bounds: Rect
+  readonly documentSize: { readonly width: number; readonly height: number }
+}): PaintSource => {
+  const { style, direction, scope, colorA, colorB, bounds, documentSize } = params
+  if (style === 'solid') return { kind: 'solid', color: colorA }
+
+  // Pick the rectangle the gradient spans.
+  const rect = scope === 'document'
+    ? { x: 0, y: 0, width: documentSize.width, height: documentSize.height }
+    : bounds
+
+  // For radial we collapse direction → centered glow regardless. For
+  // linear / rainbow we map direction onto two corner points of `rect`.
+  const cx = rect.x + rect.width / 2
+  const cy = rect.y + rect.height / 2
+
+  if (style === 'radial') {
+    return {
+      kind: 'radial-gradient',
+      center: { x: cx, y: cy },
+      radius: Math.max(1, Math.max(rect.width, rect.height) / 2),
+      stops: [
+        { offset: 0, color: colorA },
+        { offset: 1, color: colorB },
+      ],
+    }
+  }
+
+  // Linear / rainbow share the from/to derivation.
+  const from = direction === 'horizontal'
+    ? { x: rect.x, y: cy }
+    : direction === 'diagonal'
+      ? { x: rect.x, y: rect.y }
+      : { x: cx, y: rect.y } // vertical
+  const to = direction === 'horizontal'
+    ? { x: rect.x + rect.width, y: cy }
+    : direction === 'diagonal'
+      ? { x: rect.x + rect.width, y: rect.y + rect.height }
+      : { x: cx, y: rect.y + rect.height }
+
+  if (style === 'rainbow') {
+    return {
+      kind: 'rainbow-gradient',
+      from, to,
+      alpha: colorA.a,
+    }
+  }
+  return {
+    kind: 'linear-gradient',
+    from, to,
+    stops: [
+      { offset: 0, color: colorA },
+      { offset: 1, color: colorB },
+    ],
+  }
+}
+
+/**
+ * Compute the bounding box for `regionId` in the active region map.
+ * Falls back to a 1x1 square at the seed point if the id can't be
+ * found (shouldn't happen — caller has already resolved a positive
+ * region id from the tap).
+ */
+const findRegionBounds = (
+  regionData: ColoringPageRegionData, regionId: number,
+  fallback: { x: number; y: number },
+): Rect => {
+  const b = regionData.regionBounds.find(b => b.regionId === regionId)
+  if (!b) return { x: fallback.x, y: fallback.y, width: 1, height: 1 }
+  return {
+    x: b.minX, y: b.minY,
+    width: b.maxX - b.minX + 1,
+    height: b.maxY - b.minY + 1,
   }
 }
 
@@ -711,7 +842,17 @@ export const wireColoringPageRegionTestPanel = (
     }
     selectedRegionId = regionId
     const fillMode = deps.fillModeSelect.value === 'strict' ? 'strict' : 'expanded'
-    const paint = { kind: 'solid' as const, color: hexToRGBA(deps.colorPicker.value) }
+    const colorA = hexToRGBA(deps.colorPicker.value)
+    const colorB = hexToRGBA(deps.colorBPicker.value)
+    const style = parseFillStyle(deps.fillStyleSelect.value)
+    const direction = parseGradientDirection(deps.gradientDirectionSelect.value)
+    const scope = parseGradientScope(deps.gradientScopeSelect.value)
+    const bounds = findRegionBounds(regionData, regionId, { x, y })
+    const paint = buildPaintSourceForRegion({
+      style, direction, scope, colorA, colorB,
+      bounds,
+      documentSize: { width: regionData.imageWidth, height: regionData.imageHeight },
+    })
     if (fillMode === 'strict') {
       // Deterministic engine primitive — fills exactly the pixels
       // where regionMapData[i] === regionId. Region 0 (line) and

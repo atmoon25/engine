@@ -28,9 +28,14 @@ import {
 import {
   colorRGBAToBytes, computeLineGapMask, runScanlineFill,
 } from './fill-algorithm.js'
+import type { FillPaintSampler } from './fill-algorithm.js'
+import {
+  resolvePaintSource, sampleResolvedPaintSourceAtPoint, sampledColorToBytes,
+} from './paint-source.js'
+import type { ResolvedPaintSource } from './paint-source.js'
 import {
   extractTileFromDocumentBuffer, readLayerToDocumentBuffer,
-  tileDeltaBytesFromTiles,
+  tileDeltaBytesFromTiles, tilePixelsEqual,
 } from './raster-tile-buffer.js'
 
 /**
@@ -125,9 +130,12 @@ export const fillAtPointOp = (
       !Number.isFinite(input.point.x) || !Number.isFinite(input.point.y)) {
     return err('invalid_argument', 'fill point must have finite x/y')
   }
-  if (!input.paint || input.paint.kind !== 'solid') {
-    return err('invalid_argument', 'only solid PaintSource is supported in v1')
-  }
+  // Validate + normalize the paint source ONCE per fill. Per-pixel
+  // sampling reuses the resolved value, so stops are not re-sorted and
+  // colors are not re-validated for each pixel write.
+  const paintResolved = resolvePaintSource(input.paint)
+  if (!paintResolved.ok) return paintResolved
+  const resolvedPaint: ResolvedPaintSource = paintResolved.value
 
   const targetLayerId: LayerId | null =
     input.layerId ?? snapshot.activeLayerId ?? null
@@ -173,7 +181,24 @@ export const fillAtPointOp = (
   }
   const maxPixels = Math.floor(input.maxPixels ?? DEFAULT_MAX_FILL_PIXELS)
   const label = input.label ?? DEFAULT_FILL_LABEL
-  const replacement = colorRGBAToBytes(input.paint.color)
+  // Solid path keeps its constant-color fast path; gradients install a
+  // per-pixel sampler. The replacement color is also kept around as the
+  // seed-sampled value so the algorithm's edge-expand match check has a
+  // representative value (it was originally the only "what color am I
+  // writing?" signal).
+  const seedPoint = {
+    x: Math.floor(input.point.x) + 0.5,
+    y: Math.floor(input.point.y) + 0.5,
+  }
+  const seedColor = sampleResolvedPaintSourceAtPoint(resolvedPaint, seedPoint)
+  const replacement = resolvedPaint.kind === 'solid'
+    ? colorRGBAToBytes(resolvedPaint.color)
+    : sampledColorToBytes(seedColor)
+  const paintSampler: FillPaintSampler | undefined = resolvedPaint.kind === 'solid'
+    ? undefined
+    : (x: number, y: number) => sampledColorToBytes(
+        sampleResolvedPaintSourceAtPoint(resolvedPaint, { x: x + 0.5, y: y + 0.5 }),
+      )
 
   // Read the layer up-front into a doc-sized RGBA8 buffer. Tiles also
   // come back as the BEFORE snapshot for history.
@@ -211,6 +236,7 @@ export const fillAtPointOp = (
     startX: input.point.x,
     startY: input.point.y,
     replacement,
+    ...(paintSampler !== undefined ? { paintSampler } : {}),
     tolerance,
     connectivity,
     constraint,
@@ -251,10 +277,18 @@ export const fillAtPointOp = (
   // Determine which TILE_SIZE-aligned tiles intersect the dirty rect.
   const affectedTiles = tilesForRect(dirty, { width, height }, TILE_SIZE)
 
-  // Build BEFORE / AFTER tile arrays for the history payload, then commit
-  // each AFTER tile to the renderer.
+  // Build BEFORE / AFTER tile arrays. We DEFER the renderer write so a
+  // gradient that produced byte-identical tiles (e.g. user re-applies
+  // the same gradient to the same region) can short-circuit without
+  // touching either the renderer or history. For solid fills the
+  // algorithm's seed-color no-op already covers this case, but the
+  // gradient path bypasses that check by design (a single seed sample
+  // can't represent the whole fill), so we do a tile-level equality
+  // pass here. The check is only performed when a paint sampler was
+  // installed — keeps the solid hot path zero-overhead.
   const beforeTiles: PaintRasterTileDelta['tiles'][number][] = []
   const afterTiles: PaintRasterTileDelta['tiles'][number][] = []
+  let allTilesIdentical = paintSampler !== undefined
   for (const t of affectedTiles) {
     const beforePixels = tileBefore.get(`${t.tileX}:${t.tileY}`)
       ?? new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
@@ -269,8 +303,22 @@ export const fillAtPointOp = (
       tileX: t.tileX, tileY: t.tileY, tileSize: TILE_SIZE,
       pixels: afterPixels,
     })
+    if (allTilesIdentical && !tilePixelsEqual(beforePixels, afterPixels)) {
+      allTilesIdentical = false
+    }
+  }
+  if (allTilesIdentical) {
+    // Gradient sampler produced bytes that already match the layer.
+    // No renderer write, no history entry — same shape the existing
+    // `replacement_matches_target` no-op returns for solid.
+    return ok({
+      changedPixelCount: 0, bounds: null,
+      skippedReason: 'replacement_matches_target',
+    })
+  }
+  for (const after of afterTiles) {
     ctx.renderer.writeLayerTile(
-      targetLayerId, t.tileX, t.tileY, TILE_SIZE, afterPixels,
+      targetLayerId, after.tileX, after.tileY, TILE_SIZE, after.pixels,
     )
   }
 

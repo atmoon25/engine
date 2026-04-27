@@ -43,11 +43,63 @@ export const MAX_SPECKLE_FILL_PASSES = 6
 export type FillConnectivity = 'four-way' | 'eight-way'
 
 /**
- * v1 PaintSource — solid RGBA only. Discriminated union so future
- * `gradient` / `pattern` / `rainbow` sources fit without API churn.
+ * Discriminated paint source. v1 supported solid RGBA only; gradient
+ * variants extend the union without breaking solid callers.
+ *
+ * Coordinates on gradients are document-space — multiple regions filled
+ * with the same `LinearGradientPaintSource` therefore share one
+ * continuous gradient. Demo UIs that want a region-local look should
+ * derive `from` / `to` / `center` from the region bounds before passing
+ * the source in.
  */
 export type PaintSource =
-  | { readonly kind: 'solid'; readonly color: ColorRGBA }
+  | SolidPaintSource
+  | LinearGradientPaintSource
+  | RadialGradientPaintSource
+  | RainbowGradientPaintSource
+
+export type SolidPaintSource = {
+  readonly kind: 'solid'
+  readonly color: ColorRGBA
+}
+
+export type LinearGradientPaintSource = {
+  readonly kind: 'linear-gradient'
+  readonly from: DocumentPoint
+  readonly to: DocumentPoint
+  readonly stops: readonly GradientStop[]
+  readonly colorSpace?: GradientColorSpace
+  readonly repeat?: GradientRepeatMode
+}
+
+export type RadialGradientPaintSource = {
+  readonly kind: 'radial-gradient'
+  readonly center: DocumentPoint
+  readonly radius: number
+  readonly stops: readonly GradientStop[]
+  readonly colorSpace?: GradientColorSpace
+  readonly repeat?: GradientRepeatMode
+}
+
+export type RainbowGradientPaintSource = {
+  readonly kind: 'rainbow-gradient'
+  readonly from: DocumentPoint
+  readonly to: DocumentPoint
+  readonly alpha?: number
+  readonly repeat?: GradientRepeatMode
+}
+
+export type GradientStop = {
+  readonly offset: number
+  readonly color: ColorRGBA
+}
+
+export type GradientColorSpace = 'srgb' | 'linear-rgb'
+export type GradientRepeatMode = 'clamp' | 'repeat' | 'mirror'
+
+export const DEFAULT_GRADIENT_COLOR_SPACE: GradientColorSpace = 'srgb'
+export const DEFAULT_GRADIENT_REPEAT_MODE: GradientRepeatMode = 'clamp'
+export const DEFAULT_RAINBOW_ALPHA = 1
 
 /**
  * Legacy fill constraint shape kept for backwards compatibility with

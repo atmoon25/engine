@@ -13,6 +13,15 @@ import type { ColorRGBA, Rect } from '../../types/primitives.js'
 
 export type FillByteColor = { r: number; g: number; b: number; a: number }
 
+/**
+ * Per-pixel paint sampler. Returns the RGBA8 bytes to write at the
+ * given document-space pixel. When supplied, it overrides
+ * {@link FillAlgorithmInput.replacement} for every write. Used by
+ * gradient PaintSources — solid fills omit it and let the algorithm
+ * use the cheaper constant `replacement` path.
+ */
+export type FillPaintSampler = (x: number, y: number) => FillByteColor
+
 export type FillAlgorithmInput = {
   /** Document-size pixel buffer (RGBA8, length = width*height*4). Mutated in place. */
   readonly pixels: Uint8Array
@@ -21,7 +30,25 @@ export type FillAlgorithmInput = {
   /** Floored seed coordinates. */
   readonly startX: number
   readonly startY: number
+  /**
+   * Replacement color for the solid path. Always required: even when a
+   * {@link paintSampler} is supplied, this carries the seed-sampled
+   * color used for the cheap "replacement matches target" short-circuit
+   * is intentionally skipped — see code below. The byte channels are
+   * also written into the line-art-AA edge-expand match check.
+   */
   readonly replacement: FillByteColor
+  /**
+   * Optional per-pixel sampler. When provided, every committed pixel
+   * receives `paintSampler(x, y)` instead of the constant `replacement`.
+   * Used by gradient PaintSources. Solid fills leave it undefined — the
+   * inner loops then take the slightly faster constant-color path.
+   *
+   * The sampler MUST be deterministic: the algorithm calls it once per
+   * pixel, and history serialization depends on the post-fill pixel
+   * bytes matching what a future redo will produce.
+   */
+  readonly paintSampler?: FillPaintSampler
   /** Per-channel byte tolerance, clamped to [0, 255]. */
   readonly tolerance: number
   readonly connectivity: FillConnectivity
@@ -159,15 +186,18 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
   const tA = pixels[seedPx + 3]!
 
   const { r: rR, g: rG, b: rB, a: rA } = input.replacement
+  const paintSampler = input.paintSampler ?? null
 
-  // No-op early return: replacement within tolerance of target. The engine
-  // wrapper also checks this before invoking the algorithm so it can avoid
-  // even reading layer pixels for the trivial repaint-with-same-color case.
-  if (
-    Math.abs(rR - tR) <= tolerance &&
-    Math.abs(rG - tG) <= tolerance &&
-    Math.abs(rB - tB) <= tolerance &&
-    Math.abs(rA - tA) <= tolerance
+  // No-op early return: replacement within tolerance of target. Skipped
+  // for gradient fills because each pixel may sample a different color
+  // — checking only the seed-sampled value would either falsely no-op
+  // or fail to no-op when the user expects it. Solid fills keep the
+  // fast path.
+  if (paintSampler === null &&
+      Math.abs(rR - tR) <= tolerance &&
+      Math.abs(rG - tG) <= tolerance &&
+      Math.abs(rB - tB) <= tolerance &&
+      Math.abs(rA - tA) <= tolerance
   ) {
     return {
       changedPixelCount: 0, bounds: null,
@@ -238,10 +268,18 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
     for (let x = xl; x <= xr; x++) {
       const runIdx = y * width + x
       const px = runIdx * 4
-      pixels[px] = rR
-      pixels[px + 1] = rG
-      pixels[px + 2] = rB
-      pixels[px + 3] = rA
+      if (paintSampler !== null) {
+        const c = paintSampler(x, y)
+        pixels[px] = c.r
+        pixels[px + 1] = c.g
+        pixels[px + 2] = c.b
+        pixels[px + 3] = c.a
+      } else {
+        pixels[px] = rR
+        pixels[px + 1] = rG
+        pixels[px + 2] = rB
+        pixels[px + 3] = rA
+      }
       visited[runIdx] = 1
       changedPixelCount++
       if (x < minX) minX = x
@@ -374,13 +412,21 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
       for (let i = 0; i < tail; i++) {
         const idx = queue[i]!
         const px = idx * 4
-        pixels[px] = rR
-        pixels[px + 1] = rG
-        pixels[px + 2] = rB
-        pixels[px + 3] = rA
-        visited[idx] = 1
         const xx = idx - Math.floor(idx / width) * width
         const yy = Math.floor(idx / width)
+        if (paintSampler !== null) {
+          const c = paintSampler(xx, yy)
+          pixels[px] = c.r
+          pixels[px + 1] = c.g
+          pixels[px + 2] = c.b
+          pixels[px + 3] = c.a
+        } else {
+          pixels[px] = rR
+          pixels[px + 1] = rG
+          pixels[px + 2] = rB
+          pixels[px + 3] = rA
+        }
+        visited[idx] = 1
         if (xx < minX) minX = xx
         if (xx > maxX) maxX = xx
         if (yy < minY) minY = yy
@@ -453,13 +499,21 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
       for (let i = 0; i < tail; i++) {
         const idx = queue[i]!
         const px = idx * 4
-        pixels[px] = rR
-        pixels[px + 1] = rG
-        pixels[px + 2] = rB
-        pixels[px + 3] = rA
-        visited[idx] = 1
         const xx = idx - Math.floor(idx / width) * width
         const yy = Math.floor(idx / width)
+        if (paintSampler !== null) {
+          const c = paintSampler(xx, yy)
+          pixels[px] = c.r
+          pixels[px + 1] = c.g
+          pixels[px + 2] = c.b
+          pixels[px + 3] = c.a
+        } else {
+          pixels[px] = rR
+          pixels[px + 1] = rG
+          pixels[px + 2] = rB
+          pixels[px + 3] = rA
+        }
+        visited[idx] = 1
         if (xx < minX) minX = xx
         if (xx > maxX) maxX = xx
         if (yy < minY) minY = yy
