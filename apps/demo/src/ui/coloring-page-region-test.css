@@ -122,6 +122,28 @@ section#coloring-page {
   cursor: pointer;
 }
 
+/* Cleanup section uses the existing cp-group / cp-row primitives, but
+   needs slightly tighter spacing for its inline button row and a
+   visual separator from the threshold/debug groups above. */
+.cp-sidebar .cp-cleanup {
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+}
+
+.cp-sidebar .cp-cleanup-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.cp-sidebar .cp-cleanup-buttons .btn {
+  flex: 1 1 auto;
+}
+
+.cp-sidebar .cp-cleanup-buttons .btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .cp-main {
   position: relative;
   display: flex;

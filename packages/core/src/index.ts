@@ -77,9 +77,19 @@ export {
   RegionMapRegistry,
   buildRegionBinaryMask, getRegionIdAtPointInMap, regionContainsId,
   resolveRegionMapSource,
+  analyzeRegionMap,
+  REGION_MAP_CLEANUP_DEFAULTS,
+  COLORING_PAGE_REGION_CLEANUP_DEFAULTS,
+  cleanupRegionMap,
+  closeTinyLineGaps,
+  mergeTinyRegions,
+  removeIsolatedLineNoise,
+  renumberRegions,
 } from './regions/index.js'
 export type {
   RegisterRegionMapInput, ResolvedRegionMapSource,
+  RegionStats, RegionMapStats,
+  RegionCleanupOptions, RegionCleanupResult,
 } from './regions/index.js'
 export {
   DEFAULT_CONSTRAINT_MODE, DEFAULT_MASK_CHANNEL,

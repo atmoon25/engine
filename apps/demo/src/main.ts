@@ -375,11 +375,21 @@ const cpDebugRegionMap = document.getElementById('cp-debug-region-map') as HTMLI
 const cpDebugSelectedMask = document.getElementById('cp-debug-selected-mask') as HTMLInputElement | null
 const cpDebugExpandedMask = document.getElementById('cp-debug-expanded-mask') as HTMLInputElement | null
 const cpDebugLineArt = document.getElementById('cp-debug-line-art') as HTMLInputElement | null
+const cpCleanupMerge = document.getElementById('cp-cleanup-merge') as HTMLInputElement | null
+const cpCleanupHighlightTiny = document.getElementById('cp-cleanup-highlight-tiny') as HTMLInputElement | null
+const cpCleanupMinPixels = document.getElementById('cp-cleanup-min-pixels') as HTMLInputElement | null
+const cpCleanupMergeRadius = document.getElementById('cp-cleanup-merge-radius') as HTMLInputElement | null
+const cpCleanupMaxAutoMerge = document.getElementById('cp-cleanup-max-auto-merge') as HTMLInputElement | null
+const cpCleanupApply = document.getElementById('cp-cleanup-apply') as HTMLButtonElement | null
+const cpCleanupReset = document.getElementById('cp-cleanup-reset') as HTMLButtonElement | null
 if (
   !cpStage || !cpLineArt || !cpDebug || !cpFile || !cpSampleBtn || !cpGenerateBtn
   || !cpClearBtn || !cpMode || !cpFillMode || !cpColor || !cpAlpha || !cpDark || !cpDilation
   || !cpNearest || !cpStats || !cpStatus || !cpDebugRegionMap
   || !cpDebugSelectedMask || !cpDebugExpandedMask || !cpDebugLineArt
+  || !cpCleanupMerge || !cpCleanupHighlightTiny || !cpCleanupMinPixels
+  || !cpCleanupMergeRadius || !cpCleanupMaxAutoMerge
+  || !cpCleanupApply || !cpCleanupReset
 ) {
   throw new Error('coloring-page: missing DOM elements')
 }
@@ -404,6 +414,13 @@ const coloringPagePanel = wireColoringPageRegionTestPanel({
   debugSelectedMaskToggle: cpDebugSelectedMask,
   debugExpandedMaskToggle: cpDebugExpandedMask,
   debugLineArtToggle: cpDebugLineArt,
+  cleanupMergeToggle: cpCleanupMerge,
+  cleanupHighlightTinyToggle: cpCleanupHighlightTiny,
+  cleanupMinPixelsInput: cpCleanupMinPixels,
+  cleanupMergeRadiusInput: cpCleanupMergeRadius,
+  cleanupMaxAutoMergeInput: cpCleanupMaxAutoMerge,
+  cleanupApplyButton: cpCleanupApply,
+  cleanupResetButton: cpCleanupReset,
 })
 
 // Tab switching — toggles the body class; the tests panel lazily renders the

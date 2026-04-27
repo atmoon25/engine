@@ -13,12 +13,16 @@
  */
 
 import {
+  COLORING_PAGE_REGION_CLEANUP_DEFAULTS,
+  analyzeRegionMap,
+  cleanupRegionMap,
   createDrawingEngine,
   documentId,
   type DrawingEngine,
   type LayerId,
   type RegionMapId,
   type MaskAssetId,
+  type RegionMapStats,
   type StrokeId,
   type NormalizedInputSample,
 } from '@drawtopia/engine-core'
@@ -72,6 +76,19 @@ export type WireColoringPageRegionTestDeps = {
   readonly debugSelectedMaskToggle: HTMLInputElement
   readonly debugExpandedMaskToggle: HTMLInputElement
   readonly debugLineArtToggle: HTMLInputElement
+  // --- Region cleanup controls ---
+  /**
+   * "Merge tiny regions" toggle. When checked, Apply Cleanup runs the
+   * tiny-region merger; when unchecked, Apply Cleanup only renumbers.
+   * Either way, cleanup runs only on click.
+   */
+  readonly cleanupMergeToggle: HTMLInputElement
+  readonly cleanupMinPixelsInput: HTMLInputElement
+  readonly cleanupMergeRadiusInput: HTMLInputElement
+  readonly cleanupMaxAutoMergeInput: HTMLInputElement
+  readonly cleanupApplyButton: HTMLButtonElement
+  readonly cleanupResetButton: HTMLButtonElement
+  readonly cleanupHighlightTinyToggle: HTMLInputElement
 }
 
 export type ColoringPageRegionTestPanel = {
@@ -88,8 +105,38 @@ type EngineState = {
 
 type LoadedPage = {
   readonly image: ColoringPageImageInput
-  readonly regionData: ColoringPageRegionData
-  readonly regionMapId: RegionMapId
+  /**
+   * Pristine region data straight out of preprocessing. Region cleanup
+   * never mutates this — clicking "Reset to Original Regions"
+   * re-registers it with the engine. Tap-fill / brush use the
+   * `activeRegionData` field instead.
+   */
+  readonly originalRegionData: ColoringPageRegionData
+  /**
+   * Currently-active region data, possibly the result of a cleanup
+   * pass. This is what gets registered with the engine and what
+   * tap-fill / brush-inside-region resolve against. `originalRegionData`
+   * is preserved so the user can compare before/after and reset.
+   */
+  activeRegionData: ColoringPageRegionData
+  /**
+   * Stats for the original region map. Re-analyzed when the user
+   * tweaks the "Min region size" knob so the tiny-region count and
+   * the highlight overlay reflect the threshold *before* the user
+   * commits to a cleanup pass. The region map itself is never
+   * mutated; only the threshold-derived flags are recomputed.
+   */
+  originalStats: RegionMapStats
+  /** Stats for `activeRegionData` — refreshed on every cleanup apply. */
+  activeStats: RegionMapStats
+  /**
+   * `true` once a cleanup pass has been applied since the last load.
+   * Drives the Reset button's enabled state and the "merged" stat.
+   */
+  cleanupApplied: boolean
+  /** Tiny regions merged by the most recent cleanup run; 0 otherwise. */
+  lastMergedCount: number
+  regionMapId: RegionMapId
   readonly engineState: EngineState
   readonly preprocessTimeMs: number
   /**
@@ -246,14 +293,24 @@ export const wireColoringPageRegionTestPanel = (
     const showRegionMap = deps.debugRegionMapToggle.checked
     const showSelected = deps.debugSelectedMaskToggle.checked
     const showExpanded = deps.debugExpandedMaskToggle.checked
-    if (!showRegionMap && !showSelected && !showExpanded) return
-    const { regionData } = loaded
+    const showTinyHighlight = deps.cleanupHighlightTinyToggle.checked
+    // The tiny-highlight is independent of the other overlays — if
+    // only the cleanup toggle is on, we still need to draw, otherwise
+    // the user thinks the feature is broken.
+    if (!showRegionMap && !showSelected && !showExpanded && !showTinyHighlight) return
+    const regionData = loaded.activeRegionData
     const img = ctx.createImageData(w, h)
     const data = img.data
     const total = w * h
     const dilation = Math.max(0, parseInt(deps.dilationInput.value || '0', 10) || 0)
     const expandedForSelected = (showExpanded && selectedRegionId > 0)
       ? buildExpandedRegionMask({ regionData, regionId: selectedRegionId, dilationRadius: dilation })
+      : null
+    // Build a quick lookup of "is this region currently flagged tiny?"
+    // so the highlight overlay can paint without per-pixel scans
+    // through `loaded.activeStats.regions`.
+    const tinyIds = showTinyHighlight
+      ? new Set(loaded.activeStats.regions.filter(r => r.isTiny).map(r => r.regionId))
       : null
     for (let i = 0; i < total; i++) {
       const id = regionData.regionMapData[i]!
@@ -268,6 +325,14 @@ export const wireColoringPageRegionTestPanel = (
       if (expandedForSelected && expandedForSelected[i] === 1) {
         r = 80; g = 200; b = 255; a = 130
       }
+      // Tiny-region highlight wins over the generic region map but
+      // not over the selected-region cue — selection state must stay
+      // visible while you're inspecting which tinies are about to
+      // get merged.
+      if (tinyIds && id > 0 && tinyIds.has(id)
+          && !(showSelected && id === selectedRegionId)) {
+        r = 255; g = 80; b = 60; a = 170
+      }
       const px = i * 4
       data[px] = r; data[px + 1] = g; data[px + 2] = b; data[px + 3] = a
     }
@@ -278,16 +343,27 @@ export const wireColoringPageRegionTestPanel = (
     if (!loaded) {
       deps.statsEl.innerHTML =
         '<span class="cp-stat">No image loaded</span>'
+      deps.cleanupResetButton.disabled = true
       return
     }
     const sel = selectedRegionId > 0 ? `${selectedRegionId}` : '—'
+    const orig = loaded.originalStats
+    const cur = loaded.activeStats
+    const largest = cur.largestRegionId !== null
+      ? `${cur.largestRegionId} (${cur.largestRegionPixels}px)`
+      : '—'
     deps.statsEl.innerHTML = [
-      `<span class="cp-stat">Image <b>${loaded.regionData.imageWidth}×${loaded.regionData.imageHeight}</b></span>`,
-      `<span class="cp-stat">Regions <b>${loaded.regionData.regionCount}</b></span>`,
+      `<span class="cp-stat">Image <b>${loaded.activeRegionData.imageWidth}×${loaded.activeRegionData.imageHeight}</b></span>`,
+      `<span class="cp-stat">Original regions <b>${orig.regionCount}</b></span>`,
+      `<span class="cp-stat">Current regions <b>${cur.regionCount}</b></span>`,
+      `<span class="cp-stat">Tiny regions <b>${cur.tinyRegionCount}</b></span>`,
+      `<span class="cp-stat">Merged <b>${loaded.lastMergedCount}</b></span>`,
+      `<span class="cp-stat">Largest region <b>${largest}</b></span>`,
       `<span class="cp-stat">Preprocess <b>${loaded.preprocessTimeMs.toFixed(1)} ms</b></span>`,
       `<span class="cp-stat">Selected <b>${sel}</b></span>`,
       `<span class="cp-stat">Cache <b>${cache.size}/${cache.capacity}</b></span>`,
     ].join('')
+    deps.cleanupResetButton.disabled = !loaded.cleanupApplied
   }
 
   const refresh = (): void => {
@@ -392,9 +468,21 @@ export const wireColoringPageRegionTestPanel = (
     // the raw image would also paint its white background opaque,
     // covering the engine canvas underneath.
     const lineArtAlpha = buildAlphaKeyedLineArtFromImage(image)
+    const minRegionPixels = parseCleanupMinPixels()
+    const initialStats = analyzeRegionMap({
+      regionMapData: regionData.regionMapData,
+      width: regionData.imageWidth,
+      height: regionData.imageHeight,
+      minRegionPixels,
+    })
     loaded = {
       image,
-      regionData,
+      originalRegionData: regionData,
+      activeRegionData: regionData,
+      originalStats: initialStats,
+      activeStats: initialStats,
+      cleanupApplied: false,
+      lastMergedCount: 0,
       regionMapId: reg.value.regionMapId,
       engineState,
       preprocessTimeMs,
@@ -404,6 +492,150 @@ export const wireColoringPageRegionTestPanel = (
     refresh()
     preprocessAbort = null
     setControlsBusy(false)
+  }
+
+  /**
+   * Read the cleanup "Min region size" input, falling back to the
+   * canonical default. Used by the initial-stats analyzer and the
+   * cleanup pipeline so the suspicious-region count and the actual
+   * merger agree on what counts as "tiny".
+   */
+  const parseCleanupMinPixels = (): number => {
+    const v = parseInt(deps.cleanupMinPixelsInput.value, 10)
+    return Number.isFinite(v) && v >= 0
+      ? v
+      : COLORING_PAGE_REGION_CLEANUP_DEFAULTS.minRegionPixels
+  }
+  const parseCleanupMergeRadius = (): number => {
+    const v = parseInt(deps.cleanupMergeRadiusInput.value, 10)
+    return Number.isFinite(v) && v >= 0
+      ? v
+      : COLORING_PAGE_REGION_CLEANUP_DEFAULTS.tinyRegionMergeRadius
+  }
+  const parseCleanupMaxAutoMerge = (): number => {
+    const v = parseInt(deps.cleanupMaxAutoMergeInput.value, 10)
+    return Number.isFinite(v) && v >= 0
+      ? v
+      : COLORING_PAGE_REGION_CLEANUP_DEFAULTS.maxAutoMergeRegionPixels
+  }
+
+  /**
+   * Re-register the given region data as the active region map for
+   * the engine. Releases the previous region map and clears the
+   * expanded-mask cache + selected mask asset so nothing stale
+   * survives across cleanup / reset.
+   *
+   * Updates `loaded.regionMapId` and `loaded.activeRegionData` on
+   * success. Does NOT touch `originalRegionData`.
+   */
+  const reregisterActiveRegionMap = (
+    nextRegionData: ColoringPageRegionData,
+    name: string,
+  ): boolean => {
+    if (!loaded) return false
+    const engine = loaded.engineState.engine
+    // Drop any in-flight stroke before swapping the constraint mask
+    // — its pixel coordinates are about to be reinterpreted under a
+    // different region id space.
+    if (activeStroke) {
+      try { engine.cancelStroke(activeStroke.strokeId) } catch { /* contained */ }
+      activeStroke = null
+    }
+    if (expandedMaskAssetId) {
+      engine.releaseRasterMask(expandedMaskAssetId)
+      expandedMaskAssetId = null
+    }
+    cache.clear()
+    lastAppliedRegionId = 0
+    lastAppliedDilation = -1
+    selectedRegionId = 0
+
+    // Release the previous region map only after the new one
+    // registers successfully; if registration fails the engine still
+    // has a usable region map to fall back on.
+    const reg = engine.registerRegionMap({
+      source: {
+        kind: 'uint16-region-map',
+        width: nextRegionData.imageWidth,
+        height: nextRegionData.imageHeight,
+        data: nextRegionData.regionMapData,
+      },
+      name,
+    })
+    if (!reg.ok) {
+      setStatus(`Region map registration failed: ${reg.error.message}`)
+      return false
+    }
+    if (loaded.regionMapId) {
+      engine.releaseRegionMap(loaded.regionMapId)
+    }
+    loaded.regionMapId = reg.value.regionMapId
+    loaded.activeRegionData = nextRegionData
+    return true
+  }
+
+  const onCleanupApply = (): void => {
+    if (!loaded) {
+      setStatus('No image loaded.')
+      return
+    }
+    if (preprocessBusy) return
+    const minRegionPixels = parseCleanupMinPixels()
+    const tinyRegionMergeRadius = parseCleanupMergeRadius()
+    const maxAutoMergeRegionPixels = parseCleanupMaxAutoMerge()
+    const shouldMerge = deps.cleanupMergeToggle.checked
+    // Always start cleanup from the original — chained cleanups would
+    // otherwise compound merges across runs in confusing ways. Reset
+    // is implicit when you tweak the knobs and click Apply again.
+    const original = loaded.originalRegionData
+    const t0 = performance.now()
+    const result = cleanupRegionMap({
+      regionMapData: original.regionMapData,
+      width: original.imageWidth,
+      height: original.imageHeight,
+      minRegionPixels,
+      tinyRegionMergeRadius,
+      maxAutoMergeRegionPixels,
+      mergeTinyRegions: shouldMerge,
+    })
+    const cleanupTimeMs = performance.now() - t0
+    // The cleanup helper returns just the data; rebuild a
+    // ColoringPageRegionData wrapper so downstream code can keep its
+    // existing shape. Bump the version stamp so the expanded-mask
+    // cache treats this as a fresh region map.
+    const cleanedData: ColoringPageRegionData = {
+      imageWidth: original.imageWidth,
+      imageHeight: original.imageHeight,
+      regionMapData: result.regionMapData,
+      regionCount: result.regionCount,
+      regionBounds: result.regionBounds.map(b => ({
+        regionId: b.regionId,
+        minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY,
+      })),
+      lineMask: original.lineMask,
+      version: original.version + 1,
+    }
+    if (!reregisterActiveRegionMap(cleanedData, 'cleaned-coloring-page')) return
+    loaded.activeStats = result.stats
+    loaded.cleanupApplied = true
+    loaded.lastMergedCount = result.mergedTinyRegionCount
+    setStatus(
+      `Cleanup applied · ${original.regionCount} → ${result.regionCount} regions`
+      + ` · ${result.mergedTinyRegionCount} merged · ${cleanupTimeMs.toFixed(1)} ms`,
+    )
+    refresh()
+  }
+
+  const onCleanupReset = (): void => {
+    if (!loaded) return
+    if (preprocessBusy) return
+    if (!loaded.cleanupApplied) return
+    if (!reregisterActiveRegionMap(loaded.originalRegionData, 'uploaded-coloring-page')) return
+    loaded.activeStats = loaded.originalStats
+    loaded.cleanupApplied = false
+    loaded.lastMergedCount = 0
+    setStatus(`Reset to original regions · ${loaded.originalRegionData.regionCount} regions`)
+    refresh()
   }
 
   /**
@@ -419,16 +651,16 @@ export const wireColoringPageRegionTestPanel = (
       return expandedMaskAssetId
     }
     const cacheKey = {
-      version: loaded.regionData.version,
+      version: loaded.activeRegionData.version,
       regionId,
       dilationRadius: dilation,
-      width: loaded.regionData.imageWidth,
-      height: loaded.regionData.imageHeight,
+      width: loaded.activeRegionData.imageWidth,
+      height: loaded.activeRegionData.imageHeight,
     }
     let mask = cache.get(cacheKey)
     if (!mask) {
       mask = buildExpandedRegionMask({
-        regionData: loaded.regionData, regionId, dilationRadius: dilation,
+        regionData: loaded.activeRegionData, regionId, dilationRadius: dilation,
       })
       cache.set(cacheKey, mask)
     }
@@ -442,8 +674,8 @@ export const wireColoringPageRegionTestPanel = (
     const reg = loaded.engineState.engine.registerRasterMask({
       source: {
         kind: 'binary-mask',
-        width: loaded.regionData.imageWidth,
-        height: loaded.regionData.imageHeight,
+        width: loaded.activeRegionData.imageWidth,
+        height: loaded.activeRegionData.imageHeight,
         // Defensive copy: registry takes ownership; the cached buffer
         // must not be aliased through the engine.
         data: new Uint8Array(mask),
@@ -462,7 +694,7 @@ export const wireColoringPageRegionTestPanel = (
 
   const fillTappedPoint = (docX: number, docY: number): void => {
     if (!loaded) return
-    const { regionData } = loaded
+    const regionData = loaded.activeRegionData
     const x = Math.floor(docX), y = Math.floor(docY)
     if (x < 0 || y < 0 || x >= regionData.imageWidth || y >= regionData.imageHeight) return
     let regionId = regionData.regionMapData[y * regionData.imageWidth + x]!
@@ -547,8 +779,8 @@ export const wireColoringPageRegionTestPanel = (
     const sy = (ev.clientY - rect.top) / Math.max(1, rect.height)
     if (!loaded) return { x: 0, y: 0 }
     return {
-      x: sx * loaded.regionData.imageWidth,
-      y: sy * loaded.regionData.imageHeight,
+      x: sx * loaded.activeRegionData.imageWidth,
+      y: sy * loaded.activeRegionData.imageHeight,
     }
   }
 
@@ -629,7 +861,7 @@ export const wireColoringPageRegionTestPanel = (
     // Resolve which region the brush should be confined to. If the
     // user pressed inside a region, use it; if on a black line, fall
     // back to nearest-region search; otherwise no stroke.
-    const { regionData } = loaded
+    const regionData = loaded.activeRegionData
     const xi = Math.floor(docX), yi = Math.floor(docY)
     let regionId = (xi >= 0 && yi >= 0
         && xi < regionData.imageWidth && yi < regionData.imageHeight)
@@ -792,6 +1024,54 @@ export const wireColoringPageRegionTestPanel = (
   cleanups.push(() => deps.generateButton.removeEventListener('click', onGenerateClick))
   deps.clearButton.addEventListener('click', onClearClick)
   cleanups.push(() => deps.clearButton.removeEventListener('click', onClearClick))
+  deps.cleanupApplyButton.addEventListener('click', onCleanupApply)
+  cleanups.push(() => deps.cleanupApplyButton.removeEventListener('click', onCleanupApply))
+  deps.cleanupResetButton.addEventListener('click', onCleanupReset)
+  cleanups.push(() => deps.cleanupResetButton.removeEventListener('click', onCleanupReset))
+  // Tweaking the "Min region size" knob changes which regions count
+  // as tiny in stats and the highlight overlay even before the user
+  // clicks Apply Cleanup. Re-analyze on the original data so the
+  // before-cleanup view stays in sync with the threshold.
+  const onCleanupMinPixelsChange = (): void => {
+    if (!loaded) return
+    const minRegionPixels = parseCleanupMinPixels()
+    // Recompute originalStats so the "Original regions" tiny count
+    // tracks the new threshold; we keep the original regionCount
+    // since that's purely an artifact of preprocessing.
+    if (!loaded.cleanupApplied) {
+      // Replace activeStats too — it was a structural copy of
+      // originalStats while no cleanup was applied.
+      const fresh = analyzeRegionMap({
+        regionMapData: loaded.originalRegionData.regionMapData,
+        width: loaded.originalRegionData.imageWidth,
+        height: loaded.originalRegionData.imageHeight,
+        minRegionPixels,
+      })
+      loaded.originalStats = fresh
+      loaded.activeStats = fresh
+    } else {
+      // Already cleaned: only re-tag tinies on the active map.
+      loaded.activeStats = analyzeRegionMap({
+        regionMapData: loaded.activeRegionData.regionMapData,
+        width: loaded.activeRegionData.imageWidth,
+        height: loaded.activeRegionData.imageHeight,
+        minRegionPixels,
+      })
+    }
+    refresh()
+  }
+  deps.cleanupMinPixelsInput.addEventListener('input', onCleanupMinPixelsChange)
+  cleanups.push(() =>
+    deps.cleanupMinPixelsInput.removeEventListener('input', onCleanupMinPixelsChange))
+  // The radius / max-auto-merge / merge-toggle inputs only matter at
+  // the moment Apply runs — but tip the user off if the highlight
+  // overlay is on so they can see the effect of the new threshold
+  // before clicking apply. Cheaper than a full refresh.
+  const onCleanupTinyHighlightChange = (): void => refresh()
+  deps.cleanupHighlightTinyToggle.addEventListener(
+    'change', onCleanupTinyHighlightChange)
+  cleanups.push(() => deps.cleanupHighlightTinyToggle.removeEventListener(
+    'change', onCleanupTinyHighlightChange))
   deps.stage.addEventListener('pointerdown', onStagePointerDown)
   cleanups.push(() => deps.stage.removeEventListener('pointerdown', onStagePointerDown))
   deps.stage.addEventListener('pointermove', onStagePointerMove)

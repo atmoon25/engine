@@ -1150,6 +1150,29 @@
             <label><input type="checkbox" id="cp-debug-line-art" checked /> Line art overlay</label>
           </div>
         </div>
+        <div class="cp-group cp-cleanup">
+          <h3>Region Cleanup</h3>
+          <div class="cp-toggles">
+            <label><input type="checkbox" id="cp-cleanup-merge" checked /> Merge tiny regions</label>
+            <label><input type="checkbox" id="cp-cleanup-highlight-tiny" /> Highlight tiny regions</label>
+          </div>
+          <div class="cp-row">
+            <label for="cp-cleanup-min-pixels">Min region size</label>
+            <input id="cp-cleanup-min-pixels" type="number" min="0" max="65535" step="1" value="24" />
+          </div>
+          <div class="cp-row">
+            <label for="cp-cleanup-merge-radius">Merge search radius</label>
+            <input id="cp-cleanup-merge-radius" type="number" min="0" max="64" step="1" value="8" />
+          </div>
+          <div class="cp-row">
+            <label for="cp-cleanup-max-auto-merge">Max auto-merge size</label>
+            <input id="cp-cleanup-max-auto-merge" type="number" min="0" max="65535" step="1" value="256" />
+          </div>
+          <div class="cp-cleanup-buttons">
+            <button class="btn primary" id="cp-cleanup-apply">Apply Cleanup</button>
+            <button class="btn" id="cp-cleanup-reset" disabled>Reset to Original Regions</button>
+          </div>
+        </div>
         <div class="cp-stats" id="cp-stats">
           <span class="cp-stat">No image loaded</span>
         </div>
