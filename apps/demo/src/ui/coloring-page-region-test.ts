@@ -493,11 +493,24 @@ export const wireColoringPageRegionTestPanel = (
       { kind: 'begin', sample: buildSample(ev, 'begin') },
     )
     if (!r.ok) {
-      setStatus(`Brush blocked: ${r.error.message}`)
+      // Most common cause of `blocked` here: the user pressed in a
+      // pixel that the resolved expanded mask doesn't include (e.g.
+      // very edge of an isolated region). Surface it visibly so the
+      // user can pick a different start point.
+      setStatus(`Brush blocked: ${r.error.code} — ${r.error.message}`)
+      console.warn('[coloring-page] beginStroke failed', r.error)
       return
     }
     activeStroke = { strokeId: r.value.strokeId, pointerId: ev.pointerId }
-    deps.stage.setPointerCapture(ev.pointerId)
+    try { deps.stage.setPointerCapture(ev.pointerId) } catch {
+      // Some browsers refuse capture for synthesized events; not fatal.
+    }
+    // Pump the render scheduler so the active-stroke FBO is presented
+    // immediately. Subsequent appendInput calls also schedule renders
+    // internally, but the first stamp doesn't render until rAF — and
+    // a missed first frame on slow machines can look like "nothing
+    // happened" to the user.
+    loaded.engineState.engine.requestRender()
     setStatus(`Brushing region ${regionId}`)
   }
 
@@ -564,7 +577,13 @@ export const wireColoringPageRegionTestPanel = (
       // session and release pointer capture.
       console.warn('[coloring-page] appendInput failed', r.error.message)
       endBrushStroke(ev, /*cancel*/ true)
+      return
     }
+    // Belt-and-braces render pump. appendInput already schedules a
+    // render when stamps are emitted, but pumping unconditionally
+    // makes sure no in-flight pointermove gets lost while the panel
+    // is fighting other rAF traffic.
+    loaded.engineState.engine.requestRender()
   }
 
   const endBrushStroke = (ev: PointerEvent, cancel: boolean): void => {
@@ -584,7 +603,9 @@ export const wireColoringPageRegionTestPanel = (
     if (!r.ok) {
       console.warn('[coloring-page] finalizeStroke failed', r.error.message)
       loaded.engineState.engine.cancelStroke(id)
+      return
     }
+    loaded.engineState.engine.requestRender()
   }
 
   const onStagePointerUp = (ev: PointerEvent): void => {

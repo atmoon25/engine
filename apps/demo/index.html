@@ -967,6 +967,17 @@
 
         <div class="divider"></div>
 
+        <div class="group" id="coloring-page-mode-group" title="Load a black-and-white coloring page; strokes and bucket fills are clipped to the region under the press point.">
+          <span class="label">Coloring Page</span>
+          <button class="btn" id="btn-cp-load" title="Upload a coloring page image">⇪ Upload</button>
+          <button class="btn" id="btn-cp-sample" title="Load built-in sample">Sample</button>
+          <button class="btn" id="btn-cp-exit" title="Exit coloring-page mode">Exit</button>
+          <input type="file" id="cp-mode-file-input" accept="image/png,image/jpeg,image/webp" style="display:none" />
+          <span id="cp-mode-status" style="font-size:11px;color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-left:6px;"></span>
+        </div>
+
+        <div class="divider"></div>
+
         <div class="group">
           <button class="btn primary" id="btn-brush-settings" title="Open brush settings">⚙ Settings</button>
         </div>

@@ -1,5 +1,18 @@
 # Coloring Page Region Test (Demo)
 
+The demo ships **two** coloring-page integrations on the same engine
+primitives:
+
+| Where | What it does | When to use |
+| ----- | ------------ | ----------- |
+| **Canvas tab** — *Coloring Page* group in the toolbar | Replaces the open document with one matched to an uploaded image, registers its region map with the host engine, and feeds the existing brush / eraser / bucket toolbar through region-aware constraints. | Use this to actually paint the image with the full demo toolset. |
+| **Coloring Page tab** | Standalone test harness on its own isolated engine canvas with debug overlays (region map, selected mask, expanded mask, line art). | Use this to inspect the region pipeline, threshold knobs, and dilation visually. |
+
+Both share the same pure preprocessing / mask / cache modules under
+`apps/demo/src/coloring-page/`. The main-canvas integration lives in
+`apps/demo/src/ui/coloring-page-mode.ts`; the standalone panel lives
+in `apps/demo/src/ui/coloring-page-region-test.ts`.
+
 This is a **demo / test harness**, not a final coloring-book product UI.
 It exercises the engine's runtime primitives — region maps
 (`docs/region-maps.md`), raster mask assets (`docs/constraints.md`),
@@ -56,6 +69,7 @@ raster constraints.
 | `apps/demo/src/coloring-page/coloring-page-mask.ts` | Boundary-aware dilation, nearest-region search, representative pixel |
 | `apps/demo/src/coloring-page/coloring-page-cache.ts` | Bounded LRU cache for expanded masks |
 | `apps/demo/src/ui/coloring-page-region-test.ts` | Panel wiring (isolated engine, tap-to-fill, debug overlays) |
+| `apps/demo/src/ui/coloring-page-mode.ts` | Main-canvas integration: file picker, document swap, region-aware constraint provider |
 | `apps/demo/src/ui/coloring-page-region-test.css` | Panel layout styles |
 | `apps/demo/src/coloring-page/*.test.ts` | Vitest tests |
 
@@ -197,6 +211,44 @@ the original region's expanded mask. Switching regions takes effect
 on the next press.
 
 ---
+
+## Main-canvas integration (`coloring-page-mode.ts`)
+
+Click **Upload** or **Sample** in the **Coloring Page** toolbar group
+on the Canvas tab to switch the host engine into coloring-page mode:
+
+1. The current document is closed and a fresh one is opened sized to
+   the loaded image.
+2. A `paint_raster` layer is added and made active.
+3. The region map is registered with the **host** engine (the same
+   engine the toolbar's brushes / eraser / bucket already drive).
+4. An alpha-keyed line-art `<canvas>` overlay is mounted next to the
+   stage canvas, tracked through `viewport_changed` /
+   `document_changed` events so it follows pan / zoom in lockstep.
+
+A capture-phase `pointerdown` listener resolves the region under the
+press point (or via `findNearestRegion` for taps on a black line),
+ensures the expanded mask asset is registered, and caches the
+resulting `{ kind: 'mask-ref', maskId }`. The existing tool wiring
+reads this through a shared `resolveConstraint()` provider that
+prefers coloring-page mode when active and falls back to the
+mask-demo toggle otherwise.
+
+Because the resolver runs in the **capture** phase, the next
+`getStrokeConstraint()` call (made by the
+`@drawtopia/engine-web` adapter in the bubble phase of the same
+event) sees the freshly-resolved constraint. The same provider is
+used by the bucket tool's `getConstraint()`. No tool needs to know
+that coloring-page mode exists; they all keep using their existing
+constraint hook.
+
+If the press lands far from any region (no positive id within
+`nearestRegionMaxRadius`), the resolver registers an all-zero binary
+mask so the stroke is blocked outright — preventing accidental
+strokes from painting over the line art.
+
+Click **Exit** to leave coloring-page mode and restore a blank
+default document.
 
 ## Region IDs
 

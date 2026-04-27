@@ -24,6 +24,7 @@ import { wireStatusBar } from './ui/status-bar.js'
 import { wireVisualTestsPanel } from './ui/visual-tests-panel.js'
 import { wireEvalPanel } from './ui/eval-panel.js'
 import { wireColoringPageRegionTestPanel } from './ui/coloring-page-region-test.js'
+import { wireColoringPageMode } from './ui/coloring-page-mode.js'
 import './ui/coloring-page-region-test.css'
 
 const stage = document.querySelector<HTMLCanvasElement>('#stage')
@@ -108,10 +109,44 @@ const eraseBtn = document.getElementById('btn-tool-erase') as HTMLButtonElement 
 // engine-native raster constraint system without coloring-book UI.
 const maskBtn = document.getElementById('btn-tool-mask') as HTMLButtonElement | null
 const maskDemo = wireMaskDemo({ engine, stage, toggle: maskBtn })
+
+// Coloring-page mode — when active, every stroke/fill is clipped to
+// the expanded mask of the region under the press point. The mode's
+// pointerdown CAPTURE listener resolves the region and updates a
+// cached constraint that the existing tool wiring picks up via
+// `getConstraint`.
+const cpLoadBtn = document.getElementById('btn-cp-load') as HTMLButtonElement | null
+const cpSampleModeBtn = document.getElementById('btn-cp-sample') as HTMLButtonElement | null
+const cpExitBtn = document.getElementById('btn-cp-exit') as HTMLButtonElement | null
+const cpModeFile = document.getElementById('cp-mode-file-input') as HTMLInputElement | null
+const cpModeStatus = document.getElementById('cp-mode-status') as HTMLElement | null
+const coloringPageMode = (cpLoadBtn && cpSampleModeBtn && cpExitBtn && cpModeFile)
+  ? wireColoringPageMode({
+      engine, stage,
+      loadButton: cpLoadBtn,
+      sampleButton: cpSampleModeBtn,
+      exitButton: cpExitBtn,
+      fileInput: cpModeFile,
+      statusEl: cpModeStatus,
+    })
+  : null
+
+/**
+ * Resolve the constraint for the next stroke / fill. Coloring-page
+ * mode wins when active (its press-point-aware constraint reflects
+ * the region the user just pressed); otherwise fall back to the
+ * mask-demo toggle.
+ */
+const resolveConstraint = () => {
+  const cp = coloringPageMode?.getConstraint()
+  if (cp !== undefined) return cp
+  return maskDemo.getConstraint()
+}
+
 const bucket = wireBucketTool({
   engine, stage,
   getColor: () => palette.getColor(),
-  getConstraint: () => maskDemo.getConstraint(),
+  getConstraint: () => resolveConstraint(),
   ...(bucketPresetSelect
     ? { initialPresetId: bucketPresetSelect.value as BucketPresetId }
     : {}),
@@ -415,7 +450,7 @@ const adapter = createWebInputAdapter({
   getToolMode: () => toolbar.getTool(),
   getBrushId: () => toolbar.getBrushId(),
   getActiveLayerId: () => engine.getSnapshot()?.activeLayerId ?? null,
-  getStrokeConstraint: () => maskDemo.getConstraint(),
+  getStrokeConstraint: () => resolveConstraint(),
   onStrokeRejected: info => {
     // Surface the reason so a "Mask: on" + click-outside-the-box doesn't
     // look like the canvas is broken. The stroke really was blocked
@@ -444,6 +479,7 @@ window.addEventListener('beforeunload', () => {
   coloringPagePanel.dispose()
   bucket.dispose()
   maskDemo.dispose()
+  coloringPageMode?.dispose()
   adapter.dispose()
   engine.dispose()
 })
