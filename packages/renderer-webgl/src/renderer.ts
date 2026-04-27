@@ -6,6 +6,9 @@ import type {
   WetSplatCommand,
 } from '@drawtopia/engine-core'
 import { acquireContext, attachLossHandlers, type ContextLossHandlers } from './gl/context.js'
+import {
+  createMaskTexture2DFromBinary, disposeTexture, type Texture2D,
+} from './gl/texture.js'
 import { GLState } from './gl/state.js'
 import { LayerTextureStore } from './surfaces/layer-textures.js'
 import { ActiveStrokeSurface } from './surfaces/active-stroke-surface.js'
@@ -112,6 +115,12 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   let snapshot: DocumentSnapshot | null = null
   let activeConfig: LockedStrokeConfig | null = null
   let activeTextureRef: string | null = null
+  // GPU mask uploaded for the live raster constraint, if any. The
+  // composite program multiplies it into the active stroke during both
+  // preview and finalize so disallowed pixels never appear on screen.
+  // Owned by the active stroke — created at beginActiveStroke, freed at
+  // discardActiveStroke / compositeActiveStrokeIntoLayer.
+  let activeMaskTexture: Texture2D | null = null
   let capabilities: RendererCapabilities = {}
 
   const requireGL = (): WebGL2RenderingContext => {
@@ -237,6 +246,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       wetEdgeDeposit?.dispose(); wetEdgeDeposit = null
       layers?.disposeAll(); layers = null
       active?.dispose(); active = null
+      if (activeMaskTexture && gl) disposeTexture(gl, activeMaskTexture)
+      activeMaskTexture = null
       scratch?.dispose(); scratch = null
       brushTextures?.disposeAll(); brushTextures = null
       wetSim?.disposeAll(); wetSim = null
@@ -288,6 +299,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     detachDocument() {
       layers?.disposeAll()
       active?.dispose()
+      if (activeMaskTexture && gl) disposeTexture(gl, activeMaskTexture)
+      activeMaskTexture = null
       wetSim?.disposeAll()
       trackedLayers.length = 0
       snapshot = null
@@ -329,9 +342,37 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       activeTextureRef = texturesEnabledForTier(config.performanceTier)
         ? (config.brush.texture?.assetRef ?? null)
         : null
+      // Drop any leftover mask from a previous stroke. Multi-touch hosts
+      // currently get one mask slot — this matches `activeConfig` already
+      // being a single field, not a map.
+      if (activeMaskTexture && gl) {
+        disposeTexture(gl, activeMaskTexture)
+        activeMaskTexture = null
+      }
       if (!snapshot || !active) return
       active.ensure(snapshot.size)
       active.clear()
+      // Upload the resolved mask once so the composite pass can multiply
+      // it into both preview and finalize blits with no per-frame
+      // CPU work.
+      const rc = config.resolvedConstraint
+      if (rc.kind === 'mask' && gl &&
+          rc.width === snapshot.size.width &&
+          rc.height === snapshot.size.height) {
+        // `mode` decides which side of the mask is paintable. The
+        // shader expects a 1-byte-per-pixel "1 = paint allowed" buffer,
+        // so flip the source for outside-mode constraints here once
+        // and the GPU treats every constraint identically.
+        const allow = new Uint8Array(rc.data.length)
+        if (rc.mode === 'outside') {
+          for (let i = 0; i < rc.data.length; i++) allow[i] = rc.data[i] ? 0 : 1
+        } else {
+          allow.set(rc.data)
+        }
+        activeMaskTexture = createMaskTexture2DFromBinary(
+          gl, rc.width, rc.height, allow,
+        )
+      }
     },
     drawStamps(_strokeId: StrokeId, stamps: readonly StampCommand[]) {
       if (!gl || !active || !stamp) return
@@ -377,14 +418,22 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         ? resolved
         : (layers2.get(layerId)?.layer.blendMode ?? 'normal')
       const strokeOpacity = activeConfig?.brush.composite?.strokeOpacity ?? 1
-      composite.blit(active.getTexture(), strokeOpacity, blendMode)
+      composite.blit(active.getTexture(), strokeOpacity, blendMode, activeMaskTexture)
       activeConfig = null
       activeTextureRef = null
+      if (activeMaskTexture && gl) {
+        disposeTexture(gl, activeMaskTexture)
+        activeMaskTexture = null
+      }
     },
     discardActiveStroke(_strokeId: StrokeId) {
       active?.clear()
       activeConfig = null
       activeTextureRef = null
+      if (activeMaskTexture && gl) {
+        disposeTexture(gl, activeMaskTexture)
+        activeMaskTexture = null
+      }
     },
 
     beginWetLayer(layerId: LayerId, params: ResolvedWatercolorParams) {
@@ -884,7 +933,15 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       }
       const drawActivePreviewComposite = (layerOpacity: number): void => {
         try {
-          compositeRef.blit(activeRef.getTexture(), activeStrokeOpacity * layerOpacity, 'normal')
+          // Pass the active stroke's resolved-constraint mask so the
+          // preview composite zeroes pixels outside the mask before
+          // they reach the screen. Unconstrained strokes get null and
+          // hit the existing fast path.
+          compositeRef.blit(
+            activeRef.getTexture(),
+            activeStrokeOpacity * layerOpacity, 'normal',
+            activeMaskTexture,
+          )
         } catch {
           // active surface may not be initialized yet
         }

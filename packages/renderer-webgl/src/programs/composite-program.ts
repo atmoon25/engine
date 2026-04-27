@@ -14,6 +14,12 @@ export type CompositeProgram = {
     source: Texture2D,
     strokeOpacity: number,
     blendMode: BlendMode,
+    /**
+     * Optional binary raster mask. Sampled in v_uv space, multiplied
+     * into the source's alpha and rgb (premul) so disallowed pixels
+     * contribute zero. Pass `null` for the unconstrained fast path.
+     */
+    mask?: Texture2D | null,
   ) => void
   dispose: () => void
 }
@@ -63,12 +69,19 @@ export const createCompositeProgram = (gl: WebGL2RenderingContext): CompositePro
   gl.bindVertexArray(null)
 
   return {
-    blit: (source, strokeOpacity, blendMode) => {
+    blit: (source, strokeOpacity, blendMode, mask = null) => {
       program.use()
       gl.bindVertexArray(vao)
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, source.handle)
       gl.uniform1i(program.uniform('u_source'), 0)
+      // Always bind something to TEXTURE1 so the sampler is valid even
+      // when the mask branch is dead. Reuse `source` as a benign dummy
+      // — the shader gates with `u_useMask`, so it's never sampled.
+      gl.activeTexture(gl.TEXTURE1)
+      gl.bindTexture(gl.TEXTURE_2D, (mask ?? source).handle)
+      gl.uniform1i(program.uniform('u_mask'), 1)
+      gl.uniform1i(program.uniform('u_useMask'), mask ? 1 : 0)
       gl.uniform1f(program.uniform('u_strokeOpacity'), strokeOpacity)
       setBlendForMode(gl, blendMode)
       gl.drawArrays(gl.TRIANGLES, 0, 6)

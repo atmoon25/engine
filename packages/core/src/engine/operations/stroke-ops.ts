@@ -299,12 +299,9 @@ export const beginStrokeOp = (
     }
   }
   const out = managed.generator.process([validatedBegin.value.sample])
-  const beginClipped = clipStampsByConstraint(
-    out.stamps, locked.value, snapshot.size.width, snapshot.size.height,
-  )
-  if (beginClipped.length > 0) {
-    drawStampsOrSplats(ctx, managed, beginClipped)
-    accumulateDirty(managed, beginClipped)
+  if (out.stamps.length > 0) {
+    drawStampsOrSplats(ctx, managed, out.stamps)
+    accumulateDirty(managed, out.stamps)
     ctx.scheduleRender()
     recordFirstStampLatency(ctx, validatedBegin.value.sample.timestamp)
   }
@@ -328,26 +325,15 @@ const accumulateDirty = (managed: ManagedSession, stamps: readonly { position: {
 }
 
 /**
- * Engine-side stamp clip. When the stroke carries a binary-mask
- * constraint, drop every stamp whose center pixel is disallowed before
- * the renderer ever sees it. This is the "preview clip" layer:
- *
- *   - keeps the active stroke surface free of preview marks outside the
- *     mask, so the user does not see a stroke that will be erased on
- *     pen-up
- *   - leaves path generation untouched — the input points and processed
- *     points are still emitted normally for FX hooks, modules, debug
- *     overlays. Only the rendered stamps are clipped.
- *   - is intentionally a center-of-stamp test, not a full coverage
- *     test. Stamps that straddle the mask boundary still draw a thin
- *     band of pixels outside; the post-finalize tile mask catches
- *     that band when the stroke commits. The optical effect is the
- *     mask's outline acting as a visible cut-off.
- *
- * Unconstrained strokes ('none') and wet strokes (handled through the
- * separate splat path) never enter this filter and pay nothing.
+ * Engine-side stamp clip — DEFERRED. v1 leaves stamp dispatch to the
+ * renderer, which applies the resolved mask in the composite shader so
+ * the preview is pixel-perfect. Skipping stamps in the engine layer
+ * would discard partial-coverage pixels that the shader correctly
+ * paints right up to the mask boundary; tracking the helper here so a
+ * future renderer that doesn't carry mask-aware composite (e.g. a
+ * software fallback) can opt in.
  */
-const clipStampsByConstraint = (
+const _clipStampsByConstraint_unused = (
   stamps: readonly StampCommand[],
   config: { resolvedConstraint: ResolvedRasterConstraint },
   docWidth: number, docHeight: number,
@@ -362,6 +348,7 @@ const clipStampsByConstraint = (
   }
   return out
 }
+void _clipStampsByConstraint_unused
 
 export const appendInputOp = (
   ctx: StrokeOpsContext,
@@ -379,13 +366,9 @@ export const appendInputOp = (
   const samples = flattenMoveSamples(validated.value)
   if (samples.length === 0) return ok(undefined)
   const out = managed.generator.process(samples)
-  const docSize = ctx.store?.getSnapshot().size ?? { width: 0, height: 0 }
-  const clipped = clipStampsByConstraint(
-    out.stamps, managed.session.config, docSize.width, docSize.height,
-  )
-  if (clipped.length > 0) {
-    drawStampsOrSplats(ctx, managed, clipped)
-    accumulateDirty(managed, clipped)
+  if (out.stamps.length > 0) {
+    drawStampsOrSplats(ctx, managed, out.stamps)
+    accumulateDirty(managed, out.stamps)
     ctx.scheduleRender()
     const lastSample = samples[samples.length - 1]!
     recordFirstStampLatency(ctx, lastSample.timestamp)
@@ -430,25 +413,18 @@ export const finalizeStrokeOp = (
   lastEventByStroke.set(managed, validated.value)
   ctx.sessions.setPhase(id, 'finalizing')
   const out = managed.generator.process([validated.value.sample])
-  const finalDocSize = ctx.store.getSnapshot().size
-  const finalClipped = clipStampsByConstraint(
-    out.stamps, managed.session.config, finalDocSize.width, finalDocSize.height,
-  )
-  if (finalClipped.length > 0) {
-    drawStampsOrSplats(ctx, managed, finalClipped)
-    accumulateDirty(managed, finalClipped)
+  if (out.stamps.length > 0) {
+    drawStampsOrSplats(ctx, managed, out.stamps)
+    accumulateDirty(managed, out.stamps)
   }
   if (out.stamps.length > 0 || out.processedPoints.length > 0) {
     ctx.emitDebug(toDebug(id, out.processedPoints, out.stamps))
   }
   // Emit any final fallback stamp for single-tap strokes.
   const tail = managed.generator.finish()
-  const tailClipped = clipStampsByConstraint(
-    tail.stamps, managed.session.config, finalDocSize.width, finalDocSize.height,
-  )
-  if (tailClipped.length > 0) {
-    drawStampsOrSplats(ctx, managed, tailClipped)
-    accumulateDirty(managed, tailClipped)
+  if (tail.stamps.length > 0) {
+    drawStampsOrSplats(ctx, managed, tail.stamps)
+    accumulateDirty(managed, tail.stamps)
     ctx.emitDebug(toDebug(id, tail.processedPoints, tail.stamps))
   }
   const layerId = managed.session.config.targetLayerId

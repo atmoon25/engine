@@ -200,13 +200,24 @@ precision highp float;
 
 in vec2 v_uv;
 uniform sampler2D u_source;
+uniform sampler2D u_mask;
 uniform float u_strokeOpacity;
+uniform int u_useMask;
 
 out vec4 fragColor;
 
 void main() {
   vec4 src = texture(u_source, v_uv);
-  fragColor = vec4(src.rgb, src.a * u_strokeOpacity);
+  // Engine-native raster constraint, applied at composite time. The
+  // mask texture is uploaded in FBO orientation (matching u_source)
+  // so v_uv samples both surfaces 1:1. NEAREST sampling on the mask
+  // keeps the boundary crisp — no gray feather at the cut.
+  float maskAmt = u_useMask == 1 ? texture(u_mask, v_uv).a : 1.0;
+  // Source pixels are premultiplied (rgb already scaled by alpha).
+  // Multiplying both rgb and alpha by maskAmt preserves the premul
+  // invariant: a pixel fully blocked by the mask becomes (0,0,0,0)
+  // and contributes nothing to the destination under any blend mode.
+  fragColor = vec4(src.rgb * maskAmt, src.a * u_strokeOpacity * maskAmt);
 }
 `
 
