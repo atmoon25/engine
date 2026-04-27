@@ -508,6 +508,12 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         pickup: params.pickup,
         rewetting: params.rewetting,
         pigmentStaining: params.pigmentStaining,
+        // Raster constraint, if the active stroke locked one. The
+        // shader multiplies deposit mass by the mask sample so
+        // pigment never lands outside the mask. wetMap then stays
+        // zero outside, which keeps diffusion + capillary from
+        // spreading across the boundary in subsequent ticks.
+        mask: activeMaskTexture,
       })
       // Seed wetMap from the mass DELTA (pigmentA - pigmentB snapshot)
       // so only texels this batch actually painted receive the current
