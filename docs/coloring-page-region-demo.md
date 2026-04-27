@@ -1,17 +1,21 @@
 # Coloring Page Region Test (Demo)
 
-The demo ships **two** coloring-page integrations on the same engine
-primitives:
+The demo ships **two distinct coloring-page surfaces** on the same
+engine primitives. Test the right one for what you're trying to
+verify:
 
-| Where | What it does | When to use |
-| ----- | ------------ | ----------- |
-| **Canvas tab** — *Coloring Page* group in the toolbar | Replaces the open document with one matched to an uploaded image, registers its region map with the host engine, and feeds the existing brush / eraser / bucket toolbar through region-aware constraints. | Use this to actually paint the image with the full demo toolset. |
-| **Coloring Page tab** | Standalone test harness on its own isolated engine canvas with debug overlays (region map, selected mask, expanded mask, line art). | Use this to inspect the region pipeline, threshold knobs, and dilation visually. |
+| Surface | Role | When to use |
+| ------- | ---- | ----------- |
+| **Coloring Page tab** — *standalone test harness* (isolated engine, file: `apps/demo/src/ui/coloring-page-region-test.ts`) | Debug / tuning harness. Owns its own engine, its own canvas, and exposes raw threshold / dilation / fill-mode knobs plus four debug overlays (region map, selected mask, expanded mask, line art). | Use this to **inspect the region pipeline**, dial in thresholds for an image, compare strict-region fills against expanded-mask fills, and visually verify the dilation isn't bleeding. |
+| **Canvas tab** — *Coloring Page* toolbar group (host engine integration, file: `apps/demo/src/ui/coloring-page-mode.ts`) | Toolbar-integration test. Replaces the open document with one matched to the uploaded image, registers the region map with the **host** engine, and feeds the existing brush / eraser / bucket toolbar through region-aware constraints. | Use this to **actually paint** the image with the full toolset and verify that strokes / fills compose correctly with pan, zoom, undo/redo, history, and the rest of the host pipeline. |
 
-Both share the same pure preprocessing / mask / cache modules under
-`apps/demo/src/coloring-page/`. The main-canvas integration lives in
-`apps/demo/src/ui/coloring-page-mode.ts`; the standalone panel lives
-in `apps/demo/src/ui/coloring-page-region-test.ts`.
+If you're debugging "regions don't look right" or tuning thresholds,
+go to the **Coloring Page tab**. If you're verifying that brushes and
+bucket actually clip correctly under the live tools, go to the
+**Canvas tab → Coloring Page** group.
+
+Both surfaces share the pure preprocessing / mask / cache modules
+under `apps/demo/src/coloring-page/`.
 
 This is a **demo / test harness**, not a final coloring-book product UI.
 It exercises the engine's runtime primitives — region maps
@@ -156,24 +160,56 @@ zoom.
 
 ---
 
+## Strict region fill vs. expanded-mask fill
+
+The standalone test panel exposes both paths through a **Fill mode**
+toggle. They produce visibly different output, and which one you
+want depends on whether you care about anti-alias halos:
+
+| Fill mode | Engine call | Pixels written | Halo? |
+| --------- | ----------- | -------------- | ----- |
+| **Region fill (strict)** | `engine.fillRegion({ regionMapId, regionId, paint })` (or `fillRegionAtPoint`) | Only pixels where `regionMapData[i] === regionId`. Region 0 (line / no-region) and other positive regions are never written. Deterministic — no flood traversal, no tolerance, no seed. | Yes. Anti-aliased line edges typically classify as region 0, so the strict region stops one pixel short of the visible black, leaving a thin white halo against the outline. |
+| **Expanded mask fill (no halo)** | `engine.fillAtPoint({ point, paint, constraint: { kind: 'mask-ref', maskId } })` against the dilated expanded mask | Strict region pixels **plus** the boundary pixels the dilation tucked under the line. Flood-fills inside the mask from a representative seed. | No (or far less). Paint tucks under the dark outline, so the visible black sits flush against the paint with no white seam. |
+
+Why both exist:
+
+- `fillRegion` is the deterministic engine primitive — it never
+  touches a different region, never paints over the line, and is
+  perfectly safe for "fill exactly this logical region." That's the
+  right tool when you want guarantees.
+- The expanded mask is a host-side composition: a binary mask asset
+  built from the region map by boundary-aware dilation, then handed
+  to `fillAtPoint` with `mask-ref`. The mask **does** include line
+  pixels (region 0) inside the dilation radius — but only those near
+  the target region, never inside a different positive region. That's
+  the right tool when you want the visible "no halo" look.
+
+Both paths leave the visible line-art image untouched. The line art
+overlay is rendered on top with white pixels alpha-keyed to
+transparent — outlines stay opaque, paint shows through everywhere
+else. See "How the line art stays unchanged".
+
+Brush strokes (and the toolbar bucket on the Canvas tab) always use
+the expanded-mask path, because that's what users perceive as
+"strokes that don't have a white border at the line."
+
 ## How tap-to-fill works
 
 1. Pointer event in the stage → document space using the canvas's
    `getBoundingClientRect`.
 2. `engine.getRegionIdAtPoint({ regionMapId, point })`. If the result
    is `0`, fall back to `findNearestRegion` (default radius 20 px).
-3. Build (or reuse from the LRU cache) an expanded binary mask for
-   the resolved region id.
-4. Register the mask with the engine via `registerRasterMask` and
-   release any previously registered expanded-mask asset.
-5. Find a representative pixel inside the strict region (the user's
-   tap may have been on a black line, so we substitute the centroid
-   of the region's bounding rect, snapped to a pixel that actually
-   belongs to the region).
-6. Call `engine.fillAtPoint` with that representative seed and
-   `constraint: { kind: 'mask-ref', maskId }`. The flood fill is
-   confined to the expanded mask, so it covers the region pixels plus
-   the dilated boundary that tucks under the line.
+3. Pick the path matching the panel's **Fill mode**:
+   - **Region fill (strict)**: call `engine.fillRegion({ regionMapId,
+     regionId, paint })`. No expanded mask; no flood traversal. Only
+     strict region pixels change.
+   - **Expanded mask fill (no halo)**: build / reuse the expanded
+     binary mask, register it via `registerRasterMask`, find a
+     representative pixel inside the strict region (the user's tap
+     may have been on a black line, so we substitute the centroid of
+     the region's bounding rect, snapped to a pixel that actually
+     belongs to the region), and call `engine.fillAtPoint` with
+     `constraint: { kind: 'mask-ref', maskId }`.
 
 ---
 
@@ -308,16 +344,47 @@ pnpm --filter @drawtopia/engine-demo run test
 
 ## Known limitations
 
-- Preprocessing runs on the main thread. Marked as future work for a
-  Web Worker move; the function surfaces are designed so the worker
-  hop only has to package typed-array buffers. Hosts should still
-  show a loading state for very large images.
+- **Preprocessing is synchronous on the main thread.** Backlog: move
+  the CCL pipeline into a Web Worker before any production use. The
+  `detectRegionsFromRGBA` surface is designed so a worker hop only
+  has to package typed-array buffers (the input RGBA buffer + the
+  output `regionMapData` / `lineMask`). Hosts should also show a
+  loading state for very large images even after that move, because
+  decoding + preprocessing can take seconds on weak devices.
+- **Loading a coloring page on the Canvas tab replaces the current
+  demo document.** The Coloring Page mode closes whatever document
+  is open and creates a fresh `paint_raster` document sized to the
+  uploaded image. Any layers, history, or work in progress are
+  discarded. The status indicator in the toolbar group spells this
+  out before the swap; the **Exit** button restores a blank default
+  document.
+- **The Coloring Page mode uses a plain `paint_raster` layer, not
+  `material_raster` watercolor.** v1 treats coloring-page mode as a
+  region-clipping integration test, not a watercolor demo. Brushes
+  whose family is `watercolor` will degrade to ordinary stamps on
+  the paint_raster layer; switch to a non-watercolor brush
+  (pencil, marker, etc.) for the cleanest output. The standalone
+  test panel always uses paint_raster for the same reason.
+- **The Coloring Page toolbar group on the Canvas tab uses fixed
+  defaults from `COLORING_PAGE_REGION_DEFAULTS`** for thresholds
+  and dilation. If detection misfires on a particular image, tune
+  the values in the **Coloring Page** tab's debug panel first to
+  validate; promoting per-image controls into the main toolbar is
+  follow-up UX work.
+- **The Coloring Page mode always writes through the expanded
+  mask.** Strokes and the toolbar bucket are clipped to the
+  expanded region (so paint tucks under the line). Hosts that want
+  the deterministic strict-region path can call
+  `engine.fillRegion(regionMapId, regionId)` directly; it's
+  intentionally only exposed in the debug panel today.
 - Brush mode uses a minimal `pointerdown/move/up`-to-engine
   translation, not the full `@drawtopia/engine-web` input adapter.
   Multi-touch palm rejection, two-finger gesture recognition, and
-  pointer-stream smoothing are intentionally not wired — this is a
-  single-pointer test harness for the engine primitive, not a
-  finished coloring-book input experience.
+  pointer-stream smoothing are intentionally not wired in the
+  standalone test panel — that's a single-pointer harness for the
+  primitive, not a finished input experience. The Canvas-tab Coloring
+  Page mode does ride on the host's full input adapter, so all of the
+  above is available there.
 - Region maps are runtime-only (matches engine v1). No persistent
   export/import yet.
 - No automatic cleanup or merge UI for "bad" regions produced by

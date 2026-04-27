@@ -967,13 +967,13 @@
 
         <div class="divider"></div>
 
-        <div class="group" id="coloring-page-mode-group" title="Load a black-and-white coloring page; strokes and bucket fills are clipped to the region under the press point.">
+        <div class="group" id="coloring-page-mode-group" title="Loads a black-and-white coloring page. REPLACES the open document with a fresh paint_raster doc sized to the image. Strokes and bucket fills are clipped to the expanded region under the press point.">
           <span class="label">Coloring Page</span>
-          <button class="btn" id="btn-cp-load" title="Upload a coloring page image">⇪ Upload</button>
-          <button class="btn" id="btn-cp-sample" title="Load built-in sample">Sample</button>
-          <button class="btn" id="btn-cp-exit" title="Exit coloring-page mode">Exit</button>
+          <button class="btn" id="btn-cp-load" title="Upload a coloring page image. Replaces the current demo document.">⇪ Upload</button>
+          <button class="btn" id="btn-cp-sample" title="Load the built-in sample. Replaces the current demo document.">Sample</button>
+          <button class="btn" id="btn-cp-exit" title="Exit coloring-page mode. Restores a blank default document.">Exit</button>
           <input type="file" id="cp-mode-file-input" accept="image/png,image/jpeg,image/webp" style="display:none" />
-          <span id="cp-mode-status" style="font-size:11px;color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-left:6px;"></span>
+          <span id="cp-mode-status" style="font-size:11px;color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-left:6px;" title="Coloring-page mode v1 uses a plain paint_raster layer; watercolor brushes degrade to ordinary stamps. Use a non-watercolor brush for the cleanest output."></span>
         </div>
 
         <div class="divider"></div>
@@ -1110,6 +1110,13 @@
             <option value="tap-fill" selected>Tap Fill</option>
             <option value="brush">Brush Inside Selected Region</option>
           </select>
+          <div class="cp-row">
+            <label for="cp-fill-mode">Fill</label>
+            <select id="cp-fill-mode" aria-label="Tap-fill algorithm">
+              <option value="expanded" selected>Expanded mask fill (no halo)</option>
+              <option value="strict">Region fill (strict)</option>
+            </select>
+          </div>
           <div class="cp-color">
             <label for="cp-color">Color</label>
             <input id="cp-color" type="color" value="#4f7cff" />

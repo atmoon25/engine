@@ -331,7 +331,11 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
   }
 
   const loadImage = async (image: ColoringPageImageInput): Promise<void> => {
-    setStatus('Preprocessing…')
+    // Heads up: this swaps the host document. The status indicator
+    // and the toolbar hint already say so before the press, but
+    // surface it again here in case the host called this method
+    // imperatively from somewhere else.
+    setStatus('Replacing document with coloring page…')
     const w = image instanceof HTMLImageElement
       ? (image.naturalWidth || image.width)
       : image.width

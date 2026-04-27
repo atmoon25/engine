@@ -51,6 +51,13 @@ export type WireColoringPageRegionTestDeps = {
   readonly generateButton: HTMLButtonElement
   readonly clearButton: HTMLButtonElement
   readonly modeSelect: HTMLSelectElement
+  /**
+   * Tap-fill algorithm selector. `'expanded'` (default) uses the
+   * boundary-aware dilated mask via `engine.fillAtPoint` for visibly
+   * halo-free fills; `'strict'` uses `engine.fillRegion` to prove the
+   * deterministic strict-region path.
+   */
+  readonly fillModeSelect: HTMLSelectElement
   readonly colorPicker: HTMLInputElement
   readonly alphaInput: HTMLInputElement
   readonly darkInput: HTMLInputElement
@@ -404,19 +411,45 @@ export const wireColoringPageRegionTestPanel = (
       return
     }
     selectedRegionId = regionId
+    const fillMode = deps.fillModeSelect.value === 'strict' ? 'strict' : 'expanded'
+    const paint = { kind: 'solid' as const, color: hexToRGBA(deps.colorPicker.value) }
+    if (fillMode === 'strict') {
+      // Deterministic engine primitive — fills exactly the pixels
+      // where regionMapData[i] === regionId. Region 0 (line) and
+      // other positive regions are never written, even if the user
+      // has the dilation slider cranked up. This produces the
+      // diagnostic "halo" you'd expect against anti-aliased line
+      // art and is the clearest demonstration of the strict-region
+      // contract.
+      const r = loaded.engineState.engine.fillRegion({
+        regionMapId: loaded.regionMapId,
+        regionId,
+        paint,
+      })
+      if (!r.ok) {
+        setStatus(`fillRegion failed: ${r.error.code} — ${r.error.message}`)
+        return
+      }
+      const skipped = r.value.skippedReason ? ` (${r.value.skippedReason})` : ''
+      setStatus(`fillRegion ${regionId}: ${r.value.changedPixelCount} px${skipped}`)
+      refresh()
+      return
+    }
+    // Expanded-mask path: build the boundary-aware dilated mask, hand
+    // it to fillAtPoint so paint tucks under the line. The seed is
+    // pinned to a representative pixel inside the strict region; the
+    // user's tap might have landed on a black line, in which case the
+    // mask still allows fill there but the flood needs a known
+    // interior anchor.
     const maskId = ensureExpandedMaskAsset(regionId)
     if (!maskId) {
       setStatus('Failed to register expanded mask for region')
       return
     }
-    // Use a representative pixel inside the strict region as the seed
-    // — the user's tap might have landed on a black line, in which
-    // case the constraint mask still allows fill but the seed needs
-    // to be at a known interior pixel.
     const seed = findRepresentativePixelInRegion(regionData, regionId) ?? { x, y }
     const r = loaded.engineState.engine.fillAtPoint({
       point: { x: seed.x, y: seed.y },
-      paint: { kind: 'solid', color: hexToRGBA(deps.colorPicker.value) },
+      paint,
       constraint: { kind: 'mask-ref', maskId },
       tolerance: 32,
       connectivity: 'four-way',
@@ -425,7 +458,7 @@ export const wireColoringPageRegionTestPanel = (
       setStatus(`Fill failed: ${r.error.message}`)
       return
     }
-    setStatus(`Filled region ${regionId} (${r.value.changedPixelCount} px)`)
+    setStatus(`Expanded fill region ${regionId} (${r.value.changedPixelCount} px)`)
     refresh()
   }
 

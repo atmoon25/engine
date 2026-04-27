@@ -363,6 +363,7 @@ const cpSampleBtn = document.getElementById('cp-load-sample') as HTMLButtonEleme
 const cpGenerateBtn = document.getElementById('cp-generate') as HTMLButtonElement | null
 const cpClearBtn = document.getElementById('cp-clear') as HTMLButtonElement | null
 const cpMode = document.getElementById('cp-mode') as HTMLSelectElement | null
+const cpFillMode = document.getElementById('cp-fill-mode') as HTMLSelectElement | null
 const cpColor = document.getElementById('cp-color') as HTMLInputElement | null
 const cpAlpha = document.getElementById('cp-alpha') as HTMLInputElement | null
 const cpDark = document.getElementById('cp-dark') as HTMLInputElement | null
@@ -376,7 +377,7 @@ const cpDebugExpandedMask = document.getElementById('cp-debug-expanded-mask') as
 const cpDebugLineArt = document.getElementById('cp-debug-line-art') as HTMLInputElement | null
 if (
   !cpStage || !cpLineArt || !cpDebug || !cpFile || !cpSampleBtn || !cpGenerateBtn
-  || !cpClearBtn || !cpMode || !cpColor || !cpAlpha || !cpDark || !cpDilation
+  || !cpClearBtn || !cpMode || !cpFillMode || !cpColor || !cpAlpha || !cpDark || !cpDilation
   || !cpNearest || !cpStats || !cpStatus || !cpDebugRegionMap
   || !cpDebugSelectedMask || !cpDebugExpandedMask || !cpDebugLineArt
 ) {
@@ -391,6 +392,7 @@ const coloringPagePanel = wireColoringPageRegionTestPanel({
   generateButton: cpGenerateBtn,
   clearButton: cpClearBtn,
   modeSelect: cpMode,
+  fillModeSelect: cpFillMode,
   colorPicker: cpColor,
   alphaInput: cpAlpha,
   darkInput: cpDark,

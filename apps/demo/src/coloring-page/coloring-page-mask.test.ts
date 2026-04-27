@@ -208,3 +208,103 @@ describe('ExpandedMaskCache', () => {
     expect(() => new ExpandedMaskCache(-1)).toThrow()
   })
 })
+
+describe('line-tap fallback chain', () => {
+  /**
+   * End-to-end pipeline check for the demo's "tap landed on a black
+   * line" path: nearest-region resolves a positive id, the
+   * representative pixel sits inside the strict region (so it's a
+   * valid fillAtPoint seed), and the expanded mask for that region
+   * includes the tapped line pixel but excludes the neighbor's
+   * positive-region pixels.
+   */
+  it('resolves nearest, picks an interior seed, and expands across the line without crossing into a neighbor', () => {
+    // Two 3-wide regions separated by a single black column. A tap on
+    // the line column at row 1 should resolve to one of the regions
+    // via findNearestRegion.
+    //
+    //   W W W L W W W
+    //   W W W L W W W
+    //   W W W L W W W
+    const { rgba, width, height } = grid([
+      'WWWBWWW',
+      'WWWBWWW',
+      'WWWBWWW',
+    ])
+    const data = detectRegionsFromRGBA(rgba, width, height)
+    expect(data.regionCount).toBe(2)
+    const aId = data.regionMapData[0]!
+    const bId = data.regionMapData[6]!
+
+    // Step 1: tap directly on the line.
+    const tapped = findNearestRegion({
+      regionData: data, point: { x: 3, y: 1 }, maxRadius: 2,
+    })
+    expect(tapped).toBeGreaterThan(0)
+    expect([aId, bId]).toContain(tapped)
+
+    // Step 2: representative seed is a real region pixel, not the
+    // tap (which was on the line).
+    const seed = findRepresentativePixelInRegion(data, tapped)
+    expect(seed).not.toBeNull()
+    if (!seed) return
+    expect(data.regionMapData[seed.y * width + seed.x]).toBe(tapped)
+    // And it isn't the line-pixel coordinate the user pressed.
+    expect(seed.x !== 3 || seed.y !== 1).toBe(true)
+
+    // Step 3: expanded mask for the resolved region. It must include
+    // the line pixel the user actually pressed (otherwise an
+    // expanded-mask fillAtPoint seeded there would fail), and it
+    // must NOT include any pixel of the neighboring region.
+    const mask = buildExpandedRegionMask({
+      regionData: data, regionId: tapped, dilationRadius: 2,
+    })
+    expect(mask[1 * width + 3]).toBe(1) // tapped line pixel — under the dilation
+    const neighborId = tapped === aId ? bId : aId
+    for (let i = 0; i < mask.length; i++) {
+      if (data.regionMapData[i] === neighborId) {
+        expect(mask[i]).toBe(0)
+      }
+    }
+  })
+
+  it('expanded mask covers line pixels but the strict region map does not', () => {
+    // Documents a contract-level distinction:
+    //   - The expanded mask MAY include region 0 (line) pixels — this
+    //     is what lets paint tuck under the outline so there's no
+    //     white halo.
+    //   - regionMapData itself never reclassifies a line pixel as a
+    //     positive region — fillRegion (which keys off
+    //     regionMapData[i] === regionId) therefore does NOT write
+    //     into line pixels, even ones inside the dilation radius.
+    const { rgba, width, height } = grid([
+      'WWWBWWW',
+      'WWWBWWW',
+      'WWWBWWW',
+    ])
+    const data = detectRegionsFromRGBA(rgba, width, height)
+    const aId = data.regionMapData[0]!
+    const mask = buildExpandedRegionMask({
+      regionData: data, regionId: aId, dilationRadius: 2,
+    })
+    // Find at least one line pixel (region 0) that's inside the
+    // expanded mask. Without one, the fixture wouldn't actually
+    // demonstrate the property we're testing.
+    let lineInsideMask = 0
+    for (let i = 0; i < mask.length; i++) {
+      if (data.regionMapData[i] === 0 && mask[i] === 1) lineInsideMask++
+    }
+    expect(lineInsideMask).toBeGreaterThan(0)
+    // Strict region: no line pixel was reclassified to aId. If any
+    // were, fillRegion(regionId=aId) would write into a line pixel
+    // and overwrite the visible outline.
+    for (let i = 0; i < data.regionMapData.length; i++) {
+      const cell = data.regionMapData[i]!
+      if (cell === aId) {
+        // This pixel is in the strict region; it should NOT be a
+        // line pixel.
+        expect(data.lineMask[i]).toBe(0)
+      }
+    }
+  })
+})
