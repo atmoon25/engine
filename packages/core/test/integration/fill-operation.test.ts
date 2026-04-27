@@ -227,6 +227,40 @@ describe('engine.fillAtPoint — primitive integration', () => {
     expect(r.error.code).toBe('blocked')
   })
 
+  it('rejects a non-finite maxPixels at the public API boundary (closes the NaN bypass)', () => {
+    // Without explicit validation, a host UI parsing an empty input
+    // field as NaN would pass NaN through `??` (NaN is not nullish)
+    // straight to the algorithm, where the `> maxPixels` cap would
+    // silently disable. Reject at the boundary.
+    const { engine } = makeEngine({ width: 4, height: 4 })
+    const r = engine.fillAtPoint({
+      point: { x: 1, y: 1 },
+      paint: { kind: 'solid', color: SOLID_RED },
+      maxPixels: Number.NaN,
+    })
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error.code).toBe('invalid_argument')
+
+    const r2 = engine.fillAtPoint({
+      point: { x: 1, y: 1 },
+      paint: { kind: 'solid', color: SOLID_RED },
+      maxPixels: -5,
+    })
+    expect(r2.ok).toBe(false)
+    if (r2.ok) return
+    expect(r2.error.code).toBe('invalid_argument')
+
+    const r3 = engine.fillAtPoint({
+      point: { x: 1, y: 1 },
+      paint: { kind: 'solid', color: SOLID_RED },
+      maxPixels: Number.POSITIVE_INFINITY,
+    })
+    expect(r3.ok).toBe(false)
+    if (r3.ok) return
+    expect(r3.error.code).toBe('invalid_argument')
+  })
+
   it('rejects mask whose dimensions do not match the document', () => {
     const { engine, renderer, layerId: id } = makeEngine({ width: 4, height: 4 })
     seedRenderer(renderer, id, 4, 4)

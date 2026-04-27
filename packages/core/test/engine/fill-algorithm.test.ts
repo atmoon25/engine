@@ -350,6 +350,27 @@ describe('runScanlineFill — solid bucket fill primitive', () => {
     expect(a.pixels).toEqual(b.pixels)
   })
 
+  it('treats a non-finite maxPixels as zero (fails closed) — defence-in-depth against NaN bypass', () => {
+    // If a caller bypasses fill-ops and hands the algorithm a non-finite
+    // maxPixels directly (e.g. test code, or a host wiring a user-typed
+    // field straight into the algorithm), the budget comparison would
+    // otherwise become `n > NaN` which is always false. The algorithm
+    // must fail closed, not silently skip the cap.
+    const width = 4, height = 4
+    const pixels = new Uint8Array(width * height * 4).fill(255)
+    const result = runScanlineFill({
+      pixels, width, height,
+      startX: 0, startY: 0,
+      replacement: RED_BYTES,
+      tolerance: 24,
+      connectivity: 'four-way',
+      constraint: { kind: 'none' },
+      maxPixels: Number.NaN,
+    })
+    expect(result.skippedReason).toBe('max_pixels_exceeded')
+    expect(result.changedPixelCount).toBe(0)
+  })
+
   it('colorRGBAToBytes clamps and rounds normalized RGBA inputs', () => {
     expect(colorRGBAToBytes(RED_LINEAR)).toEqual({ r: 255, g: 0, b: 0, a: 255 })
     expect(colorRGBAToBytes({ r: -0.5, g: 2, b: 0.5, a: 0.999 }))

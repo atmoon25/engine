@@ -186,7 +186,16 @@ export const fillAtPointOp = (
 
   const tolerance = input.tolerance ?? DEFAULT_FILL_TOLERANCE
   const connectivity = input.connectivity ?? DEFAULT_FILL_CONNECTIVITY
-  const maxPixels = input.maxPixels ?? DEFAULT_MAX_FILL_PIXELS
+  // Reject NaN / Infinity / negative explicitly. Without this, a host
+  // UI that parses an empty / malformed user input field as NaN would
+  // sail straight through `??` (NaN is not nullish) and silently
+  // disable the budget guard inside the algorithm.
+  if (input.maxPixels !== undefined &&
+      (!Number.isFinite(input.maxPixels) || input.maxPixels < 0)) {
+    return err('invalid_argument',
+      `maxPixels must be a finite non-negative number (got ${input.maxPixels})`)
+  }
+  const maxPixels = Math.floor(input.maxPixels ?? DEFAULT_MAX_FILL_PIXELS)
   const label = input.label ?? DEFAULT_FILL_LABEL
   const replacement = colorRGBAToBytes(input.paint.color)
 

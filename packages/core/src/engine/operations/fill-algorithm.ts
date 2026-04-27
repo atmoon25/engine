@@ -119,7 +119,15 @@ const channelsWithinTolerance = (
 export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult => {
   const { pixels, width, height } = input
   const tolerance = clampTolerance(input.tolerance)
-  const maxPixels = Math.max(0, Math.floor(input.maxPixels))
+  // Defence in depth: a non-finite maxPixels (NaN / Infinity) would
+  // make every `> maxPixels` comparison evaluate false and silently
+  // disable the budget guard. Treat any non-finite value as 0 so the
+  // fail-closed branch fires immediately. fill-ops sanitizes at the
+  // public boundary too — this is just belt-and-braces for direct
+  // algorithm callers in tests.
+  const maxPixels = Number.isFinite(input.maxPixels)
+    ? Math.max(0, Math.floor(input.maxPixels))
+    : 0
 
   if (
     !Number.isFinite(input.startX) || !Number.isFinite(input.startY) ||
