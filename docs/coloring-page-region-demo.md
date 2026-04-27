@@ -437,10 +437,9 @@ reusable cleanup primitives:
 - sequential first-seen renumbering with region 0 preserved
 - tiny-region merge into a nearby larger region; deterministic
   tie-break (larger pixel count, lower region id)
-- tiny → tiny → large chains resolve transitively via path
-  compression in a single pass
-- `mergeTinyRegions` never merges into region 0 and skips tinies above
-  `maxAutoMergeRegionPixels`
+- `mergeTinyRegions` never merges into region 0, never points one
+  tiny at another (which would form a cycle and silently swap
+  pixels), and skips tinies above `maxAutoMergeRegionPixels`
 - `cleanupRegionMap` does not mutate input, recomputes bounds + stats,
   and reports merged / removed counts
 - `removeIsolatedLineNoise` removes dust pixels and (with the default
@@ -548,12 +547,14 @@ export const REGION_MAP_CLEANUP_DEFAULTS = {
   `touchesEdge`). Drives the stats display and the highlight overlay.
 - **`mergeTinyRegions`** — for every region under
   `minRegionPixels` (and at most `maxAutoMergeRegionPixels`), find
-  the nearest neighboring positive region within `searchRadius`
+  the nearest *non-tiny* positive region within `searchRadius`
   using a multi-source BFS. Tie-breaks: smaller distance, then
   larger pixel count, then lower region id. Targets are never
-  region 0 (line / no-region) and chains of tiny→tiny merges
-  resolve to a final destination before the buffer is rewritten.
-  The output is renumbered into a contiguous 1..N id space.
+  region 0 (line / no-region) and never another tiny — pointing
+  one tiny at another would form a cycle in the merge map and
+  silently swap pixels rather than merge them. A tiny with no
+  qualifying neighbor in range is left alone. The output is
+  renumbered into a contiguous 1..N id space.
 - **`renumberRegions`** — sequential first-seen renumbering with
   region 0 preserved. Used both directly and as the final step of
   `mergeTinyRegions`.

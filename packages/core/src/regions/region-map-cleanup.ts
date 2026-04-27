@@ -258,6 +258,7 @@ const findMergeTarget = (
   height: number,
   tinyRegionId: number,
   regionSizes: ReadonlyMap<number, number>,
+  tinyIdSet: ReadonlySet<number>,
   searchRadius: number,
 ): number | null => {
   if (searchRadius <= 0 || tinyPixels.length === 0) return null
@@ -265,6 +266,15 @@ const findMergeTarget = (
   // The first ring at which a non-tiny positive region appears wins;
   // ties at the same distance are broken by larger pixelCount, then
   // lower regionId for determinism.
+  //
+  // Critically, we filter OUT other tiny regions as candidates. If
+  // two adjacent tinies were allowed to pick each other we'd build
+  // a cycle in `mergeMap` and `resolve` below would silently exit
+  // via its guard, leaving the tiny pixels effectively swapped
+  // rather than merged — and `mergedCount`/`removedRegionIds` would
+  // still report success. Excluding tinies as targets prevents the
+  // cycle from forming in the first place; tinies that have no
+  // non-tiny neighbor in range are simply left alone.
   const visited = new Uint8Array(width * height)
   let frontier: number[] = []
   for (const idx of tinyPixels) {
@@ -293,6 +303,7 @@ const findMergeTarget = (
           next.push(nIdx)
           const id = regionMapData[nIdx]!
           if (id === 0 || id === tinyRegionId) continue
+          if (tinyIdSet.has(id)) continue
           if (firstHitDistance === -1) firstHitDistance = d
           if (d !== firstHitDistance) continue
           if (candidates.has(id)) continue
@@ -320,28 +331,25 @@ const findMergeTarget = (
 }
 
 /**
- * Merge tiny regions into a nearby larger region. A region is
+ * Merge tiny regions into a nearby non-tiny region. A region is
  * "tiny" iff its pixel count is `< minRegionPixels`. Tinies above
  * `maxAutoMergeRegionPixels` are skipped so pathological "every
  * region looks tiny" settings cannot collapse the whole map.
  *
- * **Target selection.** The merge target is the nearest *positive*
- * neighboring region within `searchRadius`, with deterministic
+ * **Target selection.** The merge target is the nearest *non-tiny
+ * positive* region within `searchRadius`, with deterministic
  * tie-breaks (larger pixel count, then lower region id). Region 0
- * is never a target — tiny regions only ever merge into a real
- * positive region. The target itself may be tiny: if the only
- * neighbor in range is another tiny, the merge still happens and
- * the resulting union may itself find a non-tiny target on the
- * next pass. (`cleanupRegionMap` calls this once; chained
- * tiny→tiny→tiny references are resolved transitively in a single
- * pass via path compression below, so a tiny next to a tiny next
- * to a large region all collapse into the large region together.)
+ * is never a target, and another tiny region is never a target
+ * either — pointing one tiny at another would form a cycle in
+ * the merge map (A→B, B→A) and the resolved output would silently
+ * swap pixels rather than merge them. A tiny with no qualifying
+ * neighbor in range is left alone.
  *
- * **Determinism.** Tinies are processed in ascending id order, so
- * any cycle (theoretically impossible with strictly-increasing
- * size targets, but possible if a host opts to allow same-size
- * targets) resolves to a stable answer. The merge map is path-
- * compressed before the buffer is rewritten.
+ * As a consequence, "tiny chains" (A near B near C, all three of
+ * which were tiny in the original map) collapse only when the far
+ * end actually reaches a non-tiny region within the search radius
+ * from each tiny. Hosts that need more aggressive collapsing can
+ * call `cleanupRegionMap` repeatedly with looser thresholds.
  *
  * `removedRegionIds` is reported using the **original** ids before
  * renumbering. The output region map is renumbered to a
@@ -401,12 +409,16 @@ export const mergeTinyRegions = (input: {
   // Process in deterministic id order so tie-breaks behave the same
   // across runs even if Map iteration order ever changed.
   tinyIds.sort((a, b) => a - b)
+  // findMergeTarget needs O(1) "is this candidate also tiny?" lookup
+  // so it can refuse to point one tiny at another (which would form
+  // a cycle in mergeMap and silently swap pixels rather than merge).
+  const tinyIdSet: ReadonlySet<number> = new Set(tinyIds)
 
   const mergeMap = new Map<number, number>()
   for (const tinyId of tinyIds) {
     const pixels = regionPixels.get(tinyId)!
     const target = findMergeTarget(
-      pixels, regionMapData, width, height, tinyId, regionSizes, searchRadius,
+      pixels, regionMapData, width, height, tinyId, regionSizes, tinyIdSet, searchRadius,
     )
     if (target !== null) mergeMap.set(tinyId, target)
   }

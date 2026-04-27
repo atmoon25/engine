@@ -293,7 +293,11 @@ export const wireColoringPageRegionTestPanel = (
     const showRegionMap = deps.debugRegionMapToggle.checked
     const showSelected = deps.debugSelectedMaskToggle.checked
     const showExpanded = deps.debugExpandedMaskToggle.checked
-    if (!showRegionMap && !showSelected && !showExpanded) return
+    const showTinyHighlight = deps.cleanupHighlightTinyToggle.checked
+    // The tiny-highlight is independent of the other overlays — if
+    // only the cleanup toggle is on, we still need to draw, otherwise
+    // the user thinks the feature is broken.
+    if (!showRegionMap && !showSelected && !showExpanded && !showTinyHighlight) return
     const regionData = loaded.activeRegionData
     const img = ctx.createImageData(w, h)
     const data = img.data
@@ -305,7 +309,7 @@ export const wireColoringPageRegionTestPanel = (
     // Build a quick lookup of "is this region currently flagged tiny?"
     // so the highlight overlay can paint without per-pixel scans
     // through `loaded.activeStats.regions`.
-    const tinyIds = deps.cleanupHighlightTinyToggle.checked
+    const tinyIds = showTinyHighlight
       ? new Set(loaded.activeStats.regions.filter(r => r.isTiny).map(r => r.regionId))
       : null
     for (let i = 0; i < total; i++) {
