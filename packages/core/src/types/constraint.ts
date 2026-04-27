@@ -1,4 +1,5 @@
 import type { LayerId } from './ids.js'
+import type { RegionId, RegionMapId } from './region-map.js'
 
 /**
  * Engine-native raster constraint system. A {@link RasterConstraint} is the
@@ -86,6 +87,23 @@ export type RasterMaskSource =
  * {@link ResolvedRasterConstraint} at op start; from that point on the
  * mask buffer is owned by the operation and untouched by host mutation.
  */
+/**
+ * Region-map constraint. Resolves into the same `kind: 'mask'`
+ * {@link ResolvedRasterConstraint} shape `mask-inline` / `mask-ref`
+ * produce — the binary mask layer is `data[i] === regionId ? 1 : 0`.
+ * `mode` follows the engine-wide convention: `inside` (default) limits
+ * the operation to the target region, `outside` excludes it.
+ *
+ * See `docs/region-maps.md`.
+ */
+export type RegionConstraint = {
+  readonly kind: 'region-ref'
+  readonly regionMapId: RegionMapId
+  readonly regionId: RegionId
+  /** Default {@link DEFAULT_CONSTRAINT_MODE}. */
+  readonly mode?: ConstraintMode
+}
+
 export type RasterConstraint =
   | { readonly kind: 'none' }
   | {
@@ -100,6 +118,7 @@ export type RasterConstraint =
       /** Default {@link DEFAULT_CONSTRAINT_MODE}. */
       readonly mode?: ConstraintMode
     }
+  | RegionConstraint
   /**
    * Reserved. v1 returns `unsupported_feature` at resolve time — see
    * docs/constraints.md "Future work" for the intended semantics.
@@ -129,8 +148,10 @@ export type ResolvedRasterConstraint =
        */
       readonly data: Uint8Array
       readonly mode: ConstraintMode
-      readonly source: 'inline' | 'asset'
+      readonly source: 'inline' | 'asset' | 'region'
       readonly maskId?: MaskAssetId
+      readonly regionMapId?: RegionMapId
+      readonly regionId?: RegionId
     }
   | {
       readonly kind: 'alpha-lock'

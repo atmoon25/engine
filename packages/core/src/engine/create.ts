@@ -30,11 +30,14 @@ import {
 } from './operations/viewport-ops.js'
 import { exportFlatOp, exportRichOp, planImportRichOp } from './operations/export-ops.js'
 import { fillAtPointOp } from './operations/fill-ops.js'
+import { fillRegionOp, fillRegionAtPointOp } from './operations/region-fill-ops.js'
 import type { SnapshotStore } from '../document/snapshot-store.js'
 import { EngineStateMachine } from './state-machine.js'
 import { ModuleRegistry } from '../registry/module-registry.js'
 import { AssetRegistry } from '../registry/asset-registry.js'
 import { MaskAssetRegistry } from '../constraints/mask-asset-registry.js'
+import { RegionMapRegistry } from '../regions/region-map-registry.js'
+import { getRegionIdAtPointInMap } from '../regions/region-map-evaluator.js'
 import type { OfficialEngineModule, ModuleContext } from '../types/module.js'
 import { getOperationDescriptor } from '../types/operation-catalog.js'
 
@@ -66,6 +69,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
   const modules = new ModuleRegistry()
   const assets = new AssetRegistry()
   const maskAssets = new MaskAssetRegistry()
+  const regionMaps = new RegionMapRegistry()
   const brushes = new BrushRegistry()
   const history = new HistoryStore(options.history)
   const sessions = new StrokeSessionManager()
@@ -235,6 +239,11 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       // copy of the resolved mask in flight are unaffected — they
       // snapshot at op start, not by reference.
       maskAssets.clear()
+      // Region maps follow the same runtime-only / document-bound
+      // lifetime as mask assets — clear on every document swap so a
+      // stale id from the old document can't silently resolve against
+      // the new one.
+      regionMaps.clear()
       store = s
       if (s) {
         const size = s.getSnapshot().size
@@ -253,6 +262,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     fx,
     diagnostics,
     maskAssets,
+    regionMaps,
     emitChanged, emitFinalized, emitDebug,
     scheduleRender: () => scheduler.request(),
     stateMachine, modules, buildModuleContext,
@@ -319,7 +329,21 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
 
     fillAtPoint: input => fillAtPointOp({
       get store() { return store },
-      renderer, history, sessions, stateMachine, maskAssets,
+      renderer, history, sessions, stateMachine, maskAssets, regionMaps,
+      emitChanged, emitHistoryChanged,
+      scheduleRender: () => scheduler.request(),
+    }, input),
+
+    fillRegion: input => fillRegionOp({
+      get store() { return store },
+      renderer, history, sessions, stateMachine, regionMaps,
+      emitChanged, emitHistoryChanged,
+      scheduleRender: () => scheduler.request(),
+    }, input),
+
+    fillRegionAtPoint: input => fillRegionAtPointOp({
+      get store() { return store },
+      renderer, history, sessions, stateMachine, regionMaps,
       emitChanged, emitHistoryChanged,
       scheduleRender: () => scheduler.request(),
     }, input),
@@ -332,6 +356,31 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       return ok({ maskId: r.value.id })
     },
     releaseRasterMask: id => maskAssets.release(id),
+
+    registerRegionMap: input => {
+      if (!store) return err('invalid_state', 'no document open')
+      const { width, height } = store.getSnapshot().size
+      const r = regionMaps.register(input, width, height)
+      if (!r.ok) return r
+      return ok({ regionMapId: r.value.id })
+    },
+    releaseRegionMap: id => regionMaps.release(id),
+    getRegionMapInfo: id => regionMaps.getInfo(id),
+    getRegionIdAtPoint: input => {
+      if (!input || typeof input !== 'object') {
+        return err('invalid_argument', 'getRegionIdAtPoint input is required')
+      }
+      if (typeof input.regionMapId !== 'string' || input.regionMapId.length === 0) {
+        return err('invalid_argument', 'regionMapId must be a non-empty string')
+      }
+      const map = regionMaps.get(input.regionMapId)
+      if (!map) {
+        return err('missing_target', `region map '${input.regionMapId}' not registered`)
+      }
+      const r = getRegionIdAtPointInMap(map, input.point)
+      if (!r.ok) return r
+      return ok({ regionId: r.value })
+    },
     // Defensive copy: registry-owned `data` must never escape into host
     // hands by reference. A caller mutating the returned buffer would
     // affect every future mask-ref resolution against this asset.
@@ -425,6 +474,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       modules.clear()
       assets.dispose()
       maskAssets.clear()
+      regionMaps.clear()
       if (store) {
         renderer.detachDocument()
         store = null

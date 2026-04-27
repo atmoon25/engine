@@ -16,6 +16,7 @@ import {
 } from '../../types/fill.js'
 import type { RasterConstraint } from '../../types/constraint.js'
 import type { MaskAssetRegistry } from '../../constraints/mask-asset-registry.js'
+import type { RegionMapRegistry } from '../../regions/region-map-registry.js'
 import { resolveRasterConstraint } from '../../constraints/constraint-resolver.js'
 import type { PaintRasterTileDelta, HistoryPayload } from '../../types/history.js'
 import type { Rect } from '../../types/primitives.js'
@@ -47,6 +48,7 @@ export type FillOpsContext = {
   sessions: StrokeSessionManager
   stateMachine: EngineStateMachine
   maskAssets: MaskAssetRegistry
+  regionMaps: RegionMapRegistry
   emitChanged: () => void
   emitHistoryChanged: () => void
   scheduleRender: () => void
@@ -224,6 +226,7 @@ export const fillAtPointOp = (
     documentHeight: height,
     targetLayerId,
     maskRegistry: ctx.maskAssets,
+    regionMapRegistry: ctx.regionMaps,
   })
   if (!resolved.ok) return resolved
   const constraint = resolved.value
