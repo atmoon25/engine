@@ -3,6 +3,7 @@ import type { StrokeId } from '../types/ids.js'
 import type { BlendMode } from '../types/layer.js'
 import type { EngineResult } from '../types/result.js'
 import type { LockedStrokeConfig, StrokeInvocation, ToolMode } from '../types/stroke.js'
+import type { ResolvedRasterConstraint } from '../types/constraint.js'
 import { err, ok } from '../util/result.js'
 import type { PerformanceTier } from '../performance/tier.js'
 import { featuresForTier, type TierFeatureSet } from '../performance/features.js'
@@ -32,6 +33,11 @@ export type LockStrokeConfigInput = {
    * in the degraded feature set when the performance manager has tripped.
    */
   readonly features?: TierFeatureSet
+  /**
+   * Locked, copy-owned constraint resolved at `beginStroke`. Defaults to
+   * `{ kind: 'none' }` when no constraint was supplied.
+   */
+  readonly resolvedConstraint?: ResolvedRasterConstraint
 }
 
 const applyTierGating = (
@@ -93,5 +99,6 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
     startedAt: input.startedAt,
     performanceTier: tier,
     resolvedBlendMode: resolveBlendMode(tiered, input.invocation.toolMode),
+    resolvedConstraint: input.resolvedConstraint ?? { kind: 'none' },
   })
 }

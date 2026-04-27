@@ -1,5 +1,6 @@
 import type { LayerId } from './ids.js'
 import type { ColorRGBA, DocumentPoint, Rect } from './primitives.js'
+import type { RasterConstraint } from './constraint.js'
 
 /**
  * Defaults shared by the engine's bucket-fill primitive and any host
@@ -48,22 +49,43 @@ export type FillConnectivity = 'four-way' | 'eight-way'
 export type PaintSource =
   | { readonly kind: 'solid'; readonly color: ColorRGBA }
 
+/**
+ * Legacy fill constraint shape kept for backwards compatibility with
+ * hosts that pass an inline alpha or binary buffer directly. The fill
+ * op normalizes these into a {@link RasterConstraint} (`mask-inline`)
+ * before calling the shared resolver, so there is exactly one mask
+ * semantics path inside the engine.
+ */
+export type LegacyAlphaMaskFillConstraint = {
+  readonly kind: 'alpha-mask'
+  readonly width: number
+  readonly height: number
+  readonly alpha: Uint8Array
+  /** Pixels where alpha[idx] >= threshold are fillable. Default 128. */
+  readonly threshold?: number
+}
+export type LegacyBinaryMaskFillConstraint = {
+  readonly kind: 'binary-mask'
+  readonly width: number
+  readonly height: number
+  readonly data: Uint8Array
+}
+
+/**
+ * Bucket-fill constraint. Unified with the engine-wide
+ * {@link RasterConstraint} so a single mask system covers strokes,
+ * fills, and future selection / stencil operations. Hosts that already
+ * pass the legacy `alpha-mask` / `binary-mask` shapes keep working —
+ * those values are normalized to `mask-inline` at the public boundary.
+ *
+ * Prefer `mask-ref` against {@link MaskAssetRegistry} for repeated use:
+ * the engine pays the validate-and-copy cost once at registration, not
+ * once per fill.
+ */
 export type FillConstraint =
-  | { readonly kind: 'none' }
-  | {
-      readonly kind: 'alpha-mask'
-      readonly width: number
-      readonly height: number
-      readonly alpha: Uint8Array
-      /** Pixels where alpha[idx] >= threshold are fillable. Default 128. */
-      readonly threshold?: number
-    }
-  | {
-      readonly kind: 'binary-mask'
-      readonly width: number
-      readonly height: number
-      readonly data: Uint8Array
-    }
+  | RasterConstraint
+  | LegacyAlphaMaskFillConstraint
+  | LegacyBinaryMaskFillConstraint
 
 /**
  * Pre-fill morphological-close pass. Identifies bright pixels mostly

@@ -34,6 +34,7 @@ import type { SnapshotStore } from '../document/snapshot-store.js'
 import { EngineStateMachine } from './state-machine.js'
 import { ModuleRegistry } from '../registry/module-registry.js'
 import { AssetRegistry } from '../registry/asset-registry.js'
+import { MaskAssetRegistry } from '../constraints/mask-asset-registry.js'
 import type { OfficialEngineModule, ModuleContext } from '../types/module.js'
 import { getOperationDescriptor } from '../types/operation-catalog.js'
 
@@ -64,6 +65,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
   const renderer = options.renderer
   const modules = new ModuleRegistry()
   const assets = new AssetRegistry()
+  const maskAssets = new MaskAssetRegistry()
   const brushes = new BrushRegistry()
   const history = new HistoryStore(options.history)
   const sessions = new StrokeSessionManager()
@@ -241,6 +243,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     performance,
     fx,
     diagnostics,
+    maskAssets,
     emitChanged, emitFinalized, emitDebug,
     scheduleRender: () => scheduler.request(),
     stateMachine, modules, buildModuleContext,
@@ -307,10 +310,21 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
 
     fillAtPoint: input => fillAtPointOp({
       get store() { return store },
-      renderer, history, sessions, stateMachine,
+      renderer, history, sessions, stateMachine, maskAssets,
       emitChanged, emitHistoryChanged,
       scheduleRender: () => scheduler.request(),
     }, input),
+
+    registerRasterMask: input => {
+      if (!store) return err('invalid_state', 'no document open')
+      const { width, height } = store.getSnapshot().size
+      const r = maskAssets.register(input, width, height)
+      if (!r.ok) return r
+      return ok({ maskId: r.value.id })
+    },
+    releaseRasterMask: id => maskAssets.release(id),
+    getRasterMask: id => maskAssets.get(id),
+    getRasterMaskInfo: id => maskAssets.getInfo(id),
 
     beginStroke: (invocation, e) => beginStrokeOp(strokeCtx, invocation, e),
     appendInput: (id, e) => appendInputOp(strokeCtx, id, e),
@@ -394,6 +408,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       diagnostics.dispose()
       modules.clear()
       assets.dispose()
+      maskAssets.clear()
       if (store) {
         renderer.detachDocument()
         store = null

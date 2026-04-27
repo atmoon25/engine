@@ -18,6 +18,7 @@ const baseConfig = (): LockedStrokeConfig => ({
   startedAt: 0,
   performanceTier: 'high',
   resolvedBlendMode: 'normal',
+  resolvedConstraint: { kind: 'none' },
 })
 
 describe('evaluateDynamics', () => {

@@ -51,6 +51,7 @@ const makeSession = (brush: BrushDefinition, lid = layerId('L1')): StrokeSession
     startedAt: 0,
     performanceTier: 'high',
     resolvedBlendMode: 'normal',
+  resolvedConstraint: { kind: 'none' },
   }
   return { id: strokeId('s1'), pointerId: 0, config, startedAt: 0, phase: 'active' }
 }

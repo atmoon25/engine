@@ -3,6 +3,7 @@ import {
   FILL_PRESET_AGGRESSIVE_GAP_CLOSE, FILL_PRESET_COLORING_PAGE,
   FILL_PRESET_GENERAL, FILL_PRESET_SKETCHY_LINE, FILL_PRESET_STRICT,
   type ColorRGBA, type DrawingEngine, type FillTuning,
+  type RasterConstraint,
 } from '@drawtopia/engine-core'
 
 export type BucketPresetId =
@@ -40,6 +41,12 @@ export const wireBucketTool = (deps: {
   engine: DrawingEngine
   stage: HTMLCanvasElement
   getColor: () => ColorRGBA
+  /**
+   * Optional constraint resolver. When provided and returning a non-`none`
+   * constraint, it's attached to every bucket-fill invocation. The mask
+   * demo wires this to the same mask asset the stroke pipeline uses.
+   */
+  getConstraint?: () => RasterConstraint | undefined
   /** Initial preset. Defaults to 'sketchy'. */
   initialPresetId?: BucketPresetId
   /** Visual feedback hooks called immediately after a fill resolves. */
@@ -50,7 +57,7 @@ export const wireBucketTool = (deps: {
     readonly presetId: BucketPresetId
   }) => void
 }): BucketToolHandles => {
-  const { engine, stage, getColor, onFillResolved } = deps
+  const { engine, stage, getColor, getConstraint, onFillResolved } = deps
   let active = false
   let presetId: BucketPresetId = deps.initialPresetId ?? 'sketchy'
 
@@ -75,10 +82,12 @@ export const wireBucketTool = (deps: {
     e.preventDefault()
     const docPt = screenToDoc(e.clientX, e.clientY)
     const tuning = PRESETS[presetId]
+    const constraint = getConstraint?.()
     const result = engine.fillAtPoint({
       ...tuning,
       point: docPt,
       paint: { kind: 'solid', color: getColor() },
+      ...(constraint && constraint.kind !== 'none' ? { constraint } : {}),
     })
     if (result.ok) {
       onFillResolved?.({

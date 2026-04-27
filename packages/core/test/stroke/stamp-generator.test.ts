@@ -19,6 +19,7 @@ const config = (): LockedStrokeConfig => ({
   startedAt: 0,
   performanceTier: 'high',
   resolvedBlendMode: 'normal',
+  resolvedConstraint: { kind: 'none' },
 })
 
 const sample = (x: number, y: number, t: number): NormalizedInputSample => ({

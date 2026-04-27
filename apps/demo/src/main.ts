@@ -12,6 +12,7 @@ import { createBrushWorkbench } from './brushes/workbench.js'
 import { allDemoPresets, defaultDemoBrushId } from './brushes/families.js'
 import { wireBrushToolbar } from './ui/brush-toolbar.js'
 import { wireBucketTool, type BucketPresetId } from './ui/bucket-tool.js'
+import { wireMaskDemo } from './ui/mask-demo.js'
 import { wireKeyboard } from './ui/keyboard.js'
 import { wireValidationOverlay } from './ui/validation-overlay.js'
 import { wireBrushSettingsPanel } from './ui/brush-settings-panel.js'
@@ -100,9 +101,15 @@ const bucketBtn = document.getElementById('btn-tool-bucket') as HTMLButtonElemen
 const bucketPresetSelect = document.getElementById('bucket-preset') as HTMLSelectElement | null
 const drawBtn = document.getElementById('btn-tool-draw') as HTMLButtonElement | null
 const eraseBtn = document.getElementById('btn-tool-erase') as HTMLButtonElement | null
+// Mask demo — registers a centered rectangle mask asset and feeds it into
+// the stroke + fill pipelines whenever the toggle is on. Demonstrates the
+// engine-native raster constraint system without coloring-book UI.
+const maskBtn = document.getElementById('btn-tool-mask') as HTMLButtonElement | null
+const maskDemo = wireMaskDemo({ engine, toggle: maskBtn })
 const bucket = wireBucketTool({
   engine, stage,
   getColor: () => palette.getColor(),
+  getConstraint: () => maskDemo.getConstraint(),
   ...(bucketPresetSelect
     ? { initialPresetId: bucketPresetSelect.value as BucketPresetId }
     : {}),
@@ -345,6 +352,7 @@ const adapter = createWebInputAdapter({
   getToolMode: () => toolbar.getTool(),
   getBrushId: () => toolbar.getBrushId(),
   getActiveLayerId: () => engine.getSnapshot()?.activeLayerId ?? null,
+  getStrokeConstraint: () => maskDemo.getConstraint(),
 })
 
 // Initial fit
@@ -363,6 +371,7 @@ window.addEventListener('beforeunload', () => {
   visualTests.dispose()
   evalPanel.dispose()
   bucket.dispose()
+  maskDemo.dispose()
   adapter.dispose()
   engine.dispose()
 })

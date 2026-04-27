@@ -28,6 +28,11 @@ import type { EngineStateMachine } from '../state-machine.js'
 import type { ModuleRegistry } from '../../registry/module-registry.js'
 import type { ModuleContext } from '../../types/module.js'
 import type { WetSimulationModule } from '../../modules/wet-simulation-module.js'
+import type { MaskAssetRegistry } from '../../constraints/mask-asset-registry.js'
+import { resolveRasterConstraint } from '../../constraints/constraint-resolver.js'
+import { isPointAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
+import { applyConstraintToTiles } from './constraint-composite.js'
+import type { ResolvedRasterConstraint } from '../../types/constraint.js'
 
 export type StrokeOpsContext = {
   store: SnapshotStore | null
@@ -38,6 +43,7 @@ export type StrokeOpsContext = {
   performance: PerformanceManager
   fx: FxManager
   diagnostics: DiagnosticsManager
+  maskAssets: MaskAssetRegistry
   emitChanged: () => void
   emitFinalized: (id: StrokeId) => void
   emitDebug: (payload: StrokeDebugEvent) => void
@@ -220,12 +226,41 @@ export const beginStrokeOp = (
   const validatedBegin = validateInputEvent(null, beginEvent)
   if (!validatedBegin.ok) return validatedBegin
   if (validatedBegin.value.kind !== 'begin') return err('invalid_argument', 'beginEvent must be a begin event')
+  // Resolve raster constraint up-front. The resolved mask is copy-owned
+  // by the stroke from this point on; later host mutation of the source
+  // can't reach in-flight pixels. Unconstrained strokes get the cheap
+  // 'none' constant and take the existing fast composite path.
+  const resolvedConstraint = resolveRasterConstraint({
+    ...(invocation.constraint !== undefined ? { constraint: invocation.constraint } : {}),
+    documentWidth: snapshot.size.width,
+    documentHeight: snapshot.size.height,
+    targetLayerId: invocation.layerId,
+    maskRegistry: ctx.maskAssets,
+  })
+  if (!resolvedConstraint.ok) return resolvedConstraint
+  // Block strokes that start outside the constraint. We do not create a
+  // session, do not record history, do not allocate active-stroke
+  // resources — there is nothing to leave behind.
+  if (resolvedConstraint.value.kind === 'mask') {
+    const allowed = isPointAllowedByConstraint(
+      resolvedConstraint.value,
+      validatedBegin.value.sample.x,
+      validatedBegin.value.sample.y,
+      snapshot.size.width,
+      snapshot.size.height,
+    )
+    if (!allowed) {
+      return err('blocked',
+        'stroke start point is outside the supplied raster constraint')
+    }
+  }
   const id = strokeId(nextId('stroke'))
   const startedAt = now()
   const locked = lockStrokeConfig({
     brush, invocation, strokeId: id, startedAt,
     performanceTier: ctx.performance.getTier(),
     features: ctx.performance.getFeatures(),
+    resolvedConstraint: resolvedConstraint.value,
   })
   if (!locked.ok) return locked
   const managed = ctx.sessions.begin({
@@ -370,6 +405,9 @@ export const finalizeStrokeOp = (
   const dirty = dirtyByStroke.get(managed)
   const snapshot = ctx.store.getSnapshot()
   const isWet = wetStrokes.has(managed)
+  const resolvedConstraint: ResolvedRasterConstraint =
+    managed.session.config.resolvedConstraint
+  const hasMaskConstraint = resolvedConstraint.kind === 'mask'
   let undoPayload, redoPayload, approxBytes = 0
   // Watercolor finalize: leave pigmentA accumulating so subsequent strokes mix
   // via Kubelka–Munk (yellow + blue → green requires additive K accumulation
@@ -388,6 +426,20 @@ export const finalizeStrokeOp = (
     const tiles = tilesForRect(bounds, snapshot.size)
     undoPayload = buildTileDelta(ctx.renderer, layerId, tiles)
     ctx.renderer.compositeActiveStrokeIntoLayer(id, layerId)
+    if (hasMaskConstraint) {
+      // Constrained stroke: clip post-composite pixels by reading the
+      // affected tiles, restoring BEFORE bytes for every disallowed
+      // pixel, and writing back. Unconstrained strokes never enter
+      // this branch and pay nothing.
+      const undoData = (undoPayload.kind === 'paint_raster_tile_delta')
+        ? undoPayload.data.tiles
+        : []
+      applyConstraintToTiles(
+        ctx.renderer, layerId, tiles, undoData,
+        resolvedConstraint,
+        snapshot.size.width, snapshot.size.height,
+      )
+    }
     redoPayload = buildTileDelta(ctx.renderer, layerId, tiles)
     approxBytes = tileDeltaBytes(undoPayload) + tileDeltaBytes(redoPayload)
   } else {

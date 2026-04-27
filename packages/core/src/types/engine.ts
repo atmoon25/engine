@@ -7,6 +7,10 @@ import type { NormalizedInputEvent } from './input.js'
 import type { CameraIntent, ViewportConstraints, ViewportState } from './viewport.js'
 import type { FlatExportOptions, FlatExportResult } from './export.js'
 import type { FillAtPointInput, FillOperationResult } from './fill.js'
+import type { MaskAssetId } from './constraint.js'
+import type {
+  RegisterRasterMaskInput, RasterMaskAsset, RasterMaskInfo,
+} from '../constraints/mask-asset-registry.js'
 import type { EngineResult } from './result.js'
 import type { DrawingRenderer, BrushTextureSource } from './renderer.js'
 import type { HistoryBudget } from './history.js'
@@ -176,6 +180,22 @@ export interface DrawingEngine {
    * tuning guidance.
    */
   fillAtPoint(input: FillAtPointInput): EngineResult<FillOperationResult>
+
+  /**
+   * Register an engine-owned raster mask asset. The host's source data is
+   * validated against current document dimensions, converted into a
+   * binary buffer, and copied — the registry never holds a reference to
+   * caller-owned memory. The returned id is referenced from
+   * {@link RasterConstraint} (`kind: 'mask-ref'`) without re-uploading
+   * per stroke/fill. v1 mask assets are runtime-only — see
+   * `docs/constraints.md`.
+   */
+  registerRasterMask(input: RegisterRasterMaskInput): EngineResult<{ readonly maskId: MaskAssetId }>
+  releaseRasterMask(maskId: MaskAssetId): EngineResult<void>
+  /** Read-only access to a registered mask. Returns `null` if not present. */
+  getRasterMask(maskId: MaskAssetId): RasterMaskAsset | null
+  /** Lighter-weight metadata accessor for hosts that don't need pixels. */
+  getRasterMaskInfo(maskId: MaskAssetId): RasterMaskInfo | null
 
   beginStroke(invocation: StrokeInvocation, beginEvent: NormalizedInputEvent): EngineResult<{ readonly strokeId: StrokeId }>
   appendInput(strokeId: StrokeId, event: NormalizedInputEvent): EngineResult<void>

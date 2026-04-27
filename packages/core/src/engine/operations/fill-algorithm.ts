@@ -1,12 +1,14 @@
 import type {
-  FillConnectivity, FillConstraint, FillSkippedReason,
+  FillConnectivity, FillSkippedReason,
 } from '../../types/fill.js'
 import {
-  DEFAULT_ALPHA_MASK_THRESHOLD, DEFAULT_EDGE_EXPAND_TOLERANCE,
+  DEFAULT_EDGE_EXPAND_TOLERANCE,
   DEFAULT_LINE_GAP_DARK_NEIGHBORS, DEFAULT_LINE_GAP_DARK_THRESHOLD,
   DEFAULT_QUEUE_GROWTH_CHUNK,
   DEFAULT_SPECKLE_FILL_NEIGHBORS, DEFAULT_SPECKLE_FILL_TOLERANCE,
 } from '../../types/fill.js'
+import type { ResolvedRasterConstraint } from '../../types/constraint.js'
+import { isPixelAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
 import type { ColorRGBA, Rect } from '../../types/primitives.js'
 
 export type FillByteColor = { r: number; g: number; b: number; a: number }
@@ -23,7 +25,7 @@ export type FillAlgorithmInput = {
   /** Per-channel byte tolerance, clamped to [0, 255]. */
   readonly tolerance: number
   readonly connectivity: FillConnectivity
-  readonly constraint: FillConstraint
+  readonly constraint: ResolvedRasterConstraint
   /** Hard upper bound on changed pixel count. */
   readonly maxPixels: number
   /** Optional post-fill 1-pixel dilation passes. Default 0. */
@@ -146,7 +148,7 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
   // line-gap pre-pass. Either way, the initial tap landed somewhere the
   // fill cannot consume.
   const lockedPixels = input.lockedPixels ?? null
-  if (!isAllowedByConstraint(input.constraint, seedIdx, width, height) ||
+  if (!isPixelAllowedByConstraint(input.constraint, seedIdx) ||
       (lockedPixels !== null && lockedPixels[seedIdx] === 1)) {
     return { changedPixelCount: 0, bounds: null, skippedReason: 'blocked_by_constraint' }
   }
@@ -196,7 +198,7 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
   const matches = (idx: number): boolean => {
     if (visited[idx] === 1) return false
     if (lockedPixels !== null && lockedPixels[idx] === 1) return false
-    if (!isAllowedByConstraint(constraint, idx, width, height)) return false
+    if (!isPixelAllowedByConstraint(constraint, idx)) return false
     return channelsWithinTolerance(pixels, idx * 4, tR, tG, tB, tA, tolerance)
   }
 
@@ -216,7 +218,7 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
       const leftIdx = idx - (seedX - (xl - 1))
       if (visited[leftIdx] === 1) break
       if (lockedPixels !== null && lockedPixels[leftIdx] === 1) break
-      if (!isAllowedByConstraint(constraint, leftIdx, width, height)) break
+      if (!isPixelAllowedByConstraint(constraint, leftIdx)) break
       if (!channelsWithinTolerance(pixels, leftIdx * 4, tR, tG, tB, tA, tolerance)) break
       xl--
     }
@@ -226,7 +228,7 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
       const rightIdx = idx + ((xr + 1) - seedX)
       if (visited[rightIdx] === 1) break
       if (lockedPixels !== null && lockedPixels[rightIdx] === 1) break
-      if (!isAllowedByConstraint(constraint, rightIdx, width, height)) break
+      if (!isPixelAllowedByConstraint(constraint, rightIdx)) break
       if (!channelsWithinTolerance(pixels, rightIdx * 4, tR, tG, tB, tA, tolerance)) break
       xr++
     }
@@ -338,7 +340,7 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
           const idx = y * width + x
           if (visited[idx] === 1) continue
           if (lockedPixels !== null && lockedPixels[idx] === 1) continue
-          if (!isAllowedByConstraint(constraint, idx, width, height)) continue
+          if (!isPixelAllowedByConstraint(constraint, idx)) continue
           // Boundary check: must touch an already-filled pixel.
           const hasFilledNeighbor =
             (x > 0 && visited[idx - 1] === 1) ||
@@ -419,7 +421,7 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
         for (let x = scanMinX; x <= scanMaxX; x++) {
           const idx = y * width + x
           if (visited[idx] === 1) continue
-          if (!isAllowedByConstraint(constraint, idx, width, height)) continue
+          if (!isPixelAllowedByConstraint(constraint, idx)) continue
           // Count filled (visited) 8-way neighbors.
           let filled = 0
           for (let dy = -1; dy <= 1; dy++) {
@@ -475,19 +477,6 @@ export const runScanlineFill = (input: FillAlgorithmInput): FillAlgorithmResult 
       height: maxY - minY + 1,
     },
   }
-}
-
-const isAllowedByConstraint = (
-  constraint: FillConstraint, pixelIndex: number,
-  _width: number, _height: number,
-): boolean => {
-  if (constraint.kind === 'none') return true
-  if (constraint.kind === 'alpha-mask') {
-    const threshold = constraint.threshold ?? DEFAULT_ALPHA_MASK_THRESHOLD
-    return constraint.alpha[pixelIndex]! >= threshold
-  }
-  // binary-mask
-  return constraint.data[pixelIndex] !== 0
 }
 
 /**

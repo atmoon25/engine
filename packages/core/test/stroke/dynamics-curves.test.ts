@@ -20,6 +20,7 @@ const base = (curves?: readonly BrushDynamicsCurve[]): LockedStrokeConfig => ({
   startedAt: 0,
   performanceTier: 'high',
   resolvedBlendMode: 'normal',
+  resolvedConstraint: { kind: 'none' },
 })
 
 describe('dynamics curves', () => {

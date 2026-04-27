@@ -1,6 +1,6 @@
 import type {
   CameraIntent, ColorRGBA, DrawingEngine, LayerId, NormalizedInputEvent,
-  PointerType, StrokeId, ToolMode,
+  PointerType, RasterConstraint, StrokeId, ToolMode,
 } from '@drawtopia/engine-core'
 import { CoordinateMapper } from './normalize/coordinates.js'
 import {
@@ -28,6 +28,12 @@ export type WebInputAdapterOptions = {
   readonly getActiveLayerId?: () => LayerId | null
   /** Optional per-stroke brush override — called on beginStroke. */
   readonly getBrushId?: () => string
+  /**
+   * Optional per-stroke raster constraint. When the getter returns a
+   * non-`none` constraint, it's attached to the stroke invocation so the
+   * engine clips committed pixels at composite time.
+   */
+  readonly getStrokeConstraint?: () => RasterConstraint | undefined
   readonly touchRouting?: TouchRoutingPolicy
   readonly palmRejection?: PalmRejectionPolicy
   readonly observeResize?: boolean
@@ -264,11 +270,13 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
     const layerId = options.getActiveLayerId?.() ?? engine.getSnapshot()?.activeLayerId ?? null
     if (!layerId) return
     const begin = normalizeBeginEvent(event, mapper)
+    const constraint = options.getStrokeConstraint?.()
     const result = engine.beginStroke({
       brushId: options.getBrushId?.() ?? defaultBrushId,
       color: options.getStrokeColor?.() ?? { r: 0, g: 0, b: 0, a: 1 },
       toolMode: options.getToolMode?.() ?? 'draw',
       layerId,
+      ...(constraint && constraint.kind !== 'none' ? { constraint } : {}),
     }, begin)
     if (!result.ok) return
     activeStrokes.set(event.pointerId, result.value.strokeId)
