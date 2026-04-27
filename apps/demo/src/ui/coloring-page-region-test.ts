@@ -19,6 +19,8 @@ import {
   type LayerId,
   type RegionMapId,
   type MaskAssetId,
+  type StrokeId,
+  type NormalizedInputSample,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import {
@@ -427,23 +429,173 @@ export const wireColoringPageRegionTestPanel = (
     refresh()
   }
 
+  // Brush mode pointer streaming. We don't go through the
+  // @drawtopia/engine-web input adapter — the test panel only needs
+  // simple pointer→engine event translation, not the adapter's
+  // multi-touch palm rejection / two-finger gesture / smoothing
+  // pipeline. PointerEvents are translated 1:1 into NormalizedInput
+  // events at native pressure.
+  type ActiveStroke = {
+    strokeId: StrokeId
+    pointerId: number
+  }
+  let activeStroke: ActiveStroke | null = null
+
+  const eventToDocPoint = (ev: PointerEvent): { x: number; y: number } => {
+    const rect = deps.stage.getBoundingClientRect()
+    const sx = (ev.clientX - rect.left) / Math.max(1, rect.width)
+    const sy = (ev.clientY - rect.top) / Math.max(1, rect.height)
+    if (!loaded) return { x: 0, y: 0 }
+    return {
+      x: sx * loaded.regionData.imageWidth,
+      y: sy * loaded.regionData.imageHeight,
+    }
+  }
+
+  const samplePointerType = (ev: PointerEvent): 'mouse' | 'pen' | 'touch' | 'unknown' => {
+    if (ev.pointerType === 'mouse' || ev.pointerType === 'pen' || ev.pointerType === 'touch') {
+      return ev.pointerType
+    }
+    return 'unknown'
+  }
+
+  const buildSample = (
+    ev: PointerEvent,
+    phase: NormalizedInputSample['phase'],
+  ): NormalizedInputSample => {
+    const point = eventToDocPoint(ev)
+    return {
+      pointerId: ev.pointerId,
+      pointerType: samplePointerType(ev),
+      phase,
+      x: point.x,
+      y: point.y,
+      timestamp: ev.timeStamp,
+      // Pen pressure when available; mouse/touch report 0 by default,
+      // so substitute a sensible 0.5 to keep brush dynamics happy.
+      pressure: ev.pointerType === 'pen' && ev.pressure > 0 ? ev.pressure : 0.5,
+      tiltX: ev.tiltX ?? 0,
+      tiltY: ev.tiltY ?? 0,
+      isPrimary: ev.isPrimary,
+    }
+  }
+
+  const beginBrushStroke = (ev: PointerEvent, regionId: number, maskId: MaskAssetId): void => {
+    if (!loaded) return
+    const r = loaded.engineState.engine.beginStroke(
+      {
+        brushId: PENCIL_BRUSH_ID,
+        color: hexToRGBA(deps.colorPicker.value),
+        toolMode: 'draw',
+        layerId: loaded.engineState.layerId,
+        constraint: { kind: 'mask-ref', maskId },
+      },
+      { kind: 'begin', sample: buildSample(ev, 'begin') },
+    )
+    if (!r.ok) {
+      setStatus(`Brush blocked: ${r.error.message}`)
+      return
+    }
+    activeStroke = { strokeId: r.value.strokeId, pointerId: ev.pointerId }
+    deps.stage.setPointerCapture(ev.pointerId)
+    setStatus(`Brushing region ${regionId}`)
+  }
+
   const onStagePointerDown = (ev: PointerEvent): void => {
     if (!loaded) return
     const mode = deps.modeSelect.value
-    const rect = deps.stage.getBoundingClientRect()
-    const sx = (ev.clientX - rect.left) / rect.width
-    const sy = (ev.clientY - rect.top) / rect.height
-    const docX = sx * loaded.regionData.imageWidth
-    const docY = sy * loaded.regionData.imageHeight
+    const { x: docX, y: docY } = eventToDocPoint(ev)
     if (mode === 'tap-fill') {
       ev.preventDefault()
       fillTappedPoint(docX, docY)
+      return
     }
-    // Brush mode is currently region-selection on tap; full pointer
-    // streaming is documented as future work in
-    // docs/coloring-page-region-demo.md (it would require wiring the
-    // web input adapter into the isolated engine, which is more demo
-    // wiring than the test panel needs to validate the primitive).
+    if (mode !== 'brush') return
+    ev.preventDefault()
+    if (activeStroke) return // ignore secondary pointers while a stroke is in flight
+    // Resolve which region the brush should be confined to. If the
+    // user pressed inside a region, use it; if on a black line, fall
+    // back to nearest-region search; otherwise no stroke.
+    const { regionData } = loaded
+    const xi = Math.floor(docX), yi = Math.floor(docY)
+    let regionId = (xi >= 0 && yi >= 0
+        && xi < regionData.imageWidth && yi < regionData.imageHeight)
+      ? regionData.regionMapData[yi * regionData.imageWidth + xi]!
+      : 0
+    if (regionId === 0) {
+      regionId = findNearestRegion({
+        regionData,
+        point: { x: docX, y: docY },
+        maxRadius: parseInt(deps.nearestInput.value, 10) || COLORING_PAGE_REGION_DEFAULTS.nearestRegionMaxRadius,
+      })
+    }
+    if (regionId === 0) {
+      setStatus('No colorable region under brush start')
+      return
+    }
+    selectedRegionId = regionId
+    const maskId = ensureExpandedMaskAsset(regionId)
+    if (!maskId) {
+      setStatus('Failed to register expanded mask for region')
+      return
+    }
+    refreshStats()
+    beginBrushStroke(ev, regionId, maskId)
+  }
+
+  const onStagePointerMove = (ev: PointerEvent): void => {
+    if (!loaded || !activeStroke) return
+    if (ev.pointerId !== activeStroke.pointerId) return
+    ev.preventDefault()
+    // PointerEvent.getCoalescedEvents replays sub-frame samples on
+    // browsers that batch input. Falls back to the single event when
+    // the API isn't available.
+    const events: PointerEvent[] = typeof ev.getCoalescedEvents === 'function'
+      ? ev.getCoalescedEvents() as unknown as PointerEvent[]
+      : []
+    const samples = (events.length > 0 ? events : [ev])
+      .map(e => buildSample(e, 'move'))
+    const r = loaded.engineState.engine.appendInput(
+      activeStroke.strokeId,
+      { kind: 'move', samples },
+    )
+    if (!r.ok) {
+      // appendInput failure cancels the stroke — clean up the active
+      // session and release pointer capture.
+      console.warn('[coloring-page] appendInput failed', r.error.message)
+      endBrushStroke(ev, /*cancel*/ true)
+    }
+  }
+
+  const endBrushStroke = (ev: PointerEvent, cancel: boolean): void => {
+    if (!loaded || !activeStroke) return
+    if (ev.pointerId !== activeStroke.pointerId) return
+    const id = activeStroke.strokeId
+    activeStroke = null
+    try { deps.stage.releasePointerCapture(ev.pointerId) } catch { /* contained */ }
+    if (cancel) {
+      loaded.engineState.engine.cancelStroke(id)
+      return
+    }
+    const r = loaded.engineState.engine.finalizeStroke(
+      id,
+      { kind: 'end', sample: buildSample(ev, 'end') },
+    )
+    if (!r.ok) {
+      console.warn('[coloring-page] finalizeStroke failed', r.error.message)
+      loaded.engineState.engine.cancelStroke(id)
+    }
+  }
+
+  const onStagePointerUp = (ev: PointerEvent): void => {
+    if (!activeStroke) return
+    ev.preventDefault()
+    endBrushStroke(ev, false)
+  }
+
+  const onStagePointerCancel = (ev: PointerEvent): void => {
+    if (!activeStroke) return
+    endBrushStroke(ev, true)
   }
 
   const onSampleClick = (): void => {
@@ -502,6 +654,12 @@ export const wireColoringPageRegionTestPanel = (
   cleanups.push(() => deps.clearButton.removeEventListener('click', onClearClick))
   deps.stage.addEventListener('pointerdown', onStagePointerDown)
   cleanups.push(() => deps.stage.removeEventListener('pointerdown', onStagePointerDown))
+  deps.stage.addEventListener('pointermove', onStagePointerMove)
+  cleanups.push(() => deps.stage.removeEventListener('pointermove', onStagePointerMove))
+  deps.stage.addEventListener('pointerup', onStagePointerUp)
+  cleanups.push(() => deps.stage.removeEventListener('pointerup', onStagePointerUp))
+  deps.stage.addEventListener('pointercancel', onStagePointerCancel)
+  cleanups.push(() => deps.stage.removeEventListener('pointercancel', onStagePointerCancel))
 
   for (const t of [
     deps.debugRegionMapToggle, deps.debugSelectedMaskToggle,

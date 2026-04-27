@@ -165,12 +165,36 @@ zoom.
 
 ## How brush-inside-region works
 
-The same expanded mask is used as a `mask-ref` constraint on stroke
-ops. Selecting a region (tap) registers / refreshes the mask asset;
-subsequent strokes attach the constraint and are clipped to the
-expanded region. Pointer streaming through the demo's web input
-adapter is *not* hooked up to the panel's isolated engine — see
-"Known limitations" below.
+The panel translates `pointerdown` / `pointermove` / `pointerup`
+directly into `engine.beginStroke` / `engine.appendInput` /
+`engine.finalizeStroke` calls — the same path the main demo's web
+input adapter uses, just without the multi-touch gesture / palm
+rejection / smoothing pipeline (none of which are useful in a single-
+pointer test harness).
+
+On `pointerdown` in brush mode the panel:
+
+1. resolves the region under the cursor (or via `findNearestRegion`
+   if the press landed on a black line),
+2. builds / reuses the expanded mask for that region,
+3. registers it with the engine via `registerRasterMask` (releasing
+   any previously-registered expanded mask),
+4. calls `engine.beginStroke` with
+   `constraint: { kind: 'mask-ref', maskId }` so every committed
+   pixel is clipped to the expanded region,
+5. captures the pointer so subsequent moves and ups arrive even when
+   the cursor leaves the canvas.
+
+`PointerEvent.getCoalescedEvents` is used to replay sub-frame samples
+on browsers that batch input. Pen pressure is forwarded; mouse and
+touch report `pressure = 0.5` so brush dynamics that scale on
+pressure don't render zero-radius stamps.
+
+The constraint is locked into the resolved stroke at `beginStroke`,
+so even if the user subsequently selects a different region or
+clears the page mid-stroke, the in-flight stroke keeps drawing into
+the original region's expanded mask. Switching regions takes effect
+on the next press.
 
 ---
 
@@ -236,10 +260,12 @@ pnpm --filter @drawtopia/engine-demo run test
   Web Worker move; the function surfaces are designed so the worker
   hop only has to package typed-array buffers. Hosts should still
   show a loading state for very large images.
-- Brush mode currently selects a region on tap; full pointer
-  streaming through the demo's web input adapter is not wired into
-  the panel's isolated engine. This keeps the panel scoped to the
-  primitive validation use case.
+- Brush mode uses a minimal `pointerdown/move/up`-to-engine
+  translation, not the full `@drawtopia/engine-web` input adapter.
+  Multi-touch palm rejection, two-finger gesture recognition, and
+  pointer-stream smoothing are intentionally not wired — this is a
+  single-pointer test harness for the engine primitive, not a
+  finished coloring-book input experience.
 - Region maps are runtime-only (matches engine v1). No persistent
   export/import yet.
 - No automatic cleanup or merge UI for "bad" regions produced by
