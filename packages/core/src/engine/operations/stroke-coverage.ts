@@ -23,9 +23,17 @@
  * tile-grid-aligned RGBA-coverage output the colorizer expects.
  */
 
-import type { LockedStrokeConfig } from '../../types/stroke.js'
-import type { Size } from '../../types/primitives.js'
+import type {
+  LockedStrokeConfig, PaintSourceStrokeSamplingSpace,
+} from '../../types/stroke.js'
+import type { ColorRGBA, Size } from '../../types/primitives.js'
 import type { StampCommand } from '../../types/renderer.js'
+import type { ResolvedRasterConstraint } from '../../types/constraint.js'
+import {
+  sampleResolvedPaintSourceAtPoint,
+  type ResolvedPaintSource,
+} from './paint-source.js'
+import { isPixelAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
 
 /**
  * Default coverage tile size. Matches the engine's history tile-delta
@@ -54,6 +62,49 @@ export type StrokeCoverageTile = {
   readonly tileY: number
   readonly tileSize: number
   readonly alpha: Uint8Array
+}
+
+/**
+ * Per-pixel sampling helper that takes a SINGLE stamp (the one that
+ * won this pixel's coverage), not the whole stamp list. Stable
+ * ownership: the stamp passed in here is the only thing that ever
+ * decides this pixel's sample basis. A later, unrelated stamp that
+ * happens to land in the same tile cannot retroactively change the
+ * sampling space of an earlier-painted pixel.
+ *
+ * This is the difference from the v1 colorize path that picked the
+ * "currently nearest" stamp at recolor time and reintroduced
+ * preview/final divergence under stroke / stamp sampling.
+ */
+export const sampleAtPixelForStamp = (
+  paint: ResolvedPaintSource,
+  samplingSpace: PaintSourceStrokeSamplingSpace,
+  px: number, py: number,
+  stamp: StrokeStampMetadata,
+): ColorRGBA => {
+  if (samplingSpace === 'document') {
+    return sampleResolvedPaintSourceAtPoint(paint, { x: px, y: py })
+  }
+  const dx = px - stamp.position.x
+  const dy = py - stamp.position.y
+  if (samplingSpace === 'stamp') {
+    return sampleResolvedPaintSourceAtPoint(paint, { x: dx, y: dy })
+  }
+  // 'stroke' — project pixel onto the owning stamp's tangent for U,
+  // perpendicular for V; add the stamp's cumulative path distance so
+  // the pattern phase progresses along the stroke path.
+  const tdx = stamp.tangent.dx
+  const tdy = stamp.tangent.dy
+  const u = stamp.cumulativeStrokeDistance + (dx * tdx + dy * tdy)
+  const v = -dx * tdy + dy * tdx
+  return sampleResolvedPaintSourceAtPoint(paint, { x: u, y: v })
+}
+
+export type ColoredStrokeTileRO = {
+  readonly tileX: number
+  readonly tileY: number
+  readonly tileSize: number
+  readonly pixels: Uint8Array
 }
 
 export type StrokeStampMetadata = {
@@ -102,8 +153,25 @@ const hardnessFalloff = (normalizedDist: number, hardness: number): number => {
  *    engine drains it after each `appendInput` to push only changed
  *    tiles to the renderer preview API.
  */
+type MutableStrokeTile = {
+  readonly tileX: number
+  readonly tileY: number
+  readonly tileSize: number
+  readonly alpha: Uint8Array
+  /**
+   * RGBA8 colored bytes, y-up. Allocated lazily only when the cache
+   * was constructed paint-aware (i.e. the rasterizer colors inline).
+   * `null` for coverage-only caches; external callers can colorize
+   * via `colorCoverageWithPaintSource` instead.
+   */
+  pixels: Uint8Array | null
+}
+
+const clamp01Local = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v)
+const toByteLocal = (v: number): number => Math.round(clamp01Local(v) * 255)
+
 export class StrokeCoverageCache {
-  private readonly tiles = new Map<string, StrokeCoverageTile>()
+  private readonly tiles = new Map<string, MutableStrokeTile>()
   /** Tiles touched since the last `drainDirty()` call. */
   private readonly dirty = new Set<string>()
   private readonly stampsList: StrokeStampMetadata[] = []
@@ -115,6 +183,23 @@ export class StrokeCoverageCache {
     private readonly tileSize: number = COVERAGE_TILE_SIZE,
     private readonly strokeOpacity: number = 1,
     private readonly hardness: number = 0.4,
+    /**
+     * When provided, the rasterizer colors pixels INLINE using the
+     * stamp that won each pixel's coverage. The colored RGBA bytes
+     * are stored in the tile and read back via getColoredTiles().
+     * This guarantees per-pixel ownership stability — a pixel's
+     * color can only change when its coverage strictly increases
+     * (i.e. a new stamp wins), never because a later, unrelated
+     * stamp landed in the same tile.
+     *
+     * When omitted (`null`), the cache only tracks coverage alpha;
+     * callers that need RGBA can run the standalone
+     * `colorCoverageWithPaintSource` helper externally. The engine
+     * always constructs paint-aware caches for PaintSource strokes.
+     */
+    private readonly paint: ResolvedPaintSource | null = null,
+    private readonly samplingSpace: PaintSourceStrokeSamplingSpace = 'document',
+    private readonly constraint: ResolvedRasterConstraint = { kind: 'none' },
   ) {}
 
   getTileSize(): number { return this.tileSize }
@@ -122,14 +207,26 @@ export class StrokeCoverageCache {
   getStrokeOpacity(): number { return this.strokeOpacity }
   getHardness(): number { return this.hardness }
 
-  /** Iterate all touched tiles. */
+  /** Iterate all touched tiles' coverage views. */
   getTiles(): readonly StrokeCoverageTile[] {
-    return Array.from(this.tiles.values())
+    const out: StrokeCoverageTile[] = []
+    for (const t of this.tiles.values()) {
+      out.push({
+        tileX: t.tileX, tileY: t.tileY,
+        tileSize: t.tileSize, alpha: t.alpha,
+      })
+    }
+    return out
   }
 
-  /** Read a tile by coord (or null if untouched). */
+  /** Read a tile's coverage view by coord (or null if untouched). */
   getTile(tileX: number, tileY: number): StrokeCoverageTile | null {
-    return this.tiles.get(tileKey(tileX, tileY)) ?? null
+    const t = this.tiles.get(tileKey(tileX, tileY))
+    if (!t) return null
+    return {
+      tileX: t.tileX, tileY: t.tileY,
+      tileSize: t.tileSize, alpha: t.alpha,
+    }
   }
 
   hasTile(tileX: number, tileY: number): boolean {
@@ -137,6 +234,43 @@ export class StrokeCoverageCache {
   }
 
   hasAnyTiles(): boolean { return this.tiles.size > 0 }
+
+  /** True iff the cache was constructed paint-aware. */
+  isPaintAware(): boolean { return this.paint !== null }
+
+  /**
+   * Read all touched tiles' RGBA bytes (y-up). Returns an empty list
+   * when the cache was constructed coverage-only — callers that need
+   * RGBA in that case should use `colorCoverageWithPaintSource`.
+   *
+   * The returned tiles are the **single source of truth** for both
+   * preview and finalize: the engine pushes these to the renderer
+   * mid-stroke and source-overs the same bytes onto the layer at
+   * pen-up. Per-pixel ownership is monotonic — see the constructor
+   * doc for the stability contract.
+   */
+  getColoredTiles(): readonly ColoredStrokeTileRO[] {
+    const out: ColoredStrokeTileRO[] = []
+    if (!this.paint) return out
+    for (const tile of this.tiles.values()) {
+      if (!tile.pixels) continue
+      out.push({
+        tileX: tile.tileX,
+        tileY: tile.tileY,
+        tileSize: tile.tileSize,
+        pixels: tile.pixels,
+      })
+    }
+    return out
+  }
+
+  /** Read a single colored tile by coord, or null if untouched. */
+  getColoredTile(tileX: number, tileY: number): ColoredStrokeTileRO | null {
+    if (!this.paint) return null
+    const t = this.tiles.get(tileKey(tileX, tileY))
+    if (!t || !t.pixels) return null
+    return { tileX: t.tileX, tileY: t.tileY, tileSize: t.tileSize, pixels: t.pixels }
+  }
 
   /** Read the per-stamp metadata list (chronological order). */
   getStampMetadata(): readonly StrokeStampMetadata[] {
@@ -185,8 +319,8 @@ export class StrokeCoverageCache {
   addStamps(stamps: readonly StampCommand[]): readonly { readonly tileX: number; readonly tileY: number }[] {
     const touched = new Set<string>()
     for (const stamp of stamps) {
-      this.recordStampMetadata(stamp)
-      this.rasterizeStamp(stamp, touched)
+      const meta = this.recordStampMetadata(stamp)
+      this.rasterizeStamp(stamp, meta, touched)
     }
     const out: { tileX: number; tileY: number }[] = []
     for (const k of touched) {
@@ -198,7 +332,7 @@ export class StrokeCoverageCache {
     return out
   }
 
-  private recordStampMetadata(stamp: StampCommand): void {
+  private recordStampMetadata(stamp: StampCommand): StrokeStampMetadata {
     let dx = 1, dy = 0
     if (this.lastEmittedPosition) {
       const px = stamp.position.x - this.lastEmittedPosition.x
@@ -210,7 +344,7 @@ export class StrokeCoverageCache {
         this.cumulativeDistance += len
       }
     }
-    this.stampsList.push({
+    const meta: StrokeStampMetadata = {
       index: this.stampsList.length,
       position: { x: stamp.position.x, y: stamp.position.y },
       size: stamp.size,
@@ -219,11 +353,17 @@ export class StrokeCoverageCache {
       opacity: stamp.opacity,
       cumulativeStrokeDistance: this.cumulativeDistance,
       tangent: { dx, dy },
-    })
+    }
+    this.stampsList.push(meta)
     this.lastEmittedPosition = { x: stamp.position.x, y: stamp.position.y }
+    return meta
   }
 
-  private rasterizeStamp(stamp: StampCommand, touched: Set<string>): void {
+  private rasterizeStamp(
+    stamp: StampCommand,
+    meta: StrokeStampMetadata,
+    touched: Set<string>,
+  ): void {
     const radius = Math.max(0.5, stamp.size * 0.5)
     if (radius <= 0) return
     const aspect = stamp.aspect <= 0 ? 1 : stamp.aspect
@@ -284,6 +424,11 @@ export class StrokeCoverageCache {
             tileY: ty,
             tileSize: ts,
             alpha: new Uint8Array(ts * ts),
+            // Allocate the colored buffer eagerly with the tile so
+            // partial-tile preview pushes always see a full
+            // tileSize×tileSize byte slab — saves a per-pixel
+            // null-check in the renderer.
+            pixels: this.paint ? new Uint8Array(ts * ts * 4) : null,
           }
           this.tiles.set(k, tile)
         }
@@ -292,16 +437,69 @@ export class StrokeCoverageCache {
         const next = alpha > prev ? Math.round(alpha) : prev
         if (next !== prev) {
           tile.alpha[localIdx] = next
+          // Inline coloring: this pixel's color CAN change only when
+          // its coverage strictly increases — i.e. when this stamp
+          // has won ownership. Later stamps that don't beat the
+          // current alpha never touch this pixel's RGBA bytes, so
+          // mid-stroke previews are byte-stable for stroke / stamp
+          // sampling spaces under multi-batch appends.
+          if (this.paint && tile.pixels) {
+            this.colorPixelInline(tile.pixels, localIdx, x, y, next, meta)
+          }
           touched.add(k)
           this.dirty.add(k)
         } else if (!touched.has(k)) {
           // First touch on a tile that already had this exact byte —
-          // record the touch so the colorizer revisits the tile and
-          // includes it in the preview push.
+          // record the touch so the renderer's preview push still
+          // includes the tile (its bytes haven't changed, but a
+          // brand-new `appendInput` should always result in a
+          // preview-tile push for the touched tiles).
           touched.add(k)
         }
       }
     }
+  }
+
+  /**
+   * Sample the resolved PaintSource for a single pixel using the
+   * stamp that just won this pixel's coverage, and write straight
+   * RGBA8 into the tile's colored buffer. Constraint-disallowed
+   * pixels stay at zero — preview and finalize both gate on the
+   * colored alpha byte, so a forbidden pixel never reaches the user
+   * even if its coverage byte is non-zero.
+   */
+  private colorPixelInline(
+    pixels: Uint8Array, localIdx: number,
+    docX: number, docY: number, coverage255: number,
+    stamp: StrokeStampMetadata,
+  ): void {
+    const out4 = localIdx * 4
+    if (this.constraint.kind === 'mask') {
+      const allowed = isPixelAllowedByConstraint(
+        this.constraint, docY * this.constraint.width + docX,
+      )
+      if (!allowed) {
+        pixels[out4] = 0; pixels[out4 + 1] = 0
+        pixels[out4 + 2] = 0; pixels[out4 + 3] = 0
+        return
+      }
+    }
+    const sampled = sampleAtPixelForStamp(
+      this.paint!, this.samplingSpace,
+      docX + 0.5, docY + 0.5,
+      stamp,
+    )
+    const sa = sampled.a
+    if (sa <= 0) {
+      pixels[out4] = 0; pixels[out4 + 1] = 0
+      pixels[out4 + 2] = 0; pixels[out4 + 3] = 0
+      return
+    }
+    const a = clamp01Local((coverage255 / 255) * sa)
+    pixels[out4]     = toByteLocal(sampled.r)
+    pixels[out4 + 1] = toByteLocal(sampled.g)
+    pixels[out4 + 2] = toByteLocal(sampled.b)
+    pixels[out4 + 3] = toByteLocal(a)
   }
 }
 
@@ -316,5 +514,13 @@ export const createStrokeCoverageCacheFromConfig = (
 ): StrokeCoverageCache => {
   const strokeOpacity = config.brush.composite?.strokeOpacity ?? 1
   const hardness = config.brush.shape.hardness ?? 0.4
-  return new StrokeCoverageCache(documentSize, COVERAGE_TILE_SIZE, strokeOpacity, hardness)
+  // Always construct paint-aware when the locked config carries a
+  // resolved PaintSource. The rasterizer then colors pixels inline
+  // using the winning stamp, which is the parity-stable path.
+  return new StrokeCoverageCache(
+    documentSize, COVERAGE_TILE_SIZE, strokeOpacity, hardness,
+    config.resolvedPaint ?? null,
+    config.resolvedPaintSamplingSpace ?? 'document',
+    config.resolvedConstraint,
+  )
 }
