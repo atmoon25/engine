@@ -121,6 +121,12 @@ const cpSampleModeBtn = document.getElementById('btn-cp-sample') as HTMLButtonEl
 const cpExitBtn = document.getElementById('btn-cp-exit') as HTMLButtonElement | null
 const cpModeFile = document.getElementById('cp-mode-file-input') as HTMLInputElement | null
 const cpModeStatus = document.getElementById('cp-mode-status') as HTMLElement | null
+// Region brush lock — when checked, the next pointerdown picks the
+// region under the press point and clips strokes (PaintSource or
+// solid) to that region's expanded mask. When unchecked, strokes
+// paint freely on the paint_raster layer with the line-art overlay
+// still on top, so users can scribble across the whole page.
+const cpRegionLockToggle = document.getElementById('cp-region-lock-toggle') as HTMLInputElement | null
 const coloringPageMode = (cpLoadBtn && cpSampleModeBtn && cpExitBtn && cpModeFile)
   ? wireColoringPageMode({
       engine, stage,
@@ -129,8 +135,26 @@ const coloringPageMode = (cpLoadBtn && cpSampleModeBtn && cpExitBtn && cpModeFil
       exitButton: cpExitBtn,
       fileInput: cpModeFile,
       statusEl: cpModeStatus,
+      // Default true when the toggle isn't present in the DOM so any
+      // host that strips this row keeps the original constrained
+      // behavior.
+      isRegionLockEnabled: () => cpRegionLockToggle ? !!cpRegionLockToggle.checked : true,
     })
   : null
+
+// Toggling the region-lock checkbox doesn't itself fire a pointerdown,
+// so the cached status text in `cp-mode-status` would otherwise stay
+// frozen on whatever the previous press left there. Reflect the
+// current lock state immediately so users get feedback without
+// pressing first.
+cpRegionLockToggle?.addEventListener('change', () => {
+  if (!coloringPageMode || !coloringPageMode.isActive()) return
+  if (cpModeStatus) {
+    cpModeStatus.textContent = cpRegionLockToggle.checked
+      ? 'Region brush lock on — tap a region to select it'
+      : 'Region brush lock off — painting freely'
+  }
+})
 
 /**
  * Resolve the constraint for the next stroke / fill. Coloring-page
