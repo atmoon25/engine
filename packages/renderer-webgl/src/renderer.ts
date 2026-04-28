@@ -454,8 +454,10 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       // Upload tile pixels directly into the active stroke surface so
       // presentScene's existing active-preview composite path picks
       // them up — no separate preview texture, no extra blit. The
-      // engine guarantees tiles are tile-grid aligned and carry the
-      // same colored bytes the finalize step will commit.
+      // engine guarantees tiles are tile-grid aligned, carry the
+      // same colored bytes the finalize step will commit, and follow
+      // the engine's y-up tile byte convention so we can hand them
+      // straight to texSubImage2D without flipping.
       active.ensure(snapshot.size)
       const tex = active.getTexture()
       const gl2 = gl
@@ -464,35 +466,26 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       for (const t of tiles) {
         const region = clampTileRegion(t.tileX, t.tileY, t.tileSize, tex.width, tex.height)
         if (!region) continue
-        // Active surface texture is laid out y-up to match the layer
-        // textures, so we flip rows the same way writeLayerTile does
-        // when uploading the engine's y-down tile bytes.
-        const srcRows = t.tileSize
-        const stride = t.tileSize * 4
-        const flipped = new Uint8Array(stride * srcRows)
-        for (let row = 0; row < srcRows; row++) {
-          const srcStart = row * stride
-          const dstStart = (srcRows - 1 - row) * stride
-          flipped.set(t.pixels.subarray(srcStart, srcStart + stride), dstStart)
-        }
         if (region.w === t.tileSize && region.h === t.tileSize && region.xOff === 0 && region.yOff === 0) {
-          gl2.texSubImage2D(gl2.TEXTURE_2D, 0, region.x, region.y, region.w, region.h, gl2.RGBA, gl2.UNSIGNED_BYTE, flipped)
+          gl2.texSubImage2D(
+            gl2.TEXTURE_2D, 0, region.x, region.y, region.w, region.h,
+            gl2.RGBA, gl2.UNSIGNED_BYTE, t.pixels,
+          )
           continue
         }
-        // Partial tile at the document edge — pull only the in-bounds rows.
+        // Partial tile at the document edge — copy only the in-bounds
+        // rows (yOff is the FBO-bottom offset, matching writeLayerTile).
+        const stride = region.w * 4
         const sub = new Uint8Array(region.w * region.h * 4)
-        const subStride = region.w * 4
-        // Source y-up region uses xOff for x, but yOff means rows from
-        // the bottom of the tile up — flipped buffer has its rows already
-        // mirrored, so we read top-down from `srcRowOffset =
-        // (tileSize - 1 - (yOff + h - 1))` and walk down.
-        const srcRowStart = (t.tileSize - (region.yOff + region.h))
         for (let row = 0; row < region.h; row++) {
-          const srcStart = ((srcRowStart + row) * t.tileSize + region.xOff) * 4
-          const dstStart = row * subStride
-          sub.set(flipped.subarray(srcStart, srcStart + subStride), dstStart)
+          const srcStart = ((region.yOff + row) * t.tileSize + region.xOff) * 4
+          const dstStart = row * stride
+          sub.set(t.pixels.subarray(srcStart, srcStart + stride), dstStart)
         }
-        gl2.texSubImage2D(gl2.TEXTURE_2D, 0, region.x, region.y, region.w, region.h, gl2.RGBA, gl2.UNSIGNED_BYTE, sub)
+        gl2.texSubImage2D(
+          gl2.TEXTURE_2D, 0, region.x, region.y, region.w, region.h,
+          gl2.RGBA, gl2.UNSIGNED_BYTE, sub,
+        )
       }
     },
 

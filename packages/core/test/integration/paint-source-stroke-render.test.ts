@@ -154,6 +154,47 @@ describe('PaintSource stroke preview / final parity', () => {
     expect(afterRedo).toEqual(afterFinalize)
   })
 
+  it('finalize commits pixels in the correct y position (no per-tile flip)', () => {
+    // Regression: an earlier impl emitted colored tiles in doc-y-down
+    // bytes while writeLayerTile expects y-up. The result was a per-tile
+    // vertical mirror — strokes drawn mid-document showed up flipped
+    // and wrapped to the top/bottom of the tile.
+    const { engine, renderer, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      paint: { kind: 'solid', color: { r: 0, g: 1, b: 0, a: 1 } },
+    }, beginEvent(50, 100, 0))
+    if (!r.ok) throw new Error('begin')
+    engine.appendInput(r.value.strokeId, moveEvent([{ x: 60, y: 100, t: 5 }]))
+    engine.finalizeStroke(r.value.strokeId, endEvent(60, 100, 6))
+    // Pull the touched tile (0,0) — covers doc y=0..127 and x=0..127.
+    // The stroke landed at doc y≈100, so the brush footprint sits in
+    // the bottom half of this tile in doc-space; in y-up tile bytes
+    // that's the **top** half of the buffer (rows 0..63 cover doc
+    // y=64..127). Conversely the top half of the tile in doc space
+    // (doc y=0..63) maps to the bottom half of the buffer (rows
+    // 64..127).
+    //
+    // We verify: bytes from the buffer half corresponding to doc
+    // y=0..63 are all-zero (no stroke up there); bytes from the half
+    // corresponding to doc y=64..127 contain green-dominant pixels.
+    const tile = renderer.readLayerTile(layerId, 0, 0, 128)
+    let bottomDocAlpha = 0  // doc y=0..63 → buffer rows 64..127
+    let topDocAlpha = 0      // doc y=64..127 → buffer rows 0..63
+    for (let r2 = 0; r2 < 128; r2++) {
+      const docY = 127 - r2
+      let rowAlpha = 0
+      for (let c = 0; c < 128; c++) {
+        const idx = (r2 * 128 + c) * 4
+        rowAlpha += tile[idx + 3] ?? 0
+      }
+      if (docY < 64) bottomDocAlpha += rowAlpha
+      else topDocAlpha += rowAlpha
+    }
+    expect(topDocAlpha).toBeGreaterThan(0)
+    expect(bottomDocAlpha).toBe(0)
+  })
+
   it('document-space sampling produces consistent gradient across two strokes', () => {
     const { engine, renderer, layerId } = makeEngine()
     const linear = {

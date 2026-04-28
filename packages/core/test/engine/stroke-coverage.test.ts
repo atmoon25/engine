@@ -31,7 +31,10 @@ describe('StrokeCoverageCache rasterizer', () => {
     cache.addStamps([stamp({ position: { x: 50, y: 50 }, size: 20 })])
     const tile = cache.getTile(0, 0)!
     expect(tile).not.toBeNull()
-    const idx = (x: number, y: number) => y * COVERAGE_TILE_SIZE + x
+    // Coverage tile bytes use the engine's y-up convention — row 0 of
+    // the buffer is the bottom row of the doc tile.
+    const idx = (x: number, y: number) =>
+      (COVERAGE_TILE_SIZE - 1 - y) * COVERAGE_TILE_SIZE + x
     // Center pixel is fully covered.
     expect(tile.alpha[idx(50, 50)]).toBeGreaterThan(200)
     // Pixels at the edge of the radius are smoothly falling off.
@@ -46,7 +49,10 @@ describe('StrokeCoverageCache rasterizer', () => {
     const s = stamp({ position: { x: 50, y: 50 }, size: 20 })
     soft.addStamps([s])
     hard.addStamps([s])
-    const idx = (x: number, y: number) => y * COVERAGE_TILE_SIZE + x
+    // Coverage tile bytes use the engine's y-up convention — row 0 of
+    // the buffer is the bottom row of the doc tile.
+    const idx = (x: number, y: number) =>
+      (COVERAGE_TILE_SIZE - 1 - y) * COVERAGE_TILE_SIZE + x
     // Hard stamps preserve full alpha further from the center than soft ones.
     const softAt55 = soft.getTile(0, 0)!.alpha[idx(55, 50)] ?? 0
     const hardAt55 = hard.getTile(0, 0)!.alpha[idx(55, 50)] ?? 0
@@ -60,7 +66,10 @@ describe('StrokeCoverageCache rasterizer', () => {
     fullOpacity.addStamps([stamp({ position: { x: 50, y: 50 }, size: 20, opacity: 1 })])
     halfOpacity.addStamps([stamp({ position: { x: 50, y: 50 }, size: 20, opacity: 1 })])
     halfStamp.addStamps([stamp({ position: { x: 50, y: 50 }, size: 20, opacity: 0.5 })])
-    const idx = (x: number, y: number) => y * COVERAGE_TILE_SIZE + x
+    // Coverage tile bytes use the engine's y-up convention — row 0 of
+    // the buffer is the bottom row of the doc tile.
+    const idx = (x: number, y: number) =>
+      (COVERAGE_TILE_SIZE - 1 - y) * COVERAGE_TILE_SIZE + x
     const center = (cache: StrokeCoverageCache) =>
       cache.getTile(0, 0)!.alpha[idx(50, 50)] ?? 0
     expect(center(fullOpacity)).toBeGreaterThan(center(halfOpacity))
@@ -72,7 +81,10 @@ describe('StrokeCoverageCache rasterizer', () => {
     const cache = new StrokeCoverageCache({ width: 256, height: 256 }, COVERAGE_TILE_SIZE, 1, 1)
     cache.addStamps([stamp({ position: { x: 50, y: 50 }, size: 20, aspect: 0.5 })])
     const tile = cache.getTile(0, 0)!
-    const idx = (x: number, y: number) => y * COVERAGE_TILE_SIZE + x
+    // Coverage tile bytes use the engine's y-up convention — row 0 of
+    // the buffer is the bottom row of the doc tile.
+    const idx = (x: number, y: number) =>
+      (COVERAGE_TILE_SIZE - 1 - y) * COVERAGE_TILE_SIZE + x
     // x extent is the original radius (~10px), y extent is doubled (~20px).
     // So a pixel at (50, 65) should be covered with low aspect, but (65, 50) should not.
     expect(tile.alpha[idx(50, 65)] ?? 0).toBeGreaterThan(0)
@@ -84,7 +96,10 @@ describe('StrokeCoverageCache rasterizer', () => {
     const rot90 = new StrokeCoverageCache({ width: 256, height: 256 }, COVERAGE_TILE_SIZE, 1, 1)
     noRot.addStamps([stamp({ position: { x: 50, y: 50 }, size: 20, aspect: 0.5, rotation: 0 })])
     rot90.addStamps([stamp({ position: { x: 50, y: 50 }, size: 20, aspect: 0.5, rotation: Math.PI / 2 })])
-    const idx = (x: number, y: number) => y * COVERAGE_TILE_SIZE + x
+    // Coverage tile bytes use the engine's y-up convention — row 0 of
+    // the buffer is the bottom row of the doc tile.
+    const idx = (x: number, y: number) =>
+      (COVERAGE_TILE_SIZE - 1 - y) * COVERAGE_TILE_SIZE + x
     // Rotating 90° swaps the long axis from y to x — pixel at (65, 50) now covered.
     expect(rot90.getTile(0, 0)!.alpha[idx(65, 50)] ?? 0).toBeGreaterThan(0)
     expect(noRot.getTile(0, 0)!.alpha[idx(65, 50)] ?? 0).toBe(0)

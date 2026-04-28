@@ -151,11 +151,15 @@ export const colorCoverageWithPaintSource = (
     const pixels = new Uint8Array(tileSize * tileSize * 4)
     const tileOriginX = tile.tileX * tileSize
     const tileOriginY = tile.tileY * tileSize
-    for (let ly = 0; ly < tileSize; ly++) {
-      const docY = tileOriginY + ly
+    // Output tiles follow the engine's y-up convention so they flow
+    // straight to writeLayerTile / previewPaintSourceStrokeTiles
+    // without an extra flip. Row r of the output buffer corresponds
+    // to doc y = tileOriginY + (tileSize - 1 - r).
+    for (let r = 0; r < tileSize; r++) {
+      const docY = tileOriginY + (tileSize - 1 - r)
       if (docY < 0 || docY >= documentSize.height) continue
       for (let lx = 0; lx < tileSize; lx++) {
-        const localIdx = ly * tileSize + lx
+        const localIdx = r * tileSize + lx
         const cov = tile.alpha[localIdx] ?? 0
         if (cov === 0) continue
         const docX = tileOriginX + lx
@@ -243,13 +247,16 @@ export const commitPaintSourceStrokeTiles = (
     const after = new Uint8Array(before.length)
     after.set(before)
     const tileSize = ct.tileSize
-    for (let ly = 0; ly < tileSize; ly++) {
-      const docY = ct.tileY * tileSize + ly
+    // Tiles use the engine's y-up byte convention — buffer row 0 is the
+    // doc tile's bottom row. Map the buffer row r back to doc y so the
+    // constraint check lines up against the doc-y-down constraint mask.
+    for (let r = 0; r < tileSize; r++) {
+      const docY = ct.tileY * tileSize + (tileSize - 1 - r)
       if (docY < 0 || docY >= documentSize.height) continue
       for (let lx = 0; lx < tileSize; lx++) {
         const docX = ct.tileX * tileSize + lx
         if (docX < 0 || docX >= documentSize.width) continue
-        const idx = (ly * tileSize + lx) * 4
+        const idx = (r * tileSize + lx) * 4
         const sa = ct.pixels[idx + 3] ?? 0
         if (sa === 0) continue
         // Constraint already applied during coloring, but keep a

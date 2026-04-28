@@ -35,9 +35,15 @@ import type { StampCommand } from '../../types/renderer.js'
 export const COVERAGE_TILE_SIZE = 128
 
 /**
- * Single coverage tile. `alpha[i]` is the brush coverage at pixel
- * `(tileX * tileSize + (i % tileSize), tileY * tileSize + Math.floor(i / tileSize))`,
+ * Single coverage tile. `alpha[i]` is the brush coverage at the doc
+ * pixel `(tileX * tileSize + (i % tileSize), tileY * tileSize + (tileSize - 1 - Math.floor(i / tileSize)))`,
  * scaled to [0, 255]. 0 means untouched; 255 means fully covered.
+ *
+ * Layout note: row 0 of the buffer is the **bottom** row of the doc
+ * tile (y-up / FBO order). This matches the engine-wide tile byte
+ * convention used by `readLayerTile` / `writeLayerTile` /
+ * `applyConstraintToTiles`, so tiles flow through the renderer
+ * without an extra y-flip.
  *
  * Pixels outside the document still occupy a tile slot (so the
  * coverage buffer matches the layer tile geometry exactly), but the
@@ -250,7 +256,9 @@ export class StrokeCoverageCache {
 
     for (let y = minY; y <= maxY; y++) {
       const ty = Math.floor(y / ts)
-      const localTileY = y - ty * ts
+      // Tile bytes follow the engine's y-up convention: row 0 is the
+      // bottom of the doc tile, matching readLayerTile / writeLayerTile.
+      const localTileY = ts - 1 - (y - ty * ts)
       // Pre-compute the y-portion of the rotated coordinate.
       const dyPx = y + 0.5 - cy
       for (let x = minX; x <= maxX; x++) {
