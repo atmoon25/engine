@@ -140,6 +140,14 @@ export type StrokeStampMetadata = {
   readonly opacity: number
   readonly cumulativeStrokeDistance: number
   readonly tangent: { readonly dx: number; readonly dy: number }
+  /**
+   * Per-stroke seed copied from {@link StampCommand.texStrokeSeed}.
+   * Same value for every stamp emitted by a single stroke; used by
+   * the per-stroke texture mapping path as a stable phase offset
+   * applied to the document-mapped UV so adjacent strokes land on
+   * different phases of the same canvas-fixed pattern.
+   */
+  readonly texStrokeSeed: number
 }
 
 const tileKey = (tileX: number, tileY: number): string => `${tileX}:${tileY}`
@@ -386,6 +394,7 @@ export class StrokeCoverageCache {
       opacity: stamp.opacity,
       cumulativeStrokeDistance: this.cumulativeDistance,
       tangent: { dx, dy },
+      texStrokeSeed: stamp.texStrokeSeed,
     }
     this.stampsList.push(meta)
     this.lastEmittedPosition = { x: stamp.position.x, y: stamp.position.y }
@@ -530,18 +539,23 @@ export class StrokeCoverageCache {
    *   - procedural textures (`grain` / `weave` / `dots`) use
    *     {@link PROCEDURAL_TEXTURE_NATURAL_PERIOD} (64 doc pixels).
    *
-   * Then per-mode behavior:
+   * Architecturally all three mappings act as if a single texture
+   * field were *precomputed across the document* and the brush
+   * stroke just sampled it as it draws — there is no stroke-direction
+   * UV transform on the hot path, only a constant offset:
    *
-   *   - `document` — UV in document/canvas pixel coordinates; the
-   *     same `(docX, docY)` always returns the same alpha. Texture
-   *     rotation pivots around the document origin so the pattern
-   *     stays anchored across strokes — the "scratch-off paper" feel.
-   *   - `per-stroke` — UV runs along the stroke axis (cumulative
-   *     path distance + projection along the stamp's tangent for U,
-   *     perpendicular for V). Visually the same period as `document`
-   *     but anchored to the stroke origin, so the pattern flows with
-   *     the stroke and resets phase per stroke begin.
-   *   - `per-stamp` — UV is stamp-local with one full texture
+   *   - `document`   — UV in raw document pixels. Same `(docX, docY)`
+   *     ⇒ same alpha, regardless of which stroke or stamp painted it.
+   *     Two overlapping strokes line up to the same canvas grid —
+   *     the "scratch-off paper" feel.
+   *   - `per-stroke` — same canvas-fixed UV as `document`, plus a
+   *     stable per-stroke phase offset derived from the stamp's
+   *     `texStrokeSeed` (identical for every stamp in a single
+   *     stroke). Each stroke sees a continuous canvas-anchored
+   *     pattern at the same scale as `document`, but adjacent
+   *     strokes land on different parts of the texture so they
+   *     don't visibly stack.
+   *   - `per-stamp`  — stamp-local UV with one full texture
    *     revolution per stamp footprint. Each dab re-anchors the
    *     pattern at its own center.
    *
@@ -562,24 +576,20 @@ export class StrokeCoverageCache {
       u = docX / period
       v = docY / period
     } else if (tex.mapping === 'per-stroke') {
-      // Project the pixel-from-stamp-center offset (already in stamp-
-      // local frame) back through the stamp's rotation to recover the
-      // doc-space delta, then onto the stroke tangent for U and the
-      // perpendicular for V. Add the stamp's cumulative path distance
-      // so the pattern progresses along the stroke. Period matches
-      // 'document' so the texture reads at the same visual scale —
-      // just anchored to the stroke origin instead of the canvas.
-      const cosS = Math.cos(stamp.rotation)
-      const sinS = Math.sin(stamp.rotation)
-      const dx = lx * cosS - ly * sinS
-      const dy = lx * sinS + ly * cosS
-      const tdx = stamp.tangent.dx
-      const tdy = stamp.tangent.dy
-      const pu = stamp.cumulativeStrokeDistance + (dx * tdx + dy * tdy)
-      const pv = -dx * tdy + dy * tdx
+      // Document-mapped UV plus a per-stroke phase offset. The seed
+      // is the same for every stamp in this stroke (set by the stamp
+      // generator at stroke begin), so the pattern flows continuously
+      // across all stamps and reads at the same visual scale as
+      // `document`. Phase factors are arbitrary primes scaled by
+      // `naturalPeriod` so a `[0,1)` seed maps to "less than one full
+      // pattern cycle" — different strokes land on visibly different
+      // phases without the offset dwarfing the pattern.
       const period = Math.max(1e-6, tex.scale * naturalPeriod)
-      u = pu / period
-      v = pv / period
+      const seed = Number.isFinite(stamp.texStrokeSeed) ? stamp.texStrokeSeed : 0
+      const phaseU = (seed * 7.13) * naturalPeriod
+      const phaseV = (seed * 3.77) * naturalPeriod
+      u = (docX + phaseU) / period
+      v = (docY + phaseV) / period
     } else {
       // per-stamp: stamp-local lx, ly. One full texture revolution
       // across the stamp footprint at scale=1 — the texture re-anchors

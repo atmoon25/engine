@@ -444,7 +444,16 @@ describe('brush texture mapping produces visually distinct outputs', () => {
   // the texture's natural width (or the procedural fallback), so the
   // three modes paint genuinely different alpha bytes for the same
   // stroke.
-  const buildOnce = (mapping: 'document' | 'per-stroke' | 'per-stamp'): Uint8Array => {
+  //
+  // `per-stroke` shares the canvas-fixed pattern with `document`
+  // shifted by a per-stroke phase derived from `stamp.texStrokeSeed`,
+  // so we run the per-stroke build with a non-zero seed to push it
+  // off-phase and observe the difference (a zero seed degenerates to
+  // `document` by design).
+  const buildOnce = (
+    mapping: 'document' | 'per-stroke' | 'per-stamp',
+    texStrokeSeed = 0,
+  ): Uint8Array => {
     // Use the procedural grain sampler — no asset, period falls back
     // to PROCEDURAL_TEXTURE_NATURAL_PERIOD. Tests stay deterministic
     // (grain is a closed-form hash).
@@ -459,10 +468,10 @@ describe('brush texture mapping produces visually distinct outputs', () => {
       null, 'document', { kind: 'none' }, coverage,
     )
     cache.addStamps([
-      stamp({ position: { x: 30, y: 50 }, size: 12 }),
-      stamp({ position: { x: 50, y: 50 }, size: 12 }),
-      stamp({ position: { x: 70, y: 50 }, size: 12 }),
-      stamp({ position: { x: 90, y: 50 }, size: 12 }),
+      stamp({ position: { x: 30, y: 50 }, size: 12, texStrokeSeed }),
+      stamp({ position: { x: 50, y: 50 }, size: 12, texStrokeSeed }),
+      stamp({ position: { x: 70, y: 50 }, size: 12, texStrokeSeed }),
+      stamp({ position: { x: 90, y: 50 }, size: 12, texStrokeSeed }),
     ])
     const tile = cache.getTile(0, 0)
     if (!tile) throw new Error('no tile')
@@ -479,7 +488,7 @@ describe('brush texture mapping produces visually distinct outputs', () => {
 
   it('document, per-stroke, per-stamp produce different bytes for the same stroke', () => {
     const docBytes = buildOnce('document')
-    const strokeBytes = buildOnce('per-stroke')
+    const strokeBytes = buildOnce('per-stroke', 0.42)
     const stampBytes = buildOnce('per-stamp')
 
     // Each pair must differ on a non-trivial number of pixels — if
@@ -489,5 +498,24 @@ describe('brush texture mapping produces visually distinct outputs', () => {
     expect(countDifferingPixels(docBytes, strokeBytes)).toBeGreaterThan(50)
     expect(countDifferingPixels(docBytes, stampBytes)).toBeGreaterThan(50)
     expect(countDifferingPixels(strokeBytes, stampBytes)).toBeGreaterThan(50)
+  })
+
+  it('per-stroke at seed=0 collapses to document (intentional baseline)', () => {
+    // Per-stroke is `document UV + per-stroke phase`. With a zero
+    // seed, the phase vanishes and per-stroke samples exactly the
+    // same texture cells as document — that's the contract that lets
+    // a stroke "land on" the canvas pattern when no per-stroke
+    // randomness is applied.
+    expect(buildOnce('per-stroke', 0)).toEqual(buildOnce('document'))
+  })
+
+  it('per-stroke shifts pattern by seed without changing structure', () => {
+    // Different seeds produce different bytes (different phase) but
+    // both are valid "same scratch-off pattern, different phase"
+    // samples — neither matches document at non-zero seed.
+    const seedA = buildOnce('per-stroke', 0.31)
+    const seedB = buildOnce('per-stroke', 0.74)
+    expect(countDifferingPixels(seedA, seedB)).toBeGreaterThan(50)
+    expect(countDifferingPixels(seedA, buildOnce('document'))).toBeGreaterThan(50)
   })
 })

@@ -252,10 +252,15 @@ stamp pose and stroke direction, so:
 This is the right mode for chalky / weave / paper-grain feels where
 the user expects strokes to align to the underlying canvas.
 
-`per-stroke` uses the same period and the same procedural / asset
-texture, but anchors the UV origin to the stroke's own start instead
-of the document origin — so the pattern flows along the stroke and
-resets phase per pen-down.
+`per-stroke` samples the *same canvas-fixed UV as `document`*, plus
+a stable per-stroke phase offset derived from the stamp's
+`texStrokeSeed` (identical for every stamp emitted by a single
+stroke). Each stroke sees a continuous canvas-anchored pattern at
+the same scale as `document`, but adjacent strokes land on different
+parts of the texture so they don't visibly stack. Architecturally
+this is the "precompute one texture field across the document and
+just blend it as you draw" model — no stroke-direction UV transform
+on the hot path, only a constant offset.
 
 `per-stamp` keeps its stamp-relative period (`tex.scale × stamp.size`
 — one full texture revolution per dab), since the whole point of
