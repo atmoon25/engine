@@ -378,6 +378,23 @@ export const scenario_bucketFillOutsideRegionBlocks = (): PaintSourceQAScenarioR
       ab.expect('fillAtPoint returns ok', result.ok)
     }
 
+    // Strict block check. The wiring already returned region-block,
+    // so the engine constraint is an all-zero mask and `fillAtPoint`
+    // must not commit any pixels — anywhere, not just outside the
+    // picked region. Both the engine's reported `changedPixelCount`
+    // AND a layer-wide scan for fill-color pixels are checked so a
+    // regression that flooded only the LEFT region from the divider
+    // seed still fails.
+    const engineChangedPixels = result?.ok ? result.value.changedPixelCount : -1
+    ab.expect(
+      'fillAtPoint reports zero changed pixels when wiring blocks the fill',
+      engineChangedPixels === 0,
+      engineChangedPixels !== 0
+        ? `engine changedPixelCount=${engineChangedPixels} — divider-seed fill should commit nothing`
+        : undefined,
+    )
+
+    let filledPixelsAnywhere = 0
     let bledIntoRight = 0
     forEachLayerTile(
       harness.renderer, harness.layerId, harness.docWidth, harness.docHeight, harness.tileSize,
@@ -393,21 +410,27 @@ export const scenario_bucketFillOutsideRegionBlocks = (): PaintSourceQAScenarioR
             const docX = tx * harness.tileSize + col
             const docY = ty * harness.tileSize + (harness.tileSize - 1 - row)
             if (docX < 0 || docY < 0 || docX >= fixture.width || docY >= fixture.height) continue
+            filledPixelsAnywhere++
             if ((fixture.rightMask[docY * fixture.width + docX] ?? 0) !== 0) bledIntoRight++
           }
         }
       },
     )
     ab.expect(
-      'fill does not flood the page when seed is on the line',
-      bledIntoRight === 0,
-      bledIntoRight > 0 ? `${bledIntoRight} pixel(s) bled into right region` : undefined,
+      'no fill-colored pixels anywhere on the layer (regression: filled-only-left would still fail this)',
+      filledPixelsAnywhere === 0,
+      filledPixelsAnywhere > 0
+        ? `${filledPixelsAnywhere} fill pixel(s) committed (${bledIntoRight} in right region) — divider-seed fill must be wholly blocked`
+        : undefined,
     )
     return {
       ...meta,
       passed: ab.allPassed(),
       assertions: ab.build(),
-      metrics: { outsideMaskPaintedPixels: bledIntoRight },
+      metrics: {
+        changedPixelCount: filledPixelsAnywhere,
+        outsideMaskPaintedPixels: bledIntoRight,
+      },
       thumbnail: buildLayerThumbnail(
         harness.renderer, harness.layerId, harness.docWidth, harness.docHeight, harness.tileSize,
       ),
