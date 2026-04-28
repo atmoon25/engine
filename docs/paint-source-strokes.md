@@ -268,16 +268,21 @@ space × brush texture also fixed to doc space) or used independently.
 
 #### Rolling is iceboxed for PaintSource strokes
 
-`rolling` is the renderer-side shader's stamp-rolling pattern (UV
-advances by stamp-distance traveled). The CPU coverage path doesn't
-have a deterministic match for it yet; silently approximating it as
-`document` or `per-stroke` would diverge from the visible brush
-behavior. The engine rejects with `unsupported_feature` and an error
-message that lists `document`, `per-stroke`, and `per-stamp` as
-working alternatives. Rolling stays in `BrushTextureMapping` so the
-existing renderer-side stamp path is unaffected for non-PaintSource
-strokes; it is iceboxed *for PaintSource strokes only* until a real
-CPU rolling sampler lands.
+`rolling` exists in `BrushTextureMapping` as a legacy mapping name
+from the renderer-side stamp shader. In practice the existing WebGL
+stamp shader's `rolling` enum *already* samples in document space
+(`v_docPos × scale / ROLLING_PITCH_PX`), which is exactly the
+"scratch-off / canvas-fixed" feel `'document'` describes. Both the
+renderer-side `textureMappingToInt` and the CPU coverage path treat
+`'document'` as the canonical name; renderer-side keeps `'rolling'`
+working as an alias so existing brushes don't break.
+
+PaintSource strokes still reject `'rolling'` with
+`unsupported_feature` to push callers toward the canonical
+`'document'` name (the error message lists `document`, `per-stroke`,
+and `per-stamp` as alternatives). The rejection is purely about
+naming/migration — the underlying shader behavior is identical to
+`'document'`.
 
 ### Supported asset payloads
 
