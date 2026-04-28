@@ -333,6 +333,26 @@ diagnosticsToggle?.addEventListener('change', () => {
   statusBar.setDiagnosticsEnabled(!!diagnosticsToggle.checked)
 })
 
+// Auto-tier toggle — when off, the perf manager stops downgrading on
+// slow frames and stops stripping textures/jitter from declared brushes
+// mid-session. Default OFF: a stylus stroke that hitches one frame
+// shouldn't silently turn the user's grain brush into a flat round
+// brush. Persisted in localStorage so the choice sticks across reloads.
+const AUTO_TIER_KEY = 'drawtopia.autoTier'
+const autoTierToggle = document.getElementById('toggle-auto-tier') as HTMLInputElement | null
+if (autoTierToggle) {
+  const stored = localStorage.getItem(AUTO_TIER_KEY)
+  // Default: false (auto-tier OFF, brush behavior locked).
+  const initial = stored === '1'
+  autoTierToggle.checked = initial
+  engine.getPerformanceManager().setAutoTier(initial)
+  autoTierToggle.addEventListener('change', () => {
+    const enabled = autoTierToggle.checked
+    engine.getPerformanceManager().setAutoTier(enabled)
+    localStorage.setItem(AUTO_TIER_KEY, enabled ? '1' : '0')
+  })
+}
+
 // Visual tests tab — isolated engine on its own canvas renders a grid of
 // variant strokes so every brush property can be eyeballed at once.
 const vtCanvas = document.getElementById('visual-tests-canvas') as HTMLCanvasElement | null
@@ -631,6 +651,20 @@ const adapter = createWebInputAdapter({
     // intentionally — this just makes that visible to the user.
     if (maskDemo.isActive() && info.code === 'blocked') {
       console.info('[mask-demo] stroke blocked: start point is outside the mask region')
+    }
+    // Brush feature rejections (e.g. PaintSource stroke + rolling
+    // texture mapping) — show in the status bar so the user doesn't
+    // see "I drew but nothing happened" with no explanation.
+    if (info.code === 'unsupported_feature') {
+      const isRolling = /rolling/.test(info.message)
+      const friendly = isRolling
+        ? 'Rolling brush texture is not supported for PaintSource strokes yet. Use Document, Per-stroke, or Per-stamp.'
+        : `Stroke unsupported: ${info.message}`
+      statusBar.showMessage(friendly)
+      console.warn('[stroke] unsupported_feature:', info.message)
+    } else if (info.code === 'missing_target') {
+      statusBar.showMessage(`Stroke blocked: ${info.message}`)
+      console.warn('[stroke] missing_target:', info.message)
     }
   },
 })

@@ -82,6 +82,17 @@ masked-source path does not support.
 
 Invalid values are rejected with `invalid_argument`.
 
+> **Don't confuse `paintSamplingSpace` with `texture.mapping`.**
+> `paintSamplingSpace` controls **color**: where the PaintSource is
+> sampled. `texture.mapping` controls **coverage**: where the brush
+> texture's alpha mask is sampled. They live in different layers of
+> the `BrushCoverageMask × PaintSource × Composite` model and can be
+> set independently. A common combination is
+> `paintSamplingSpace: 'document'` (color anchored to canvas) +
+> `texture.mapping: 'document'` (texture anchored to canvas) for a
+> chalky-paper feel where both color and grain stay aligned across
+> strokes.
+
 ## Sparse tile storage
 
 Coverage and colored preview are sparse. Allocation tracks the brush
@@ -136,23 +147,240 @@ strokes. There is no separate shader. There is no second compute path.
 * jitter / scatter (already baked into stamp positions)
 * raster constraints (`mask-inline`, `mask-ref`, `region-ref`,
   `inside`/`outside` mode)
+* **custom shape / tip alpha** via `shape.kind: 'custom'` +
+  `shape.assetRef` — see "Brush texture / custom tip alpha" below.
+* **brush texture / grain alpha** via `texture.kind` and
+  `texture.assetRef` — see "Brush texture / custom tip alpha" below.
 
-## Unsupported brush settings (explicit rejection)
+## Brush texture / custom tip alpha
 
-The CPU coverage rasterizer in v1 cannot honor every brush feature
-the existing stamp renderer supports. The engine rejects PaintSource
-strokes that combine `paint` with any of these — silently
-approximating them as a soft circle would defeat the whole point of
-"preview = final":
+PaintSource and brush texture are intentionally separate concerns.
+PaintSource controls **what color, gradient, pattern, or image
+appears**. Brush texture controls **coverage only** — roughness,
+holes, grain, weave, or custom tip alpha. A PaintSource stroke is:
+
+```
+BrushCoverageMask × PaintSource × Composite
+```
+
+The brush features that shape *where* and *how strongly* the brush
+touches the canvas (custom shape/tip alpha and brush texture alpha)
+fold into the per-pixel coverage byte before the PaintSource is
+sampled, so the same colored tile data flows to the preview API and
+the layer at finalize. Brush texture/tip alpha never recolors
+anything; PaintSource is the only color source.
+
+> Host applications may combine PaintSource and brush texture into
+> product-facing presets like "Chalky Rainbow", "Galaxy Sponge", or
+> "Crayon Stripes." The engine keeps the two concerns separate so
+> hosts can build either simple presets or fine-grained controls.
+
+The full coverage formula evaluated per pixel is:
+
+```
+coverage = geometricCoverage   // hardness × aspect × rotation
+         × shapeAlpha          // custom tip / shape mask, if any
+         × textureAlpha        // brush grain / texture, if any
+         × stampOpacity
+         × strokeOpacity
+sampledColor = sample(PaintSource, samplePoint)
+finalPreviewPixel = sampledColor × coverage
+```
+
+### Supported shape kinds
+
+| `shape.kind`   | CPU coverage source                            |
+| -------------- | ---------------------------------------------- |
+| `circle`       | analytic disk + hardness falloff               |
+| `soft-circle`  | analytic disk + hardness falloff               |
+| `ring`         | analytic disk + hardness falloff               |
+| `rectangle`    | analytic disk + hardness falloff               |
+| `custom`       | sampled from `shape.assetRef` registered as `kind: 'rgba'` |
+
+Custom shape sampling:
+
+* the shape asset's alpha channel is sampled in stamp-local UV
+  (after rotation/aspect), nearest-neighbor;
+* RGB channels are ignored — color always comes from the PaintSource;
+* out-of-range UV is clamped to the texture edge.
+
+### Supported texture kinds
+
+| `texture.kind` | CPU coverage source                                |
+| -------------- | -------------------------------------------------- |
+| `none`         | no texture                                         |
+| `grain`        | deterministic procedural lattice noise             |
+| `weave`        | deterministic procedural cosine cross-hatch        |
+| `dots`         | deterministic procedural radial disks              |
+| `custom`       | sampled from `texture.assetRef` registered as `kind: 'rgba'` |
+
+A procedural kind that *also* names a CPU-decodable `assetRef` uses
+the asset bytes (matching the renderer convention). RGB is ignored;
+only alpha modulates coverage.
+
+### Supported texture mappings
+
+| `texture.mapping` | CPU coverage UV                                    |
+| ----------------- | -------------------------------------------------- |
+| `document`        | doc-pixel-local — texture alpha is anchored to canvas coordinates; separate strokes line up to the same texture field ("scratch-off paper" feel) |
+| `per-stamp`       | stamp-local — pattern re-anchors on every dab      |
+| `per-stroke`      | stroke-local — U along tangent + cumulative path, V perpendicular; phase resets per stroke |
+| `rolling`         | **iceboxed** for PaintSource strokes — `unsupported_feature` |
+
+#### Period semantics (texture scale)
+
+All three CPU mappings share one period rule so `texture.scale = 1`
+maps "one texel per doc pixel" — i.e. the texture reads at its
+natural visual scale:
+
+* asset textures use `texture.alpha.width` (the asset's pixel
+  dimensions) as the natural period;
+* procedural textures (`grain` / `weave` / `dots`) use
+  `PROCEDURAL_TEXTURE_NATURAL_PERIOD = 64` doc pixels.
+
+`texture.scale` multiplies this period: `scale = 2` makes the
+pattern twice as large, `scale = 0.5` packs twice as many copies into
+the same span.
+
+> **Why this matters:** an earlier draft tied `per-stamp` and
+> `per-stroke` periods to `stamp.size`, which collapsed to per-pixel
+> noise on small brushes (a 6 px pencil with a 128 px texture saw
+> ~21 texels per doc pixel — visually indistinguishable from any
+> other mapping). With the natural-period rule, all three modes
+> preserve the texture's structure and read as visibly different
+> behaviors.
+
+#### Document mapping (scratch-off feel)
+
+`texture.mapping = 'document'` follows a "scratch-off" mental model:
+**a texture/alpha field is fixed to the document, and the brush
+reveals that fixed texture through its coverage.** Separate strokes
+line up to the same underlying texture field.
+
+Implementation note: this is a *semantic* model, not a physical
+buffer. v1 does **not** precompute a full-document texture buffer or
+cache. The engine samples lazily — for each stroke pixel:
+
+```
+textureAlpha = sampleBrushTexture(docX, docY, textureSettings)
+coverage = geometricCoverage × shapeAlpha × textureAlpha × opacity
+```
+
+UV is computed at sample time as `(docX, docY) / period` (no
+precompute, no allocation outside the touched coverage tiles). A
+future implementation may add an on-demand tile cache or GPU
+acceleration without changing visible behavior.
+
+This coordinate space is independent of stamp pose and stroke
+direction, so:
+
+* the same doc pixel always reads the same texture cell, no matter
+  which stroke or stamp painted it;
+* turning the brush, drawing in reverse, or starting a fresh stroke
+  do not move the texture pattern;
+* `texture.rotation` pivots the UV around the document origin so
+  rotation stays document-stable too.
+
+This is the right mode for chalky / weave / paper-grain feels where
+the user expects strokes to align to the underlying canvas.
+
+`per-stroke` samples the *same canvas-fixed UV as `document`*, plus
+a stable per-stroke phase offset derived from the stamp's
+`texStrokeSeed` (identical for every stamp emitted by a single
+stroke). Each stroke sees a continuous canvas-anchored pattern at
+the same scale as `document`, but adjacent strokes land on different
+parts of the texture so they don't visibly stack. Architecturally
+this is the "precompute one texture field across the document and
+just blend it as you draw" model — no stroke-direction UV transform
+on the hot path, only a constant offset.
+
+`per-stamp` keeps its stamp-relative period (`tex.scale × stamp.size`
+— one full texture revolution per dab), since the whole point of
+that mode is "the texture re-anchors on every dab."
+
+`'document'` brush texture mapping is *coverage-only* — completely
+independent of `paintSamplingSpace = 'document'`, which controls
+**color** sampling. They can be combined (PaintSource sampled in doc
+space × brush texture also fixed to doc space) or used independently.
+
+#### Rolling is iceboxed for PaintSource strokes
+
+`rolling` mapping is **future work** for PaintSource strokes. It is
+**not approximated** because rolling requires true
+stroke-distance / roller semantics and the v1 PaintSource stroke
+contract demands preview/final parity. PaintSource strokes reject
+`rolling` with `unsupported_feature` and an error message that lists
+`document`, `per-stroke`, and `per-stamp` as alternatives.
+
+The renderer-side stamp shader continues to honor `rolling` for
+non-PaintSource strokes (its existing enum 2 path samples in
+document space, which today happens to look the same as the
+PaintSource `'document'` mapping). When a future CPU rolling sampler
+lands with proper roller semantics, the PaintSource path can lift
+the rejection without reshuffling the existing renderer-side code.
+
+The demo's brush-settings panel labels Rolling as
+"`Rolling (PaintSource: unsupported)`"; if the user picks Rolling
+while PaintSource Stroke is on, `onStrokeRejected` surfaces a clear
+status-bar message rather than silently dropping the stroke.
+
+### Supported asset payloads
+
+The brush asset registry accepts three `BrushTextureSource` variants
+for GPU upload. The CPU coverage path can only read one of them:
+
+| Payload kind   | CPU coverage  | GPU renderer  |
+| -------------- | ------------- | ------------- |
+| `rgba`         | supported     | supported     |
+| `image-bitmap` | `unsupported_feature` | supported |
+| `image-data`   | `unsupported_feature` | supported |
+
+Hosts that need a textured/custom-tip PaintSource stroke must
+register the asset as `{ kind: 'rgba', width, height, pixels }`.
+Image bitmaps and ImageData are renderer-only — the core package has
+no DOM bindings to decode them deterministically.
+
+### Unsupported brush settings (explicit rejection)
+
+The engine rejects PaintSource strokes that combine `paint` with any
+of these — silently approximating them as a soft circle would defeat
+the "preview = final" contract:
 
 * `material.family !== 'none'` — watercolor / wet brushes (`unsupported_feature`)
-* `shape.kind === 'custom'` — custom shape masks (`unsupported_feature`)
-* `texture.kind !== 'none'` — brush texture (`unsupported_feature`)
 * `composite.stampBlendMode` other than `'normal'` (`unsupported_feature`)
+* `texture.mapping === 'rolling'` (`unsupported_feature`)
+* `shape.kind === 'custom'` without `assetRef` (`invalid_argument`)
+* `shape.kind === 'custom'` with `assetRef` not registered (`missing_target`)
+* `shape.kind === 'custom'` with `image-bitmap` / `image-data` payload (`unsupported_feature`)
+* `texture.kind === 'custom'` without `assetRef` (`invalid_argument`)
+* `texture.kind === 'custom'` with `assetRef` not registered (`missing_target`)
+* `texture.kind === 'custom'` with `image-bitmap` / `image-data` payload (`unsupported_feature`)
 
 These constraints apply *only* to PaintSource strokes. Solid-color
 strokes (no `paint`) continue to use the renderer-side stamp path
 with full feature support.
+
+## Brush-asset ownership and snapshot safety
+
+`engine.registerBrushAsset({ ref, kind, source })` is an **upsert**.
+Re-registering the same `ref` updates both the GPU side and the
+engine-side asset registry, so the CPU PaintSource coverage path
+never silently drifts away from the GPU upload.
+
+For RGBA pixel buffers (`source.kind === 'rgba'`) the engine takes a
+defensive copy at register time — host mutation of the original
+`Uint8Array` after the call does not change what later strokes
+sample.
+
+Each PaintSource stroke is a **snapshot** of the asset registry at
+`beginStroke`. `lockStrokeConfig` resolves `brush.shape.assetRef` /
+`brush.texture.assetRef` once and stores the resulting
+`ResolvedBrushCoverage` on the locked config. A re-register that
+happens mid-stroke does not change the active stroke; the next
+stroke gets the new bytes. Active strokes hold their resolved bytes
+by reference, and `AssetRegistry.fulfill` swaps in a new
+`Uint8Array` rather than mutating the existing one, so the prior
+reference stays intact for the duration of the in-flight stroke.
 
 ## Image-pattern lifecycle
 
@@ -174,8 +402,16 @@ without affecting the registry.
 | `color` + `paint`                        | `invalid_argument`    |
 | `paint` + `toolMode: 'erase'`            | `invalid_argument`    |
 | `paint` + watercolor / wet brush         | `unsupported_feature` |
-| `paint` + custom shape brush             | `unsupported_feature` |
-| `paint` + textured brush                 | `unsupported_feature` |
+| `paint` + custom shape (no `assetRef`)   | `invalid_argument`    |
+| `paint` + custom shape (asset missing)   | `missing_target`      |
+| `paint` + custom shape (image-bitmap)    | `unsupported_feature` |
+| `paint` + custom shape (rgba asset)      | accepted              |
+| `paint` + grain / weave / dots texture   | accepted (procedural) |
+| `paint` + custom texture (rgba asset)    | accepted              |
+| `paint` + texture mapping `document`     | accepted              |
+| `paint` + texture mapping `per-stroke`   | accepted              |
+| `paint` + texture mapping `per-stamp`    | accepted              |
+| `paint` + texture mapping `rolling`      | `unsupported_feature` |
 | `paint` + non-`normal` stampBlendMode    | `unsupported_feature` |
 | invalid `paintSamplingSpace`             | `invalid_argument`    |
 | `paintSamplingSpace` without `paint`     | `invalid_argument`    |
@@ -347,6 +583,8 @@ Never acceptable, by design:
 * Coverage rasterizer: `packages/core/src/engine/operations/stroke-coverage.ts`.
 * PaintSource sampling through coverage and tile-local finalize:
   `packages/core/src/engine/operations/paint-source-stroke.ts`.
+* Brush coverage asset resolution + procedural texture samplers:
+  `packages/core/src/engine/operations/brush-coverage-assets.ts`.
 * Renderer preview API: `DrawingRenderer.previewPaintSourceStrokeTiles`
   in `packages/core/src/types/renderer.ts`.
 * See also: `docs/fill-operations.md` for PaintSource fills, which

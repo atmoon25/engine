@@ -52,13 +52,25 @@ const textureKindToInt = (kind: BrushTextureKind | undefined, hasTexture: boolea
   return 0 // 'none' or custom-with-missing-asset
 }
 
-// Maps the declarative BrushTextureMapping to the shader's u_textureMapping
-// enum. Kept in sync with STAMP_FRAG: 0 per-stamp, 1 per-stroke, 2 rolling.
-const textureMappingToInt = (mapping: BrushTextureMapping | undefined): number => {
+// Maps the declarative BrushTextureMapping to the shader's
+// u_textureMapping enum. Kept in sync with STAMP_FRAG:
+//   0 per-stamp
+//   1 per-stroke
+//   2 rolling / document  (document is the canonical name for the
+//      shader's rolling-pitch path — UV is already sampled in document
+//      space, which is exactly the "scratch-off" feel. `'rolling'`
+//      stays as a legacy alias so existing brushes keep working.)
+//
+// Exported so the package's tests can lock the mapping table in
+// without instantiating a WebGL2 context.
+export const _textureMappingToIntForTest = (
+  mapping: BrushTextureMapping | undefined,
+): number => {
   if (mapping === 'per-stroke') return 1
-  if (mapping === 'rolling') return 2
+  if (mapping === 'rolling' || mapping === 'document') return 2
   return 0 // 'per-stamp' (default)
 }
+const textureMappingToInt = _textureMappingToIntForTest
 
 export type StampProgram = {
   draw: (stamps: readonly StampCommand[], options: StampDrawOptions) => void

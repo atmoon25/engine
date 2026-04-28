@@ -34,6 +34,11 @@ import {
   type ResolvedPaintSource,
 } from './paint-source.js'
 import { isPixelAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
+import {
+  emptyBrushCoverage, sampleAlphaSourceClamped, sampleAlphaSourceWrapped,
+  sampleProceduralTextureAlpha,
+  type ResolvedBrushCoverage, type ResolvedBrushTextureCoverage,
+} from './brush-coverage-assets.js'
 
 /**
  * Default coverage tile size. Matches the engine's history tile-delta
@@ -41,6 +46,16 @@ import { isPixelAllowedByConstraint } from '../../constraints/constraint-evaluat
  * extra resampling step.
  */
 export const COVERAGE_TILE_SIZE = 128
+
+/**
+ * Period in document pixels for procedural brush textures (`grain`,
+ * `weave`, `dots`) under `'document'` and `'per-stroke'` mapping at
+ * `texture.scale = 1`. Sized so the procedural pattern's natural
+ * structure (16-cell grain, full-cycle weave, dot lattice) reads at
+ * brush-stroke scale rather than collapsing to per-pixel noise. Asset
+ * textures use their own pixel width as the natural period instead.
+ */
+export const PROCEDURAL_TEXTURE_NATURAL_PERIOD = 64
 
 /**
  * Single coverage tile. `alpha[i]` is the brush coverage at the doc
@@ -116,6 +131,14 @@ export type StrokeStampMetadata = {
   readonly opacity: number
   readonly cumulativeStrokeDistance: number
   readonly tangent: { readonly dx: number; readonly dy: number }
+  /**
+   * Per-stroke seed copied from {@link StampCommand.texStrokeSeed}.
+   * Same value for every stamp emitted by a single stroke; used by
+   * the per-stroke texture mapping path as a stable phase offset
+   * applied to the document-mapped UV so adjacent strokes land on
+   * different phases of the same canvas-fixed pattern.
+   */
+  readonly texStrokeSeed: number
 }
 
 const tileKey = (tileX: number, tileY: number): string => `${tileX}:${tileY}`
@@ -200,6 +223,15 @@ export class StrokeCoverageCache {
     private readonly paint: ResolvedPaintSource | null = null,
     private readonly samplingSpace: PaintSourceStrokeSamplingSpace = 'document',
     private readonly constraint: ResolvedRasterConstraint = { kind: 'none' },
+    /**
+     * Resolved brush-asset coverage (custom shape/tip alpha, brush
+     * texture/grain alpha). Folded into the per-pixel coverage byte
+     * before the PaintSource is sampled, so a textured / custom-tip
+     * brush masks the source the same way preview and final see it.
+     * Defaults to the no-op bundle so existing analytic-only strokes
+     * keep their byte-stable behavior.
+     */
+    private readonly brushCoverage: ResolvedBrushCoverage = emptyBrushCoverage(),
   ) {}
 
   getTileSize(): number { return this.tileSize }
@@ -353,6 +385,7 @@ export class StrokeCoverageCache {
       opacity: stamp.opacity,
       cumulativeStrokeDistance: this.cumulativeDistance,
       tangent: { dx, dy },
+      texStrokeSeed: stamp.texStrokeSeed,
     }
     this.stampsList.push(meta)
     this.lastEmittedPosition = { x: stamp.position.x, y: stamp.position.y }
@@ -394,6 +427,14 @@ export class StrokeCoverageCache {
     const cx = stamp.position.x
     const cy = stamp.position.y
 
+    const shapeAlpha = this.brushCoverage.shapeAlpha
+    const tex = this.brushCoverage.texture
+
+    // Pre-compute texture rotation cos/sin so the sampler doesn't call
+    // Math.cos/sin per pixel. Identity when no rotation is set.
+    const texRotCos = tex && tex.rotation !== 0 ? Math.cos(tex.rotation) : 1
+    const texRotSin = tex && tex.rotation !== 0 ? Math.sin(tex.rotation) : 0
+
     for (let y = minY; y <= maxY; y++) {
       const ty = Math.floor(y / ts)
       // Tile bytes follow the engine's y-up convention: row 0 is the
@@ -414,7 +455,24 @@ export class StrokeCoverageCache {
         if (dist >= 1) continue
         const fall = hardnessFalloff(dist, this.hardness)
         if (fall <= 0) continue
-        const alpha = fall * stampAlpha255
+        let coverage = fall
+        if (shapeAlpha) {
+          // Stamp-local UV in [0,1]. nx/ny live in [-1, 1] inside the
+          // unit ellipse; map linearly to UV. Outside the ellipse is
+          // already gated by `dist >= 1` above.
+          const u = (nx + 1) * 0.5
+          const v = (ny + 1) * 0.5
+          coverage *= sampleAlphaSourceClamped(shapeAlpha, u, v)
+          if (coverage <= 0) continue
+        }
+        if (tex) {
+          coverage *= this.sampleTextureAlpha(
+            tex, texRotCos, texRotSin, lx, ly, meta,
+            x + 0.5, y + 0.5,
+          )
+          if (coverage <= 0) continue
+        }
+        const alpha = coverage * stampAlpha255
         if (alpha <= 0) continue
         const k = tileKey(tx, ty)
         let tile = this.tiles.get(k)
@@ -458,6 +516,100 @@ export class StrokeCoverageCache {
         }
       }
     }
+  }
+
+  /**
+   * Sample the brush texture's alpha at this pixel according to the
+   * texture's mapping mode. Returns `[0, 1]`.
+   *
+   * Period semantics — `tex.scale = 1` means "one texel per doc
+   * pixel" so the texture's natural visual structure is preserved:
+   *
+   *   - asset textures use `tex.alpha.width` (the asset's pixel
+   *     dimensions) as the natural period;
+   *   - procedural textures (`grain` / `weave` / `dots`) use
+   *     {@link PROCEDURAL_TEXTURE_NATURAL_PERIOD} (64 doc pixels).
+   *
+   * Architecturally all three mappings sample lazily — only pixels
+   * touched by the stroke compute a UV. There is no full-document
+   * texture buffer; the math here is a closed-form sample of the
+   * texture asset (or the procedural function) at a UV derived from
+   * the pixel's coordinates. No stroke-direction transform on the
+   * hot path; the only mode-dependent term is a constant offset:
+   *
+   *   - `document`   — UV in raw document pixels. Same `(docX, docY)`
+   *     ⇒ same alpha, regardless of which stroke or stamp painted it.
+   *     Two overlapping strokes line up to the same canvas grid —
+   *     the "scratch-off paper" feel.
+   *   - `per-stroke` — same canvas-fixed UV as `document`, plus a
+   *     stable per-stroke phase offset derived from the stamp's
+   *     `texStrokeSeed` (identical for every stamp in a single
+   *     stroke). Each stroke sees a continuous canvas-anchored
+   *     pattern at the same scale as `document`, but adjacent
+   *     strokes land on different parts of the texture so they
+   *     don't visibly stack.
+   *   - `per-stamp`  — stamp-local UV with one full texture
+   *     revolution per stamp footprint. Each dab re-anchors the
+   *     pattern at its own center.
+   *
+   * `'rolling'` is rejected at lock time so it never reaches here.
+   */
+  private sampleTextureAlpha(
+    tex: ResolvedBrushTextureCoverage,
+    texRotCos: number, texRotSin: number,
+    lx: number, ly: number,
+    stamp: StrokeStampMetadata,
+    docX: number, docY: number,
+  ): number {
+    const naturalPeriod = tex.alpha?.width ?? PROCEDURAL_TEXTURE_NATURAL_PERIOD
+    let u: number
+    let v: number
+    if (tex.mapping === 'document') {
+      const period = Math.max(1e-6, tex.scale * naturalPeriod)
+      u = docX / period
+      v = docY / period
+    } else if (tex.mapping === 'per-stroke') {
+      // Document-mapped UV plus a per-stroke phase offset. The seed
+      // is the same for every stamp in this stroke (set by the stamp
+      // generator at stroke begin), so the pattern flows continuously
+      // across all stamps and reads at the same visual scale as
+      // `document`. Phase factors are arbitrary primes scaled by
+      // `naturalPeriod` so a `[0,1)` seed maps to "less than one full
+      // pattern cycle" — different strokes land on visibly different
+      // phases without the offset dwarfing the pattern.
+      const period = Math.max(1e-6, tex.scale * naturalPeriod)
+      const seed = Number.isFinite(stamp.texStrokeSeed) ? stamp.texStrokeSeed : 0
+      const phaseU = (seed * 7.13) * naturalPeriod
+      const phaseV = (seed * 3.77) * naturalPeriod
+      u = (docX + phaseU) / period
+      v = (docY + phaseV) / period
+    } else {
+      // per-stamp: stamp-local lx, ly. One full texture revolution
+      // across the stamp footprint at scale=1 — the texture re-anchors
+      // on every dab. Shift by 0.5 so UV in [0, 1] spans the stamp
+      // without wrapping mid-dab.
+      const period = Math.max(1e-6, tex.scale * Math.max(1, stamp.size))
+      u = lx / period + 0.5
+      v = ly / period + 0.5
+    }
+    if (texRotSin !== 0) {
+      const ru = u * texRotCos + v * texRotSin
+      const rv = -u * texRotSin + v * texRotCos
+      u = ru
+      v = rv
+    }
+    let a: number
+    if (tex.alpha) {
+      a = sampleAlphaSourceWrapped(tex.alpha, u, v)
+    } else {
+      a = sampleProceduralTextureAlpha(tex.kind, u, v)
+    }
+    if (tex.opacity >= 1) return a
+    // Lerp toward 1 by (1 - opacity): a fully-opaque texture mask the
+    // coverage at `a`; a transparent-strength texture leaves coverage
+    // unchanged. Keeps the math closed-form on the hot path.
+    const inv = 1 - tex.opacity
+    return inv + tex.opacity * a
   }
 
   /**
@@ -533,5 +685,6 @@ export const createStrokeCoverageCacheFromConfig = (
     config.resolvedPaint ?? null,
     config.resolvedPaintSamplingSpace ?? 'document',
     config.resolvedConstraint,
+    config.resolvedBrushCoverage ?? emptyBrushCoverage(),
   )
 }

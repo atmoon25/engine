@@ -84,24 +84,29 @@ float hash12(vec2 p) {
 
 // Produces the pattern-space UV used by every texture kind. The caller
 // passes kindMult — how many pattern cycles fit across a reference stamp
-// width. Mapping modes:
-//   per-stamp  — uv = stamp-local (0..1) × scale × kindMult. Every stamp
-//                restarts the pattern at its local corner.
-//   per-stroke — same as per-stamp, offset by a per-stroke seed so
-//                different strokes land on different pattern phases but
-//                every stamp within one stroke stays aligned.
-//   rolling    — uv = docPos × scale × kindMult / ROLLING_PITCH_PX. The
-//                pattern is stationary on the canvas; stamps reveal a
-//                window onto it.
+// width. Mapping modes match the CPU PaintSource coverage path:
+//   per-stamp        — uv = stamp-local (0..1) × scale × kindMult. Every
+//                      stamp restarts the pattern at its local corner.
+//   per-stroke       — uv = (docPos + per-stroke phase) × scale × kindMult
+//                      / ROLLING_PITCH_PX. Each stroke samples the same
+//                      canvas-fixed pattern as document/rolling, just
+//                      offset by a stable per-stroke phase derived from
+//                      v_texStrokeSeed so adjacent strokes land on
+//                      different parts of the pattern.
+//   rolling/document — uv = docPos × scale × kindMult / ROLLING_PITCH_PX.
+//                      The pattern is stationary on the canvas; stamps
+//                      reveal a window onto it.
 vec2 patternUv(float kindMult) {
   float scale = max(u_textureScale, 0.01);
   if (u_textureMapping == 2) {
     return v_docPos * scale * kindMult / ROLLING_PITCH_PX;
   }
-  vec2 base = v_uv * 0.5 + 0.5;
   if (u_textureMapping == 1) {
-    base += vec2(fract(v_texStrokeSeed * 7.13), fract(v_texStrokeSeed * 3.77));
+    vec2 phase = vec2(fract(v_texStrokeSeed * 7.13),
+                      fract(v_texStrokeSeed * 3.77)) * ROLLING_PITCH_PX;
+    return (v_docPos + phase) * scale * kindMult / ROLLING_PITCH_PX;
   }
+  vec2 base = v_uv * 0.5 + 0.5;
   return base * scale * kindMult;
 }
 

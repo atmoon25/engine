@@ -6,6 +6,7 @@ import type { PerformanceTier } from '../performance/tier.js'
 import type { RasterConstraint, ResolvedRasterConstraint } from './constraint.js'
 import type { PaintSource } from './fill.js'
 import type { ResolvedPaintSource } from '../engine/operations/paint-source.js'
+import type { ResolvedBrushCoverage } from '../engine/operations/brush-coverage-assets.js'
 
 export type ToolMode = 'draw' | 'erase'
 
@@ -124,6 +125,16 @@ export type LockedStrokeConfig = {
    * is a normal solid-color stroke.
    */
   readonly resolvedPaintSamplingSpace?: PaintSourceStrokeSamplingSpace
+  /**
+   * Resolved brush-coverage asset bundle for PaintSource strokes.
+   * Populated when a PaintSource stroke uses a custom shape/tip mask
+   * or a brush texture/grain — the CPU rasterizer multiplies these
+   * alpha sources into the per-pixel coverage so preview and final
+   * see byte-identical pixels. `undefined` for normal solid-color
+   * strokes (which take the existing renderer-side stamp path) and
+   * for PaintSource strokes that ride a plain analytic brush.
+   */
+  readonly resolvedBrushCoverage?: ResolvedBrushCoverage
 }
 
 export type EngineDerivedStrokeState = {

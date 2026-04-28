@@ -154,4 +154,103 @@ describe('PaintSource stroke constraints', () => {
     }
     void makeMaskAllowingNothing  // keep export referenced for future tests
   })
+
+  it('document-mapped textured PaintSource stroke still respects constraint', () => {
+    // Document-mapped brush texture must still be clipped by the
+    // selected-region constraint — coverage is masked the same way
+    // regardless of which UV space the texture is sampled in.
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({ renderer })
+    engine.createDocument({
+      id: documentId('d-doc-tex'), name: 'D', size: { width: W, height: H },
+      background: 'transparent',
+    })
+    const docTexBrush: BrushDefinition = {
+      ...brush, id: 'doc-tex', name: 'doc-tex',
+      texture: { kind: 'grain', mapping: 'document' },
+    }
+    engine.registerBrush(docTexBrush)
+    const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
+    if (!lr.ok) throw new Error('setup')
+    const r = engine.beginStroke({
+      brushId: 'doc-tex', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw',
+      layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+      constraint: {
+        kind: 'mask-inline',
+        source: { kind: 'binary-mask', width: W, height: H, data: makeMaskAllowingLeftHalf() },
+      },
+    }, beginEvent(100, 100, 0))
+    if (!r.ok) throw new Error('begin')
+    engine.appendInput(r.value.strokeId, moveEvent([{ x: 150, y: 100, t: 10 }]))
+    engine.finalizeStroke(r.value.strokeId, endEvent(150, 100, 11))
+    const rightTile = renderer.readLayerTile(lr.value.layerId, 1, 0, 128)
+    let writtenInForbidden = 0
+    for (let ly = 0; ly < 128; ly++) {
+      for (let lx = 0; lx < 128; lx++) {
+        const docX = 128 + lx
+        if (docX >= W / 2) {
+          const idx = (ly * 128 + lx) * 4
+          if ((rightTile[idx + 3] ?? 0) !== 0) writtenInForbidden++
+        }
+      }
+    }
+    expect(writtenInForbidden).toBe(0)
+    const leftTile = renderer.readLayerTile(lr.value.layerId, 0, 0, 128)
+    let writtenInAllowed = 0
+    for (let i = 0; i < leftTile.length; i += 4) {
+      if ((leftTile[i + 3] ?? 0) !== 0) writtenInAllowed++
+    }
+    expect(writtenInAllowed).toBeGreaterThan(0)
+  })
+
+  it('textured PaintSource stroke still respects constraint', () => {
+    // Re-make the engine with an extra brush that uses a procedural
+    // grain texture. The selected-region constraint must still clip
+    // outside the mask even though the texture punches holes inside it.
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({ renderer })
+    engine.createDocument({
+      id: documentId('d-tex'), name: 'D', size: { width: W, height: H },
+      background: 'transparent',
+    })
+    const grainBrush: BrushDefinition = {
+      ...brush, id: 'grain', name: 'grain',
+      texture: { kind: 'grain', mapping: 'per-stamp' },
+    }
+    engine.registerBrush(grainBrush)
+    const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
+    if (!lr.ok) throw new Error('setup')
+    const r = engine.beginStroke({
+      brushId: 'grain', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw',
+      layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+      constraint: {
+        kind: 'mask-inline',
+        source: { kind: 'binary-mask', width: W, height: H, data: makeMaskAllowingLeftHalf() },
+      },
+    }, beginEvent(100, 100, 0))
+    if (!r.ok) throw new Error('begin')
+    engine.appendInput(r.value.strokeId, moveEvent([{ x: 150, y: 100, t: 10 }]))
+    engine.finalizeStroke(r.value.strokeId, endEvent(150, 100, 11))
+    const rightTile = renderer.readLayerTile(lr.value.layerId, 1, 0, 128)
+    let writtenInForbidden = 0
+    for (let ly = 0; ly < 128; ly++) {
+      for (let lx = 0; lx < 128; lx++) {
+        const docX = 128 + lx
+        if (docX >= W / 2) {
+          const idx = (ly * 128 + lx) * 4
+          if ((rightTile[idx + 3] ?? 0) !== 0) writtenInForbidden++
+        }
+      }
+    }
+    expect(writtenInForbidden).toBe(0)
+    // Some allowed pixels should still be painted.
+    const leftTile = renderer.readLayerTile(lr.value.layerId, 0, 0, 128)
+    let writtenInAllowed = 0
+    for (let i = 0; i < leftTile.length; i += 4) {
+      if ((leftTile[i + 3] ?? 0) !== 0) writtenInAllowed++
+    }
+    expect(writtenInAllowed).toBeGreaterThan(0)
+  })
 })

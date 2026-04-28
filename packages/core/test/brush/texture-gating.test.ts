@@ -34,6 +34,96 @@ describe('brush texture registration and tier gating', () => {
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
 
+  it('keeps brush.texture on PaintSource strokes even at low tier', () => {
+    // Regression: low-tier devices set features.allowTextures = false to
+    // skip the GPU brush-texture upload on the renderer-side stamp
+    // path. PaintSource strokes don't use that upload (their texture
+    // coverage runs on the CPU coverage rasterizer), so silently
+    // dropping `brush.texture` here turned a textured/scratch-off
+    // PaintSource brush into a flat round one mid-session — exactly
+    // the "preview = final" violation the rest of the path is built
+    // to prevent. The fix gates texture stripping on
+    // !isPaintSourceStroke.
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({
+      renderer,
+      performance: { forcedTier: 'low' },
+    })
+    engine.createDocument({
+      id: documentId('d-tex-low'), name: 'D', size: { width: 200, height: 200 },
+      background: 'transparent',
+    })
+    engine.registerBrush(texturedBrush)
+    engine.registerBrushAsset({
+      ref: 'grain-1', kind: 'texture',
+      source: { kind: 'rgba', width: 4, height: 4, pixels: new Uint8Array(4 * 4 * 4).fill(255) },
+    })
+    const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke(
+      {
+        brushId: 'tex',
+        color: { r: 0, g: 0, b: 0, a: 0 },
+        toolMode: 'draw',
+        layerId: lr.value.layerId,
+        paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+      },
+      beginEvent(50, 50, 0),
+    )
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    // Locked config preserved the texture — the rasterizer will sample
+    // it even though the GPU tier flag would have stripped it for the
+    // renderer-side path.
+    const log = renderer.getActiveConfigLog()
+    const cfg = log[log.length - 1]?.config
+    expect(cfg).toBeDefined()
+    if (!cfg) return
+    expect(cfg.brush.texture?.kind).toBe('custom')
+    expect(cfg.brush.texture?.mapping).toBe('per-stamp')
+    engine.cancelStroke(begin.value.strokeId)
+  })
+
+  it('still strips brush.texture from non-PaintSource strokes at low tier', () => {
+    // Counterpart: the renderer-side stamp path keeps its existing
+    // tier protection. A solid-color stroke at low tier must lock
+    // without `brush.texture` so the GPU shader doesn't pay the
+    // upload cost on a low-end device.
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({
+      renderer,
+      performance: { forcedTier: 'low' },
+    })
+    engine.createDocument({
+      id: documentId('d-tex-low-solid'), name: 'D', size: { width: 200, height: 200 },
+      background: 'transparent',
+    })
+    engine.registerBrush(texturedBrush)
+    engine.registerBrushAsset({
+      ref: 'grain-1', kind: 'texture',
+      source: { kind: 'rgba', width: 4, height: 4, pixels: new Uint8Array(4 * 4 * 4).fill(255) },
+    })
+    const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke(
+      {
+        brushId: 'tex',
+        color: { r: 1, g: 0, b: 0, a: 1 },
+        toolMode: 'draw',
+        layerId: lr.value.layerId,
+      },
+      beginEvent(50, 50, 0),
+    )
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    const log = renderer.getActiveConfigLog()
+    const cfg = log[log.length - 1]?.config
+    expect(cfg).toBeDefined()
+    if (!cfg) return
+    expect(cfg.brush.texture).toBeUndefined()
+    engine.cancelStroke(begin.value.strokeId)
+  })
+
   it('passes textured brushes through to the locked config on high tier', () => {
     const renderer = new MockRenderer()
     const engine = createDrawingEngine({

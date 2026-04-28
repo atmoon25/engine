@@ -23,6 +23,7 @@ export type PaintSourceQACategory =
   | 'selected-region'
   | 'bucket-fill'
   | 'cancel'
+  | 'brush-assets'
 
 export type PaintSourceQAAssertionResult = {
   readonly name: string

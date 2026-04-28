@@ -201,7 +201,45 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
   })
 
   // Unified brush-asset registration: routes to the GPU store for immediate
-  // use AND the AssetRegistry so export/import round-trips the asset.
+  // use AND the AssetRegistry so:
+  //   * the CPU PaintSource coverage path (which reads asset bytes via
+  //     `resolveBrushCoverage` -> `lookupAssetData`) sees the same
+  //     payload the renderer sees;
+  //   * export/import round-trips the asset.
+  //
+  // Re-registering the same `ref` is an UPSERT — both the GPU side and the
+  // engine-side registry receive the new bytes. Earlier, only the GPU
+  // saw the new payload while the engine registry kept the original
+  // record, which silently drifted CPU PaintSource coverage out of sync
+  // with what the user just uploaded.
+  //
+  // The registry stores an engine-owned defensive copy of the RGBA pixel
+  // buffer so a host that mutates its original `Uint8Array` after the
+  // call does not retroactively change what later strokes sample. Active
+  // strokes hold their resolved bytes by reference at `beginStroke`, and
+  // `fulfill` swaps in a NEW Uint8Array on re-register, so the prior
+  // reference held by an in-flight stroke stays intact (snapshot
+  // semantics — see `lockStrokeConfig` / `resolveBrushCoverage`).
+  const cloneBrushTextureSource = (
+    source: import('../types/renderer.js').BrushTextureSource,
+  ): import('../types/renderer.js').BrushTextureSource => {
+    if (source.kind === 'rgba') {
+      return {
+        kind: 'rgba',
+        width: source.width,
+        height: source.height,
+        // Defensive copy so the engine owns the bytes the CPU coverage
+        // path samples. Host mutation of the original buffer does not
+        // reach the registry.
+        pixels: new Uint8Array(source.pixels),
+      }
+    }
+    // image-bitmap / image-data are GPU-only; the CPU coverage path
+    // rejects them with `unsupported_feature` and never reads their
+    // contents, so a defensive copy is unnecessary.
+    return source
+  }
+
   const registerBrushAssetImpl = (input: {
     readonly ref: string
     readonly kind: 'shape' | 'texture'
@@ -213,16 +251,17 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     if (input.kind !== 'shape' && input.kind !== 'texture') {
       return err('invalid_argument', `brush-asset kind must be 'shape' or 'texture'`)
     }
-    renderer.registerBrushTexture(input.ref, input.source)
-    // Best-effort AssetRegistry entry. If the id is already present (re-upload
-    // of the same ref), skip the re-register — the GPU upload above replaced
-    // the payload; the registry record stays as-is.
-    if (!assets.has(input.ref)) {
+    const owned = cloneBrushTextureSource(input.source)
+    renderer.registerBrushTexture(input.ref, owned)
+    if (assets.has(input.ref)) {
+      const upd = assets.fulfill(input.ref, owned)
+      if (!upd.ok) return upd
+    } else {
       const reg = assets.register({
         id: input.ref,
         kind: input.kind,
         source: 'embedded',
-        data: input.source,
+        data: owned,
       })
       if (!reg.ok) return reg
     }
@@ -273,6 +312,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     maskAssets,
     regionMaps,
     paintImages,
+    assets,
     emitChanged, emitFinalized, emitDebug,
     scheduleRender: () => scheduler.request(),
     stateMachine, modules, buildModuleContext,

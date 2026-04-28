@@ -45,6 +45,19 @@ export type PerformanceManager = {
   isDegraded(): boolean
   getDegradationState(): DegradationState
   setTier(tier: PerformanceTier): void
+  /**
+   * Toggle automatic tier-downgrade and slow-frame degradation. When
+   * `false`, `recordFrameTime` ignores incoming deltas (so a hitchy
+   * stroke can't strip textures or jitter mid-session) and any current
+   * degraded state is cleared. Re-enabling resumes the auto pipeline
+   * and re-evaluates degradation on subsequent frames. Useful for
+   * debugging / authoring sessions where the user wants the
+   * declared brush behavior to remain stable regardless of frame
+   * timing.
+   */
+  setAutoTier(enabled: boolean): void
+  /** Read the current auto-tier flag. Defaults to `true`. */
+  isAutoTier(): boolean
   setGPUInfo(gpu: RendererGPUInfo): void
   recordFrameTime(deltaMs: number): void
   subscribe(listener: PerformanceManagerListener): () => void
@@ -137,6 +150,7 @@ export const createPerformanceManager = (
   let degraded = false
   let fastStreak = 0
   let lastAverage = 0
+  let autoTier = true
 
   const recomputeFeatures = (): void => {
     baseFeatures = applyMemoryClamping(featuresForTier(tier), signals.deviceMemoryGB)
@@ -176,6 +190,21 @@ export const createPerformanceManager = (
     setTier(next: PerformanceTier) {
       applyTier(next)
     },
+    setAutoTier(enabled: boolean) {
+      autoTier = enabled
+      if (!enabled) {
+        // Reset the rolling frame stats so re-enabling later doesn't
+        // immediately replay an old slow window. Clear any current
+        // degraded state too — that's the explicit user intent.
+        frames.length = 0
+        frameCursor = 0
+        framesSeen = 0
+        fastStreak = 0
+        lastAverage = 0
+        if (degraded) setDegraded(false)
+      }
+    },
+    isAutoTier: () => autoTier,
     setGPUInfo(gpu: RendererGPUInfo) {
       if (forced) return
       signals.gpu = gpu
@@ -183,6 +212,10 @@ export const createPerformanceManager = (
     },
     recordFrameTime(deltaMs: number) {
       if (!Number.isFinite(deltaMs) || deltaMs <= 0) return
+      // Auto-tier disabled: don't update degradation, don't sample
+      // frame stats, don't downgrade. The current tier and feature set
+      // stay exactly where the host put them.
+      if (!autoTier) return
       // Degradation tracks the most recent frame independently so emergencies
       // can trigger before the tier downgrade cooldown would allow a change.
       if (deltaMs >= degradationThreshold) {

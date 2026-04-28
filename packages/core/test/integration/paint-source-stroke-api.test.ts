@@ -119,7 +119,11 @@ describe('PaintSource stroke API validation', () => {
     if (!r.ok) expect(r.error.code).toBe('unsupported_feature')
   })
 
-  it('paint + custom shape brush rejects unsupported_feature', () => {
+  it('paint + custom shape brush with missing asset rejects missing_target', () => {
+    // 'cs' has shape.kind === 'custom' with assetRef = 'noop' which is
+    // not registered. Custom shape is now SUPPORTED in principle, but
+    // an unresolved assetRef must surface as missing_target so the
+    // host can register the asset and retry.
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'cs',
@@ -129,11 +133,14 @@ describe('PaintSource stroke API validation', () => {
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
     }, beginEvent(10, 10, 0))
     expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.error.code).toBe('unsupported_feature')
+    if (!r.ok) expect(r.error.code).toBe('missing_target')
   })
 
-  it('paint + textured brush rejects unsupported_feature', () => {
-    const { engine, layerId } = makeEngine()
+  it('paint + procedural grain texture brush is now supported', () => {
+    // 'tx' uses texture.kind === 'grain', mapping 'per-stroke' — both
+    // supported by the CPU coverage rasterizer. The stroke must accept
+    // and the renderer must see a preview-tile push.
+    const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'tx',
       color: { r: 0, g: 0, b: 0, a: 0 },
@@ -141,8 +148,11 @@ describe('PaintSource stroke API validation', () => {
       layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
     }, beginEvent(10, 10, 0))
-    expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.error.code).toBe('unsupported_feature')
+    expect(r.ok).toBe(true)
+    const previewCalls = renderer.calls.filter(
+      c => c.startsWith('previewPaintSourceStrokeTiles:'),
+    )
+    expect(previewCalls.length).toBeGreaterThan(0)
   })
 
   it('invalid paintSamplingSpace rejects invalid_argument', () => {

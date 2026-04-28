@@ -9,6 +9,14 @@ export type StatusBarHandles = {
   setDiagnosticsEnabled: (enabled: boolean) => void
   setBubbleCount: (count: number) => void
   setBubblesVisible: (visible: boolean) => void
+  /**
+   * Show a transient status message, auto-clearing after `timeoutMs`
+   * (default 6000 ms). Used to surface stroke/fill rejections to the
+   * user instead of dropping them silently. Pass `0` to keep the
+   * message visible until the next call. Calling with an empty string
+   * hides the message immediately.
+   */
+  showMessage: (message: string, timeoutMs?: number) => void
   dispose: () => void
 }
 
@@ -24,9 +32,19 @@ export const wireStatusBar = (deps: { engine: DrawingEngine }): StatusBarHandles
   const latencyEl = byId('status-latency')
   const fxWrap = byId('status-fx')
   const fxCountEl = byId('status-fx-count')
+  const messageWrap = byId('status-message-wrap')
+  const messageEl = byId('status-message')
 
   let diagnosticsOn = false
   let raf: number | null = null
+  let messageTimeout: ReturnType<typeof setTimeout> | null = null
+
+  const clearMessageTimer = (): void => {
+    if (messageTimeout !== null) {
+      clearTimeout(messageTimeout)
+      messageTimeout = null
+    }
+  }
 
   const refreshTier = (): void => {
     const perf = engine.getPerformanceManager()
@@ -86,7 +104,25 @@ export const wireStatusBar = (deps: { engine: DrawingEngine }): StatusBarHandles
     setBubblesVisible: visible => {
       fxWrap.style.display = visible ? 'inline-flex' : 'none'
     },
+    showMessage: (message, timeoutMs = 6000) => {
+      clearMessageTimer()
+      if (!message) {
+        messageWrap.style.display = 'none'
+        messageEl.textContent = ''
+        return
+      }
+      messageEl.textContent = message
+      messageWrap.style.display = 'inline-flex'
+      if (timeoutMs > 0) {
+        messageTimeout = setTimeout(() => {
+          messageWrap.style.display = 'none'
+          messageEl.textContent = ''
+          messageTimeout = null
+        }, timeoutMs)
+      }
+    },
     dispose: () => {
+      clearMessageTimer()
       if (raf !== null) cancelAnimationFrame(raf)
       offDoc()
       offVp()

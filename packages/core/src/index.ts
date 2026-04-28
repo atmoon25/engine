@@ -33,7 +33,9 @@ export type {
   PaintSourceStrokeSamplingSpace,
 } from './types/stroke.js'
 export {
-  StrokeCoverageCache, COVERAGE_TILE_SIZE, createStrokeCoverageCacheFromConfig,
+  StrokeCoverageCache, COVERAGE_TILE_SIZE,
+  PROCEDURAL_TEXTURE_NATURAL_PERIOD,
+  createStrokeCoverageCacheFromConfig,
 } from './engine/operations/stroke-coverage.js'
 export type {
   StrokeCoverageTile, StrokeStampMetadata,
@@ -44,6 +46,14 @@ export {
 export type {
   ColoredStrokeTile, ColorCoverageWithPaintSourceInput,
 } from './engine/operations/paint-source-stroke.js'
+export {
+  decodeBrushTextureSource, resolveBrushCoverage,
+  emptyBrushCoverage, sampleAlphaSourceClamped, sampleAlphaSourceWrapped,
+  sampleProceduralTextureAlpha, isSupportedTextureMapping,
+} from './engine/operations/brush-coverage-assets.js'
+export type {
+  BrushCoverageAlphaSource, ResolvedBrushCoverage, ResolvedBrushTextureCoverage,
+} from './engine/operations/brush-coverage-assets.js'
 export type {
   Layer, LayerKind, PaintRasterLayer, MaterialRasterLayer, GroupLayer,
   LiveFxLayer, BlendMode, LayerCommonProps, MaterialFamily,

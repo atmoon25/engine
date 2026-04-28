@@ -16,7 +16,7 @@ WebGL, no canvas), so:
 
 ## What it covers
 
-The harness is split into six categories. Every category has at least
+The harness is split into seven categories. Every category has at least
 one scenario; many have several. Each scenario produces:
 
 * a list of pass/fail assertions
@@ -33,6 +33,7 @@ one scenario; many have several. Each scenario produces:
 | `selected-region` | `coloring-page-rainbow-region-brush`, `coloring-page-image-region-brush`, `coloring-page-region-boundary-cross` |
 | `bucket-fill`     | `bucket-fill-region-lock-on`, `bucket-fill-region-lock-off`, `bucket-fill-outside-region-blocks` |
 | `cancel`          | `paint-source-stroke-cancel`, `region-brush-cancel`                    |
+| `brush-assets`    | `textured-rainbow-stroke`, `custom-tip-solid-stroke`, `custom-tip-image-texture-stroke`, `textured-region-brush`, `document-texture-rainbow-stroke`, `document-texture-two-stroke-alignment`, `document-texture-region-brush`, `rolling-texture-rejected` |
 
 The full list comes from `listScenarios()` (or look at
 `apps/demo/src/qa/paint-source-scenarios.ts`).
@@ -112,6 +113,30 @@ through this list manually after a refactor of the PaintSource path:
    disappears and nothing commits.
 8. **Undo / redo** — round-trips one stroke, then a second stroke,
    without crashing. The committed pixels are byte-stable.
+9. **Textured / custom-tip stroke** — pick a brush with `texture.kind`
+   = `grain`/`weave`/`dots` or `shape.kind` = `custom`. Draw with
+   PaintSource Stroke ON and a non-solid PaintSource (Rainbow / Image
+   Texture). Confirm the texture/tip alpha shapes the stroke (grainy
+   holes, custom outline) while the PaintSource still supplies the
+   color. No pen-up pop. Then turn on **Brush only inside selected
+   region** and brush across a region boundary — paint stays inside
+   the region even with the texture.
+10. **Document brush texture (scratch-off feel)** — pick a brush
+    with a texture (e.g. `weave` or `Custom (demo-noise)`) and set
+    its mapping to **Document (scratch-off)** in the brush settings
+    panel. Turn PaintSource Stroke ON. Paint two separate strokes
+    that overlap, then a third stroke far from them. Confirm the
+    grain/weave pattern lines up across all three strokes (same
+    canvas pixel ⇒ same texture cell). Switch the mapping to
+    **Per-stroke** and confirm the pattern phase resets at each
+    pen-down — strokes no longer share the same texture grid.
+11. **Rolling rejection** — switch the texture mapping to **Rolling
+    (PaintSource: unsupported)** while PaintSource Stroke is ON.
+    Click to start a stroke. Confirm the status bar surfaces
+    "Rolling brush texture is not supported for PaintSource strokes
+    yet. Use Document, Per-stroke, or Per-stamp." rather than
+    silently dropping the stroke. With PaintSource Stroke OFF, the
+    rolling renderer-side path keeps working unchanged.
 
 ## How the bucket lock-off regression is caught
 
@@ -167,7 +192,16 @@ flood the whole page. The harness guards against this in two layers:
   document sampling but not enough to nail down the exact pattern of
   any given mode.
 * Wet / watercolor strokes are deliberately out of scope.
-* Brush textures and custom shape masks are deliberately out of scope.
+* Brush texture / custom shape coverage is exercised through the
+  `brush-assets` category — `textured-rainbow-stroke` (procedural
+  grain), `custom-tip-solid-stroke` (custom shape mask),
+  `custom-tip-image-texture-stroke` (custom shape × image-pattern
+  paint, preview/final parity), and `textured-region-brush` (texture
+  inside a selected-region constraint, undo/redo stable). Test-only
+  brushes (`qa-custom-tip-brush`, `qa-grain-brush`,
+  `qa-custom-tex-brush`) and assets (`qa-left-half-tip`,
+  `qa-checker-tex`) are registered ad-hoc per scenario; they don't
+  appear in the demo's user-visible brush list.
 * The harness does not screenshot-diff. Adding a screenshot diff
   pipeline is possible (Playwright already runs in
   `scripts/capture-visual-tests.mts`) but not done here.

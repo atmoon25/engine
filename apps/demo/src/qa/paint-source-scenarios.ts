@@ -40,6 +40,16 @@ import {
 import {
   scenario_paintSourceStrokeCancel, scenario_regionBrushCancel,
 } from './scenarios/paint-source-cancel.js'
+import {
+  scenario_customTipImageTextureStroke, scenario_customTipSolidStroke,
+  scenario_texturedRainbowStroke, scenario_texturedRegionBrush,
+} from './scenarios/paint-source-brush-assets.js'
+import {
+  scenario_documentTextureRainbowStroke,
+  scenario_documentTextureRegionBrush,
+  scenario_documentTextureTwoStrokeAlignment,
+  scenario_rollingTextureRejected,
+} from './scenarios/paint-source-document-texture.js'
 
 export type PaintSourceQAScenarioFn = () => PaintSourceQAScenarioResult
 
@@ -192,6 +202,63 @@ const REGISTRY: readonly RegistryEntry[] = [
     category: 'cancel',
     description: 'Begin a constrained PaintSource stroke (left-region mask), cancel — no preview tiles remain.',
     run: scenario_regionBrushCancel,
+  },
+  // 7. Brush asset coverage (textured / custom-tip strokes)
+  {
+    id: 'textured-rainbow-stroke',
+    name: 'Textured rainbow stroke (grain)',
+    category: 'brush-assets',
+    description: 'Procedural grain texture punches transparent holes through a rainbow PaintSource stroke.',
+    run: scenario_texturedRainbowStroke,
+  },
+  {
+    id: 'custom-tip-solid-stroke',
+    name: 'Custom tip + solid red stroke',
+    category: 'brush-assets',
+    description: 'Custom tip alpha (left-half mask) leaves only the masked half painted; no fringe on the masked half.',
+    run: scenario_customTipSolidStroke,
+  },
+  {
+    id: 'custom-tip-image-texture-stroke',
+    name: 'Custom tip + image texture stroke',
+    category: 'brush-assets',
+    description: 'Custom tip combined with an image-pattern PaintSource. Preview matches final commit byte-for-byte.',
+    run: scenario_customTipImageTextureStroke,
+  },
+  {
+    id: 'textured-region-brush',
+    name: 'Textured region brush',
+    category: 'brush-assets',
+    description: 'Procedural grain texture inside a selected-region constraint. No paint outside the region; undo/redo stable.',
+    run: scenario_texturedRegionBrush,
+  },
+  {
+    id: 'document-texture-rainbow-stroke',
+    name: 'Document texture + rainbow stroke',
+    category: 'brush-assets',
+    description: 'Document-mapped brush texture punches transparent holes through a rainbow PaintSource stroke; preview matches final.',
+    run: scenario_documentTextureRainbowStroke,
+  },
+  {
+    id: 'document-texture-two-stroke-alignment',
+    name: 'Document texture: two-stroke alignment',
+    category: 'brush-assets',
+    description: 'Two separate document-mapped strokes line up to the same canvas texture field — pixels the first stroke left holed stay holed under the second stroke.',
+    run: scenario_documentTextureTwoStrokeAlignment,
+  },
+  {
+    id: 'document-texture-region-brush',
+    name: 'Document texture + region brush',
+    category: 'brush-assets',
+    description: 'Document-mapped texture inside a selected-region constraint. Texture visible inside region; nothing painted outside.',
+    run: scenario_documentTextureRegionBrush,
+  },
+  {
+    id: 'rolling-texture-rejected',
+    name: 'Rolling texture mapping is rejected',
+    category: 'brush-assets',
+    description: 'PaintSource stroke with rolling brush texture mapping returns unsupported_feature; error message lists the supported alternatives.',
+    run: scenario_rollingTextureRejected,
   },
 ]
 
