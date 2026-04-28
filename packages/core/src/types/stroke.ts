@@ -34,7 +34,20 @@ export type PaintSourceStrokeSamplingSpace =
 
 export type StrokeInvocation = {
   readonly brushId: string
-  readonly color: ColorRGBA
+  /**
+   * Solid stroke color. Optional so plain JS / JSON callers can omit
+   * it for PaintSource strokes (where `paint` is the true color
+   * source). When omitted:
+   *   - PaintSource strokes (`paint` set) treat it as fully
+   *     transparent — coverage is colored only via the PaintSource.
+   *   - Normal solid strokes (`paint` omitted) treat it as opaque
+   *     black, matching the existing renderer-path default.
+   *
+   * Setting both `color` and `paint` is rejected unless `color`
+   * equals the conventional transparent default — see
+   * `docs/paint-source-strokes.md`.
+   */
+  readonly color?: ColorRGBA
   readonly toolMode: ToolMode
   readonly eraserMode?: 'hard' | 'soft'
   readonly layerId: LayerId

@@ -102,6 +102,39 @@ const VALID_PAINT_SAMPLING_SPACES = new Set<PaintSourceStrokeSamplingSpace>([
 ])
 
 const PAINT_DEFAULT_COLOR: ColorRGBA = { r: 0, g: 0, b: 0, a: 0 }
+const SOLID_DEFAULT_COLOR: ColorRGBA = { r: 0, g: 0, b: 0, a: 1 }
+
+const isFiniteNumber = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v)
+
+/**
+ * Defensive runtime validation of `StrokeInvocation.color`. The public
+ * type marks `color` as required, but plain JS / JSON callers can omit
+ * it or pass malformed values — the engine must never throw on host
+ * input. Returns:
+ *
+ *   - `null` when the field is missing — the caller picks a default
+ *     (transparent for PaintSource strokes, opaque-black for
+ *     normal solid strokes), and never reads through an undefined.
+ *   - `invalid_argument` when the field is present but malformed.
+ *   - the validated, channel-cloned color otherwise.
+ */
+const normalizeStrokeColor = (
+  raw: unknown,
+): EngineResult<ColorRGBA | null> => {
+  if (raw === undefined || raw === null) return ok(null)
+  if (typeof raw !== 'object') {
+    return err('invalid_argument',
+      'StrokeInvocation.color must be a ColorRGBA object')
+  }
+  const c = raw as Partial<ColorRGBA>
+  if (!isFiniteNumber(c.r) || !isFiniteNumber(c.g)
+      || !isFiniteNumber(c.b) || !isFiniteNumber(c.a)) {
+    return err('invalid_argument',
+      'StrokeInvocation.color channels must be finite numbers')
+  }
+  return ok({ r: c.r, g: c.g, b: c.b, a: c.a })
+}
 
 const colorMatches = (a: ColorRGBA, b: ColorRGBA): boolean =>
   a.r === b.r && a.g === b.g && a.b === b.b && a.a === b.a
@@ -174,19 +207,29 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
       'normal solid-color strokes must omit paintSamplingSpace')
   }
 
+  // Defensive: `color` is typed required, but JS/JSON callers can omit
+  // or malform it. Normalize to either a validated ColorRGBA or null
+  // (= "caller didn't provide color"). Throwing on undefined would
+  // turn a public-API misuse into an uncaught engine error.
+  const normalizedColor = normalizeStrokeColor(inv.color)
+  if (!normalizedColor.ok) return normalizedColor
+
   // PaintSource path validation. Solid color strokes (paint === undefined)
   // skip every check below and stay on the optimized stamp renderer path.
   let resolvedPaint: ResolvedPaintSource | undefined
   let resolvedSamplingSpace: PaintSourceStrokeSamplingSpace | undefined
   if (inv.paint !== undefined) {
-    // color + paint is rejected — `color` keeps its type as ColorRGBA but
-    // must equal the conventional default so existing callers don't mix
-    // the two channels by accident.
-    if (!colorMatches(inv.color, PAINT_DEFAULT_COLOR)) {
+    // color + paint is rejected — `color` must be either omitted or
+    // equal to the conventional transparent default so existing
+    // callers don't mix the two channels by accident. Omitted color
+    // is treated as "transparent default" since `paint` is the true
+    // color source for these strokes.
+    if (normalizedColor.value !== null
+        && !colorMatches(normalizedColor.value, PAINT_DEFAULT_COLOR)) {
       return err('invalid_argument',
         'StrokeInvocation cannot mix `color` and `paint` — ' +
-        'pass `paint` for non-solid sources and omit / leave `color` at default ' +
-        'transparent (r=0,g=0,b=0,a=0)')
+        'pass `paint` for non-solid sources and omit `color` (or leave it ' +
+        'at the default transparent (r=0,g=0,b=0,a=0))')
     }
     if (inv.toolMode === 'erase') {
       return err('invalid_argument',
@@ -203,11 +246,18 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
     resolvedPaint = resolved.value
   }
 
+  // Resolve the final stored color. When the caller omitted `color`,
+  // PaintSource strokes default to transparent (paint owns the color
+  // channel) and solid strokes default to opaque black so they match
+  // the historical behavior of the existing renderer path.
+  const resolvedColor: ColorRGBA = normalizedColor.value
+    ?? (inv.paint !== undefined ? PAINT_DEFAULT_COLOR : SOLID_DEFAULT_COLOR)
+
   return ok({
     strokeId: input.strokeId,
     brush: tiered,
     invocation: inv,
-    resolvedColor: { ...inv.color },
+    resolvedColor: { ...resolvedColor },
     resolvedToolMode: inv.toolMode,
     targetLayerId: inv.layerId,
     startedAt: input.startedAt,

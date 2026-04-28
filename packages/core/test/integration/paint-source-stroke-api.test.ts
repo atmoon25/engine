@@ -173,6 +173,70 @@ describe('PaintSource stroke API validation', () => {
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
 
+  it('omitted color with paint does not throw and is accepted as transparent default', () => {
+    const { engine, layerId } = makeEngine()
+    // No `color` field at all — engine must NOT throw on `inv.color.r`.
+    const r = engine.beginStroke({
+      brushId: 'b1',
+      toolMode: 'draw',
+      layerId,
+      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+    } as unknown as Parameters<typeof engine.beginStroke>[0],
+      beginEvent(10, 10, 0))
+    expect(r.ok).toBe(true)
+  })
+
+  it('omitted color without paint keeps existing solid-color behavior', () => {
+    const { engine, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1',
+      toolMode: 'draw',
+      layerId,
+    } as unknown as Parameters<typeof engine.beginStroke>[0],
+      beginEvent(10, 10, 0))
+    expect(r.ok).toBe(true)
+  })
+
+  it('malformed color object returns invalid_argument (does not throw)', () => {
+    const { engine, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1',
+      // Non-finite channel — must be rejected cleanly.
+      color: { r: NaN, g: 0, b: 0, a: 1 } as unknown as { r: number; g: number; b: number; a: number },
+      toolMode: 'draw',
+      layerId,
+    } as unknown as Parameters<typeof engine.beginStroke>[0],
+      beginEvent(10, 10, 0))
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('color of wrong type returns invalid_argument (does not throw)', () => {
+    const { engine, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1',
+      color: 'red' as unknown as { r: number; g: number; b: number; a: number },
+      toolMode: 'draw',
+      layerId,
+    } as unknown as Parameters<typeof engine.beginStroke>[0],
+      beginEvent(10, 10, 0))
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('paint + non-transparent color still rejects invalid_argument', () => {
+    const { engine, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1',
+      color: { r: 1, g: 0, b: 0, a: 1 },
+      toolMode: 'draw',
+      layerId,
+      paint: { kind: 'solid', color: { r: 0, g: 1, b: 0, a: 1 } },
+    }, beginEvent(10, 10, 0))
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
+
   it('all three sampling spaces accepted', () => {
     for (const space of ['document', 'stroke', 'stamp'] as const) {
       const { engine, layerId } = makeEngine()
