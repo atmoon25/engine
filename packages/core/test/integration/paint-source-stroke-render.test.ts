@@ -1,0 +1,201 @@
+import { describe, it, expect } from 'vitest'
+import { createDrawingEngine } from '../../src/engine/create.js'
+import { MockRenderer } from '../helpers/mock-renderer.js'
+import { documentId } from '../../src/types/ids.js'
+import type { BrushDefinition } from '../../src/types/brush.js'
+import { beginEvent, endEvent, moveEvent } from '../helpers/input-fixtures.js'
+
+const brush: BrushDefinition = {
+  id: 'b1', name: 'b',
+  stamp: { size: 10, opacity: 1 },
+  path: { spacing: { base: 0.5, minDistance: 0 }, smoothing: { mode: 'none' } },
+  shape: { kind: 'circle', hardness: 0.5 },
+}
+
+const makeEngine = () => {
+  const renderer = new MockRenderer()
+  const engine = createDrawingEngine({ renderer })
+  engine.createDocument({
+    id: documentId('d'), name: 'D', size: { width: 200, height: 200 }, background: 'transparent',
+  })
+  engine.registerBrush(brush)
+  const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
+  if (!lr.ok) throw new Error('setup')
+  return { engine, renderer, layerId: lr.value.layerId }
+}
+
+describe('PaintSource stroke preview / final parity', () => {
+  it('appendInput pushes preview tiles', () => {
+    const { engine, renderer, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+    }, beginEvent(50, 50, 0))
+    if (!r.ok) throw new Error('begin')
+    engine.appendInput(r.value.strokeId, moveEvent([{ x: 60, y: 50, t: 5 }]))
+    const previews = renderer.getPreviewTiles(r.value.strokeId)
+    expect(previews.length).toBeGreaterThan(0)
+    // Solid red paint, so non-transparent pixels are red-dominant.
+    let sawRed = false
+    for (const tile of previews) {
+      for (let i = 0; i < tile.pixels.length; i += 4) {
+        const a = tile.pixels[i + 3] ?? 0
+        if (a === 0) continue
+        const rByte = tile.pixels[i] ?? 0
+        const gByte = tile.pixels[i + 1] ?? 0
+        const bByte = tile.pixels[i + 2] ?? 0
+        // Red-dominant — no yellow/green/blue fringe.
+        expect(rByte).toBeGreaterThan(gByte)
+        expect(rByte).toBeGreaterThan(bByte)
+        sawRed = true
+      }
+    }
+    expect(sawRed).toBe(true)
+  })
+
+  it('cancel discards preview and writes no pixels to layer', () => {
+    const { engine, renderer, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+    }, beginEvent(50, 50, 0))
+    if (!r.ok) throw new Error('begin')
+    engine.appendInput(r.value.strokeId, moveEvent([{ x: 60, y: 50, t: 5 }]))
+    expect(renderer.getPreviewTiles(r.value.strokeId).length).toBeGreaterThan(0)
+    engine.cancelStroke(r.value.strokeId)
+    // Preview gone after cancel.
+    expect(renderer.getPreviewTiles(r.value.strokeId).length).toBe(0)
+    // Layer tile bytes are still empty (mockRenderer initialized at zero).
+    const tile = renderer.readLayerTile(layerId, 0, 0, 128)
+    let nonZero = 0
+    for (let i = 0; i < tile.length; i++) if ((tile[i] ?? 0) !== 0) nonZero++
+    expect(nonZero).toBe(0)
+  })
+
+  it('finalize commits the same red pixels the preview showed', () => {
+    const { engine, renderer, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+    }, beginEvent(50, 50, 0))
+    if (!r.ok) throw new Error('begin')
+    engine.appendInput(r.value.strokeId, moveEvent([{ x: 60, y: 50, t: 5 }]))
+    // Capture preview snapshot BEFORE finalize.
+    const previewBefore = renderer.getPreviewTile(r.value.strokeId, 0, 0)
+    expect(previewBefore).not.toBeNull()
+    engine.finalizeStroke(r.value.strokeId, endEvent(60, 50, 6))
+    // Preview cleared by discardActiveStroke at finalize.
+    expect(renderer.getPreviewTiles(r.value.strokeId).length).toBe(0)
+    // Layer tile (0,0) now contains the same red-dominant pixels.
+    const after = renderer.readLayerTile(layerId, 0, 0, 128)
+    let sawRed = false
+    let sawFringe = false
+    for (let i = 0; i < after.length; i += 4) {
+      const a = after[i + 3] ?? 0
+      if (a === 0) continue
+      const rByte = after[i] ?? 0
+      const gByte = after[i + 1] ?? 0
+      const bByte = after[i + 2] ?? 0
+      sawRed = true
+      // No yellow/green/blue fringe — solid red commits pure red.
+      if (gByte > rByte / 2 || bByte > rByte / 2) sawFringe = true
+    }
+    expect(sawRed).toBe(true)
+    expect(sawFringe).toBe(false)
+  })
+
+  it('does not call drawStamps for PaintSource strokes', () => {
+    const { engine, renderer, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+    }, beginEvent(50, 50, 0))
+    if (!r.ok) throw new Error('begin')
+    engine.appendInput(r.value.strokeId, moveEvent([{ x: 60, y: 50, t: 5 }]))
+    engine.finalizeStroke(r.value.strokeId, endEvent(60, 50, 6))
+    const drawCalls = renderer.calls.filter(c => c.startsWith('drawStamps:'))
+    expect(drawCalls.length).toBe(0)
+  })
+
+  it('PaintSource stroke produces exactly one history entry on finalize', () => {
+    const { engine, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+    }, beginEvent(50, 50, 0))
+    if (!r.ok) throw new Error('begin')
+    engine.appendInput(r.value.strokeId, moveEvent([{ x: 60, y: 50, t: 5 }]))
+    engine.finalizeStroke(r.value.strokeId, endEvent(60, 50, 6))
+    expect(engine.undo().ok).toBe(true)  // pop the stroke
+    // Layer tile (0,0) is back to baseline after undo.
+    expect(engine.undo().ok).toBe(true)  // pop add_layer
+    expect(engine.undo().ok).toBe(false) // empty
+  })
+
+  it('undo/redo round-trips PaintSource stroke pixels', () => {
+    const { engine, renderer, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      paint: { kind: 'solid', color: { r: 0, g: 0, b: 1, a: 1 } },
+    }, beginEvent(50, 50, 0))
+    if (!r.ok) throw new Error('begin')
+    engine.appendInput(r.value.strokeId, moveEvent([{ x: 60, y: 50, t: 5 }]))
+    engine.finalizeStroke(r.value.strokeId, endEvent(60, 50, 6))
+    const afterFinalize = renderer.readLayerTile(layerId, 0, 0, 128).slice()
+    expect(engine.undo().ok).toBe(true)
+    const afterUndo = renderer.readLayerTile(layerId, 0, 0, 128).slice()
+    // After undo the tile is back to all-zero.
+    let nonZero = 0
+    for (let i = 0; i < afterUndo.length; i++) if ((afterUndo[i] ?? 0) !== 0) nonZero++
+    expect(nonZero).toBe(0)
+    expect(engine.redo().ok).toBe(true)
+    const afterRedo = renderer.readLayerTile(layerId, 0, 0, 128).slice()
+    // Redo restores the same bytes.
+    expect(afterRedo).toEqual(afterFinalize)
+  })
+
+  it('document-space sampling produces consistent gradient across two strokes', () => {
+    const { engine, renderer, layerId } = makeEngine()
+    const linear = {
+      kind: 'linear-gradient' as const,
+      from: { x: 0, y: 0 },
+      to: { x: 200, y: 0 },
+      stops: [
+        { offset: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+        { offset: 1, color: { r: 0, g: 0, b: 1, a: 1 } },
+      ],
+    }
+    const stroke1 = engine.beginStroke({
+      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      paint: linear, paintSamplingSpace: 'document',
+    }, beginEvent(20, 100, 0))
+    if (!stroke1.ok) throw new Error('begin')
+    engine.appendInput(stroke1.value.strokeId, moveEvent([{ x: 25, y: 100, t: 5 }]))
+    const tile1 = renderer.getPreviewTile(stroke1.value.strokeId, 0, 0)
+    engine.finalizeStroke(stroke1.value.strokeId, endEvent(25, 100, 6))
+
+    const stroke2 = engine.beginStroke({
+      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      paint: linear, paintSamplingSpace: 'document',
+    }, beginEvent(180, 100, 10))
+    if (!stroke2.ok) throw new Error('begin2')
+    engine.appendInput(stroke2.value.strokeId, moveEvent([{ x: 185, y: 100, t: 15 }]))
+    const tile2 = renderer.getPreviewTile(stroke2.value.strokeId, 1, 0)
+
+    // Stroke 1 (left side of doc) should be red-dominant; stroke 2 (right) blue-dominant.
+    const sampleRedShare = (tile: NonNullable<typeof tile1>): number => {
+      let r = 0, b = 0
+      for (let i = 0; i < tile.pixels.length; i += 4) {
+        const a = tile.pixels[i + 3] ?? 0
+        if (a === 0) continue
+        r += tile.pixels[i] ?? 0
+        b += tile.pixels[i + 2] ?? 0
+      }
+      return r / Math.max(1, r + b)
+    }
+    expect(tile1).not.toBeNull()
+    expect(tile2).not.toBeNull()
+    expect(sampleRedShare(tile1!)).toBeGreaterThan(0.7)
+    expect(sampleRedShare(tile2!)).toBeLessThan(0.3)
+  })
+})

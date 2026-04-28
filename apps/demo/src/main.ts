@@ -13,6 +13,7 @@ import { allDemoPresets, defaultDemoBrushId } from './brushes/families.js'
 import { wireBrushToolbar } from './ui/brush-toolbar.js'
 import { wireBucketTool, type BucketPresetId } from './ui/bucket-tool.js'
 import { wireMaskDemo } from './ui/mask-demo.js'
+import { wirePaintSourceStrokePanel } from './ui/paint-source-stroke-panel.js'
 import { wireKeyboard } from './ui/keyboard.js'
 import { wireValidationOverlay } from './ui/validation-overlay.js'
 import { wireBrushSettingsPanel } from './ui/brush-settings-panel.js'
@@ -483,6 +484,50 @@ tabTests?.addEventListener('click', () => setView('tests'))
 tabEval?.addEventListener('click', () => setView('eval'))
 tabColoringPage?.addEventListener('click', () => setView('coloring-page'))
 
+// PaintSource stroke panel — when toggled on, supplies a PaintSource +
+// sampling space for every new stroke so the engine takes the
+// brush-coverage-mask × PaintSource × composite path. When off, the
+// adapter falls back to the existing solid-color stamp path.
+const psStrokeToggle = document.getElementById('ps-stroke-toggle') as HTMLInputElement | null
+const psStyle = document.getElementById('ps-style') as HTMLSelectElement | null
+const psSampling = document.getElementById('ps-sampling') as HTMLSelectElement | null
+const psColorA = document.getElementById('ps-color-a') as HTMLInputElement | null
+const psColorB = document.getElementById('ps-color-b') as HTMLInputElement | null
+const psPatternSize = document.getElementById('ps-pattern-size') as HTMLInputElement | null
+const psPatternSizeVal = document.getElementById('ps-pattern-size-val') as HTMLElement | null
+const psPatternSpacing = document.getElementById('ps-pattern-spacing') as HTMLInputElement | null
+const psPatternSpacingVal = document.getElementById('ps-pattern-spacing-val') as HTMLElement | null
+const psPatternAngle = document.getElementById('ps-pattern-angle') as HTMLInputElement | null
+const psPatternAngleVal = document.getElementById('ps-pattern-angle-val') as HTMLElement | null
+const psPatternOpacity = document.getElementById('ps-pattern-opacity') as HTMLInputElement | null
+const psPatternOpacityVal = document.getElementById('ps-pattern-opacity-val') as HTMLElement | null
+const psImageInput = document.getElementById('ps-image-input') as HTMLInputElement | null
+const psImageStatus = document.getElementById('ps-image-status') as HTMLElement | null
+const psPanel =
+  psStrokeToggle && psStyle && psSampling && psColorA && psColorB
+  && psPatternSize && psPatternSizeVal && psPatternSpacing && psPatternSpacingVal
+  && psPatternAngle && psPatternAngleVal && psPatternOpacity && psPatternOpacityVal
+  && psImageInput && psImageStatus
+    ? wirePaintSourceStrokePanel({
+        engine,
+        toggle: psStrokeToggle,
+        styleSelect: psStyle,
+        samplingSelect: psSampling,
+        colorA: psColorA,
+        colorB: psColorB,
+        patternSize: psPatternSize,
+        patternSizeVal: psPatternSizeVal,
+        patternSpacing: psPatternSpacing,
+        patternSpacingVal: psPatternSpacingVal,
+        patternAngle: psPatternAngle,
+        patternAngleVal: psPatternAngleVal,
+        patternOpacity: psPatternOpacity,
+        patternOpacityVal: psPatternOpacityVal,
+        imageInput: psImageInput,
+        imageStatus: psImageStatus,
+      })
+    : null
+
 const adapter = createWebInputAdapter({
   canvas: stage,
   engine,
@@ -494,6 +539,10 @@ const adapter = createWebInputAdapter({
   getBrushId: () => toolbar.getBrushId(),
   getActiveLayerId: () => engine.getSnapshot()?.activeLayerId ?? null,
   getStrokeConstraint: () => resolveConstraint(),
+  ...(psPanel ? {
+    getPaintSource: () => psPanel.getPaintSource(),
+    getPaintSamplingSpace: () => psPanel.getSamplingSpace(),
+  } : {}),
   onStrokeRejected: info => {
     // Surface the reason so a "Mask: on" + click-outside-the-box doesn't
     // look like the canvas is broken. The stroke really was blocked
@@ -522,6 +571,7 @@ window.addEventListener('beforeunload', () => {
   coloringPagePanel.dispose()
   bucket.dispose()
   maskDemo.dispose()
+  psPanel?.dispose()
   coloringPageMode?.dispose()
   adapter.dispose()
   engine.dispose()

@@ -446,6 +446,55 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         activeMaskTexture = null
       }
     },
+    previewPaintSourceStrokeTiles(
+      _strokeId: StrokeId,
+      tiles: readonly { tileX: number; tileY: number; tileSize: number; pixels: Uint8Array }[],
+    ) {
+      if (!gl || !active || !snapshot) return
+      // Upload tile pixels directly into the active stroke surface so
+      // presentScene's existing active-preview composite path picks
+      // them up — no separate preview texture, no extra blit. The
+      // engine guarantees tiles are tile-grid aligned and carry the
+      // same colored bytes the finalize step will commit.
+      active.ensure(snapshot.size)
+      const tex = active.getTexture()
+      const gl2 = gl
+      gl2.bindTexture(gl2.TEXTURE_2D, tex.handle)
+      gl2.pixelStorei(gl2.UNPACK_FLIP_Y_WEBGL, false)
+      for (const t of tiles) {
+        const region = clampTileRegion(t.tileX, t.tileY, t.tileSize, tex.width, tex.height)
+        if (!region) continue
+        // Active surface texture is laid out y-up to match the layer
+        // textures, so we flip rows the same way writeLayerTile does
+        // when uploading the engine's y-down tile bytes.
+        const srcRows = t.tileSize
+        const stride = t.tileSize * 4
+        const flipped = new Uint8Array(stride * srcRows)
+        for (let row = 0; row < srcRows; row++) {
+          const srcStart = row * stride
+          const dstStart = (srcRows - 1 - row) * stride
+          flipped.set(t.pixels.subarray(srcStart, srcStart + stride), dstStart)
+        }
+        if (region.w === t.tileSize && region.h === t.tileSize && region.xOff === 0 && region.yOff === 0) {
+          gl2.texSubImage2D(gl2.TEXTURE_2D, 0, region.x, region.y, region.w, region.h, gl2.RGBA, gl2.UNSIGNED_BYTE, flipped)
+          continue
+        }
+        // Partial tile at the document edge — pull only the in-bounds rows.
+        const sub = new Uint8Array(region.w * region.h * 4)
+        const subStride = region.w * 4
+        // Source y-up region uses xOff for x, but yOff means rows from
+        // the bottom of the tile up — flipped buffer has its rows already
+        // mirrored, so we read top-down from `srcRowOffset =
+        // (tileSize - 1 - (yOff + h - 1))` and walk down.
+        const srcRowStart = (t.tileSize - (region.yOff + region.h))
+        for (let row = 0; row < region.h; row++) {
+          const srcStart = ((srcRowStart + row) * t.tileSize + region.xOff) * 4
+          const dstStart = row * subStride
+          sub.set(flipped.subarray(srcStart, srcStart + subStride), dstStart)
+        }
+        gl2.texSubImage2D(gl2.TEXTURE_2D, 0, region.x, region.y, region.w, region.h, gl2.RGBA, gl2.UNSIGNED_BYTE, sub)
+      }
+    },
 
     beginWetLayer(layerId: LayerId, params: ResolvedWatercolorParams) {
       if (!gl || !wetSim || !snapshot) return
@@ -852,7 +901,15 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       // Two-phase preview/commit: the active stroke overlays the target layer
       // at its finalized stroke opacity so the preview looks identical to the
       // committed result. Without this, any strokeOpacity < 1 pops on release.
-      const activeStrokeOpacity = activeConfig?.brush.composite?.strokeOpacity ?? 1
+      //
+      // PaintSource strokes already bake strokeOpacity into the colored tiles
+      // they upload (the same bytes finalize commits), so the preview blit
+      // uses opacity 1 to avoid the double-apply that would dim the preview
+      // relative to the final commit.
+      const isPaintSourceStroke = activeConfig?.resolvedPaint != null
+      const activeStrokeOpacity = isPaintSourceStroke
+        ? 1
+        : (activeConfig?.brush.composite?.strokeOpacity ?? 1)
       const activeLayerId = activeConfig?.targetLayerId ?? null
       // Plan section 4 — subtree composition. For each child in a group's
       // children list, composite into the bound framebuffer. If we encounter a

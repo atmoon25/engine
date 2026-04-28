@@ -30,7 +30,20 @@ export type {
 export type {
   StrokeInvocation, LockedStrokeConfig, EngineDerivedStrokeState,
   StrokeSession, StrokePhase, ToolMode,
+  PaintSourceStrokeSamplingSpace,
 } from './types/stroke.js'
+export {
+  StrokeCoverageCache, COVERAGE_TILE_SIZE, createStrokeCoverageCacheFromConfig,
+} from './engine/operations/stroke-coverage.js'
+export type {
+  StrokeCoverageTile, StrokeStampMetadata,
+} from './engine/operations/stroke-coverage.js'
+export {
+  colorCoverageWithPaintSource, commitPaintSourceStrokeTiles,
+} from './engine/operations/paint-source-stroke.js'
+export type {
+  ColoredStrokeTile, ColorCoverageWithPaintSourceInput,
+} from './engine/operations/paint-source-stroke.js'
 export type {
   Layer, LayerKind, PaintRasterLayer, MaterialRasterLayer, GroupLayer,
   LiveFxLayer, BlendMode, LayerCommonProps, MaterialFamily,

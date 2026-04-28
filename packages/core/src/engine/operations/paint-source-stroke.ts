@@ -1,0 +1,311 @@
+/**
+ * PaintSource stroke compositing — the second half of the
+ * `BrushCoverageMask × PaintSource × Composite` model.
+ *
+ * The brush coverage system (in `stroke-coverage.ts`) writes alpha
+ * into sparse tiles. This module turns those tiles into colored
+ * preview tiles by sampling the resolved PaintSource through the
+ * coverage alpha. The same colored tiles flow into the renderer's
+ * preview API while the stroke is active AND into the layer at
+ * finalize, so preview and final cannot diverge.
+ *
+ * Three sampling spaces decide where each pixel reads from:
+ *
+ *  - 'document' — sample the resolved paint at the document-space
+ *    pixel position. Two strokes that overlap on the canvas see the
+ *    same underlying field — same mental model as a fill.
+ *  - 'stroke'   — sample at stroke-local U,V. U is the cumulative
+ *    path distance up to the nearest-stamp's tangent projection; V
+ *    is the perpendicular projection. Tangents come from per-stamp
+ *    metadata; segment-approximate is fine for v1.
+ *  - 'stamp'    — sample at stamp-local x,y. Pattern repeats
+ *    centered on every dab.
+ */
+
+import type { ColorRGBA, DocumentPoint, Size } from '../../types/primitives.js'
+import type {
+  ResolvedRasterConstraint,
+} from '../../types/constraint.js'
+import type { ResolvedPaintSource } from './paint-source.js'
+import { sampleResolvedPaintSourceAtPoint } from './paint-source.js'
+import type { PaintSourceStrokeSamplingSpace } from '../../types/stroke.js'
+import type { LayerId } from '../../types/ids.js'
+import type { DrawingRenderer } from '../../types/renderer.js'
+import type { HistoryPayload } from '../../types/history.js'
+import { isPixelAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
+import type {
+  StrokeCoverageCache, StrokeStampMetadata,
+} from './stroke-coverage.js'
+
+export type ColoredStrokeTile = {
+  readonly tileX: number
+  readonly tileY: number
+  readonly tileSize: number
+  /** Pre-multiplied or straight RGBA8; matches layer texture format. */
+  readonly pixels: Uint8Array
+}
+
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v)
+const toByte = (v: number): number => Math.round(clamp01(v) * 255)
+
+/**
+ * Find the stamp closest to `(x, y)` in stamp metadata. Returns the
+ * index for stroke-space and stamp-space sampling. Linear scan; v1
+ * stroke counts (a few thousand stamps for a long stroke) are well
+ * inside the budget.
+ */
+const nearestStampIndex = (
+  stamps: readonly StrokeStampMetadata[],
+  x: number, y: number,
+): number => {
+  if (stamps.length === 0) return -1
+  let bestIdx = 0
+  let bestDistSq = Number.POSITIVE_INFINITY
+  for (let i = 0; i < stamps.length; i++) {
+    const s = stamps[i]!
+    const dx = x - s.position.x
+    const dy = y - s.position.y
+    const d2 = dx * dx + dy * dy
+    if (d2 < bestDistSq) {
+      bestDistSq = d2
+      bestIdx = i
+    }
+  }
+  return bestIdx
+}
+
+const sampleAtPosition = (
+  paint: ResolvedPaintSource,
+  samplingSpace: PaintSourceStrokeSamplingSpace,
+  px: number, py: number,
+  stamps: readonly StrokeStampMetadata[],
+): ColorRGBA => {
+  if (samplingSpace === 'document' || stamps.length === 0) {
+    const pt: DocumentPoint = { x: px, y: py }
+    return sampleResolvedPaintSourceAtPoint(paint, pt)
+  }
+  const idx = nearestStampIndex(stamps, px, py)
+  const stamp = stamps[idx]!
+  const dx = px - stamp.position.x
+  const dy = py - stamp.position.y
+  if (samplingSpace === 'stamp') {
+    // Stamp-local: the pattern repeats centered on every dab.
+    return sampleResolvedPaintSourceAtPoint(paint, { x: dx, y: dy })
+  }
+  // 'stroke' — project pixel onto the stamp's tangent for U,
+  // perpendicular for V. Add the stamp's cumulative path distance so
+  // the pattern phase progresses along the path.
+  const tdx = stamp.tangent.dx
+  const tdy = stamp.tangent.dy
+  const u = stamp.cumulativeStrokeDistance + (dx * tdx + dy * tdy)
+  const v = -dx * tdy + dy * tdx
+  return sampleResolvedPaintSourceAtPoint(paint, { x: u, y: v })
+}
+
+export type ColorCoverageWithPaintSourceInput = {
+  readonly cache: StrokeCoverageCache
+  readonly paint: ResolvedPaintSource
+  readonly samplingSpace: PaintSourceStrokeSamplingSpace
+  readonly documentSize: Size
+  /**
+   * Optional list of tile coordinates to color. When omitted every
+   * tile in the coverage cache is colored. Use `cache.drainDirty()`
+   * to color only tiles touched by the current `appendInput`.
+   */
+  readonly tilesToColor?: readonly { readonly tileX: number; readonly tileY: number }[]
+  /**
+   * Optional resolved constraint. Pixels disallowed by the constraint
+   * are written as alpha 0 in the preview tile so the user never sees
+   * paint outside a selected region (matching what finalize will
+   * commit).
+   */
+  readonly constraint?: ResolvedRasterConstraint
+}
+
+/**
+ * Render colored preview tiles from the supplied coverage cache.
+ *
+ * For every covered pixel:
+ *   1. compute a sample coordinate based on `samplingSpace`,
+ *   2. sample the resolved PaintSource,
+ *   3. multiply the sampled alpha by the coverage alpha,
+ *   4. write straight RGBA8 into the tile.
+ *
+ * Returns one ColoredStrokeTile per requested coordinate. Tiles that
+ * end up fully transparent are still returned — the engine pushes
+ * them to the renderer so any previous preview state is overwritten
+ * to "transparent".
+ */
+export const colorCoverageWithPaintSource = (
+  input: ColorCoverageWithPaintSourceInput,
+): readonly ColoredStrokeTile[] => {
+  const { cache, paint, samplingSpace, documentSize, constraint } = input
+  const tileSize = cache.getTileSize()
+  const stamps = cache.getStampMetadata()
+  const tilesIter = input.tilesToColor
+    ? input.tilesToColor.map(t => cache.getTile(t.tileX, t.tileY))
+    : cache.getTiles()
+  const out: ColoredStrokeTile[] = []
+  for (const tile of tilesIter) {
+    if (!tile) continue
+    const pixels = new Uint8Array(tileSize * tileSize * 4)
+    const tileOriginX = tile.tileX * tileSize
+    const tileOriginY = tile.tileY * tileSize
+    for (let ly = 0; ly < tileSize; ly++) {
+      const docY = tileOriginY + ly
+      if (docY < 0 || docY >= documentSize.height) continue
+      for (let lx = 0; lx < tileSize; lx++) {
+        const localIdx = ly * tileSize + lx
+        const cov = tile.alpha[localIdx] ?? 0
+        if (cov === 0) continue
+        const docX = tileOriginX + lx
+        if (docX < 0 || docX >= documentSize.width) continue
+        if (constraint && !isPixelAllowedByConstraint(constraint,
+          docY * (constraint.kind === 'mask' ? constraint.width : documentSize.width) + docX)) {
+          continue
+        }
+        const sampled = sampleAtPosition(
+          paint, samplingSpace,
+          docX + 0.5, docY + 0.5,
+          stamps,
+        )
+        const sampledA = sampled.a
+        if (sampledA <= 0) continue
+        const a = clamp01((cov / 255) * sampledA)
+        if (a <= 0) continue
+        const out4 = localIdx * 4
+        pixels[out4]     = toByte(sampled.r)
+        pixels[out4 + 1] = toByte(sampled.g)
+        pixels[out4 + 2] = toByte(sampled.b)
+        pixels[out4 + 3] = toByte(a)
+      }
+    }
+    out.push({
+      tileX: tile.tileX,
+      tileY: tile.tileY,
+      tileSize,
+      pixels,
+    })
+  }
+  return out
+}
+
+export type CommitPaintSourceStrokeInput = {
+  readonly renderer: DrawingRenderer
+  readonly layerId: LayerId
+  readonly cache: StrokeCoverageCache
+  readonly paint: ResolvedPaintSource
+  readonly samplingSpace: PaintSourceStrokeSamplingSpace
+  readonly documentSize: Size
+  readonly constraint: ResolvedRasterConstraint
+}
+
+export type CommitPaintSourceStrokeResult = {
+  readonly undoPayload: HistoryPayload
+  readonly redoPayload: HistoryPayload
+  readonly approxBytes: number
+  readonly noOp: boolean
+}
+
+const tilesEqualBytes = (a: Uint8Array, b: Uint8Array): boolean => {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/**
+ * Tile-local finalize: for every coverage-touched tile, read BEFORE
+ * pixels from the layer, source-over the colored preview pixels (re-
+ * sampled from the same coverage + PaintSource), and write the
+ * result back. Compares AFTER vs BEFORE byte-for-byte to detect a
+ * fully-clipped no-op so the engine can skip recording an empty
+ * history entry.
+ *
+ * Preview and final share the same colored tile data, so what the
+ * user saw mid-stroke is exactly what lands in the layer. No second
+ * compute pass; no full-document layer read; no full-document
+ * stroke buffer.
+ */
+export const commitPaintSourceStrokeTiles = (
+  input: CommitPaintSourceStrokeInput,
+): CommitPaintSourceStrokeResult => {
+  const { renderer, layerId, cache, paint, samplingSpace, documentSize, constraint } = input
+  const colored = colorCoverageWithPaintSource({
+    cache, paint, samplingSpace, documentSize,
+    constraint,
+  })
+  const undoTiles: { tileX: number; tileY: number; tileSize: number; pixels: Uint8Array }[] = []
+  const redoTiles: { tileX: number; tileY: number; tileSize: number; pixels: Uint8Array }[] = []
+  let approxBytes = 0
+  let anyDifferent = false
+  for (const ct of colored) {
+    const before = renderer.readLayerTile(layerId, ct.tileX, ct.tileY, ct.tileSize)
+    const after = new Uint8Array(before.length)
+    after.set(before)
+    const tileSize = ct.tileSize
+    for (let ly = 0; ly < tileSize; ly++) {
+      const docY = ct.tileY * tileSize + ly
+      if (docY < 0 || docY >= documentSize.height) continue
+      for (let lx = 0; lx < tileSize; lx++) {
+        const docX = ct.tileX * tileSize + lx
+        if (docX < 0 || docX >= documentSize.width) continue
+        const idx = (ly * tileSize + lx) * 4
+        const sa = ct.pixels[idx + 3] ?? 0
+        if (sa === 0) continue
+        // Constraint already applied during coloring, but keep a
+        // belt-and-braces guard so a renderer mock that mutates
+        // tiles can never write outside the mask.
+        if (constraint.kind === 'mask') {
+          const allow = isPixelAllowedByConstraint(constraint,
+            docY * constraint.width + docX)
+          if (!allow) continue
+        }
+        const sr = ct.pixels[idx]     ?? 0
+        const sg = ct.pixels[idx + 1] ?? 0
+        const sb = ct.pixels[idx + 2] ?? 0
+        const dr = after[idx]     ?? 0
+        const dg = after[idx + 1] ?? 0
+        const db = after[idx + 2] ?? 0
+        const da = after[idx + 3] ?? 0
+        // Source-over in straight RGBA. Channels are 0..255 bytes.
+        const sa01 = sa / 255
+        const da01 = da / 255
+        const outA01 = sa01 + da01 * (1 - sa01)
+        if (outA01 <= 0) continue
+        const outA255 = Math.round(outA01 * 255)
+        const outR = Math.round((sr * sa01 + dr * da01 * (1 - sa01)) / Math.max(outA01, 1e-6))
+        const outG = Math.round((sg * sa01 + dg * da01 * (1 - sa01)) / Math.max(outA01, 1e-6))
+        const outB = Math.round((sb * sa01 + db * da01 * (1 - sa01)) / Math.max(outA01, 1e-6))
+        after[idx]     = outR < 0 ? 0 : outR > 255 ? 255 : outR
+        after[idx + 1] = outG < 0 ? 0 : outG > 255 ? 255 : outG
+        after[idx + 2] = outB < 0 ? 0 : outB > 255 ? 255 : outB
+        after[idx + 3] = outA255 < 0 ? 0 : outA255 > 255 ? 255 : outA255
+      }
+    }
+    if (!tilesEqualBytes(before, after)) {
+      anyDifferent = true
+      undoTiles.push({
+        tileX: ct.tileX, tileY: ct.tileY, tileSize: ct.tileSize,
+        pixels: before,
+      })
+      redoTiles.push({
+        tileX: ct.tileX, tileY: ct.tileY, tileSize: ct.tileSize,
+        pixels: after,
+      })
+      renderer.writeLayerTile(layerId, ct.tileX, ct.tileY, ct.tileSize, after)
+      approxBytes += before.byteLength + after.byteLength
+    }
+  }
+  return {
+    undoPayload: {
+      kind: 'paint_raster_tile_delta',
+      data: { layerId, tiles: undoTiles },
+    },
+    redoPayload: {
+      kind: 'paint_raster_tile_delta',
+      data: { layerId, tiles: redoTiles },
+    },
+    approxBytes,
+    noOp: !anyDifferent,
+  }
+}

@@ -103,7 +103,11 @@ export class PaintImageRegistry {
       createdAt: nowMs(),
     }
     this.entries.set(id, asset)
-    return ok(asset)
+    // Defensive copy on the way out: callers receive a reference-stable
+    // asset, but its `data` is a fresh buffer they cannot use to mutate
+    // the registry-owned bytes. Engine internals that need zero-copy
+    // sampling go through `getForSampling` instead.
+    return ok({ ...asset, data: new Uint8Array(asset.data) })
   }
 
   /**

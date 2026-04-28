@@ -1,12 +1,20 @@
 import type { BrushDefinition } from '../types/brush.js'
+import type { ColorRGBA } from '../types/primitives.js'
 import type { StrokeId } from '../types/ids.js'
 import type { BlendMode } from '../types/layer.js'
 import type { EngineResult } from '../types/result.js'
-import type { LockedStrokeConfig, StrokeInvocation, ToolMode } from '../types/stroke.js'
+import type {
+  LockedStrokeConfig, StrokeInvocation, ToolMode,
+  PaintSourceStrokeSamplingSpace,
+} from '../types/stroke.js'
 import type { ResolvedRasterConstraint } from '../types/constraint.js'
 import { err, ok } from '../util/result.js'
 import type { PerformanceTier } from '../performance/tier.js'
 import { featuresForTier, type TierFeatureSet } from '../performance/features.js'
+import {
+  resolvePaintSource, type ResolvedPaintSource,
+  type ResolvePaintSourceContext,
+} from '../engine/operations/paint-source.js'
 
 const VALID_BLEND_MODES = new Set<BlendMode>([
   'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'destination-out',
@@ -38,6 +46,14 @@ export type LockStrokeConfigInput = {
    * `{ kind: 'none' }` when no constraint was supplied.
    */
   readonly resolvedConstraint?: ResolvedRasterConstraint
+  /**
+   * Optional resolver context for {@link StrokeInvocation.paint}.
+   * Required when the invocation references an `image-pattern` paint
+   * source — the resolver looks the asset up against
+   * `paintImages` once at lock time so a host releasing the asset
+   * mid-stroke never affects the in-flight stroke.
+   */
+  readonly paintContext?: ResolvePaintSourceContext
 }
 
 const applyTierGating = (
@@ -81,6 +97,64 @@ const applyPathClamp = (
   return nextBrush
 }
 
+const VALID_PAINT_SAMPLING_SPACES = new Set<PaintSourceStrokeSamplingSpace>([
+  'document', 'stroke', 'stamp',
+])
+
+const PAINT_DEFAULT_COLOR: ColorRGBA = { r: 0, g: 0, b: 0, a: 0 }
+
+const colorMatches = (a: ColorRGBA, b: ColorRGBA): boolean =>
+  a.r === b.r && a.g === b.g && a.b === b.b && a.a === b.a
+
+/**
+ * PaintSource strokes are masked-source compositing rather than colored
+ * stamps. Several brush features that the existing stamp renderer
+ * supports (custom shape masks, custom textures, non-`normal`
+ * stamp/shape-blend modes, watercolor/wet material) cannot be honored
+ * by the CPU coverage rasterizer in v1. Returning `unsupported_feature`
+ * makes the rejection explicit so callers do not get a silently
+ * approximated soft-circle preview that would diverge from the
+ * underlying brush.
+ */
+const validatePaintSourceBrushFeatures = (
+  brush: BrushDefinition,
+): EngineResult<void> => {
+  if (brush.material?.family && brush.material.family !== 'none') {
+    if (brush.material.family === 'watercolor') {
+      return err('unsupported_feature',
+        'PaintSource strokes do not support watercolor / wet material brushes; ' +
+        'either drop `paint` or pick a non-watercolor brush')
+    }
+    return err('unsupported_feature',
+      `PaintSource strokes do not support material family '${brush.material.family}'`)
+  }
+  if (brush.shape.kind === 'custom') {
+    return err('unsupported_feature',
+      'PaintSource strokes do not support custom shape masks (brush.shape.kind === "custom")')
+  }
+  if (brush.texture && brush.texture.kind !== 'none') {
+    return err('unsupported_feature',
+      `PaintSource strokes do not support brush texture (brush.texture.kind === '${brush.texture.kind}')`)
+  }
+  const stampBlend = brush.composite?.stampBlendMode
+  if (typeof stampBlend === 'string' && stampBlend.length > 0 && stampBlend !== 'normal') {
+    return err('unsupported_feature',
+      `PaintSource strokes do not support brush composite.stampBlendMode === '${stampBlend}'`)
+  }
+  return ok(undefined)
+}
+
+const validatePaintSamplingSpace = (
+  raw: unknown,
+): EngineResult<PaintSourceStrokeSamplingSpace> => {
+  if (raw === undefined) return ok('document')
+  if (typeof raw !== 'string' || !VALID_PAINT_SAMPLING_SPACES.has(raw as PaintSourceStrokeSamplingSpace)) {
+    return err('invalid_argument',
+      `invalid paintSamplingSpace '${String(raw)}' — expected 'document' | 'stroke' | 'stamp'`)
+  }
+  return ok(raw as PaintSourceStrokeSamplingSpace)
+}
+
 export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<LockedStrokeConfig> => {
   if (input.brush.id !== input.invocation.brushId) {
     return err('invalid_argument', 'brush.id does not match invocation.brushId')
@@ -89,16 +163,58 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
   const features: TierFeatureSet = input.features ?? featuresForTier(tier)
   const cloned: BrushDefinition = JSON.parse(JSON.stringify(input.brush))
   const tiered = applyTierGating(cloned, tier, features)
+  const inv = input.invocation
+
+  // Reject paintSamplingSpace on non-PaintSource strokes up front so the
+  // surface stays self-consistent; sampling space without a source is
+  // meaningless and almost certainly a host bug.
+  if (inv.paint === undefined && inv.paintSamplingSpace !== undefined) {
+    return err('invalid_argument',
+      'paintSamplingSpace requires `paint` to be set; ' +
+      'normal solid-color strokes must omit paintSamplingSpace')
+  }
+
+  // PaintSource path validation. Solid color strokes (paint === undefined)
+  // skip every check below and stay on the optimized stamp renderer path.
+  let resolvedPaint: ResolvedPaintSource | undefined
+  let resolvedSamplingSpace: PaintSourceStrokeSamplingSpace | undefined
+  if (inv.paint !== undefined) {
+    // color + paint is rejected — `color` keeps its type as ColorRGBA but
+    // must equal the conventional default so existing callers don't mix
+    // the two channels by accident.
+    if (!colorMatches(inv.color, PAINT_DEFAULT_COLOR)) {
+      return err('invalid_argument',
+        'StrokeInvocation cannot mix `color` and `paint` — ' +
+        'pass `paint` for non-solid sources and omit / leave `color` at default ' +
+        'transparent (r=0,g=0,b=0,a=0)')
+    }
+    if (inv.toolMode === 'erase') {
+      return err('invalid_argument',
+        'StrokeInvocation cannot combine `paint` with toolMode "erase" — ' +
+        'erase strokes are coverage-only by definition')
+    }
+    const featureCheck = validatePaintSourceBrushFeatures(tiered)
+    if (!featureCheck.ok) return featureCheck
+    const sampling = validatePaintSamplingSpace(inv.paintSamplingSpace)
+    if (!sampling.ok) return sampling
+    resolvedSamplingSpace = sampling.value
+    const resolved = resolvePaintSource(inv.paint, input.paintContext)
+    if (!resolved.ok) return resolved
+    resolvedPaint = resolved.value
+  }
+
   return ok({
     strokeId: input.strokeId,
     brush: tiered,
-    invocation: input.invocation,
-    resolvedColor: { ...input.invocation.color },
-    resolvedToolMode: input.invocation.toolMode,
-    targetLayerId: input.invocation.layerId,
+    invocation: inv,
+    resolvedColor: { ...inv.color },
+    resolvedToolMode: inv.toolMode,
+    targetLayerId: inv.layerId,
     startedAt: input.startedAt,
     performanceTier: tier,
-    resolvedBlendMode: resolveBlendMode(tiered, input.invocation.toolMode),
+    resolvedBlendMode: resolveBlendMode(tiered, inv.toolMode),
     resolvedConstraint: input.resolvedConstraint ?? { kind: 'none' },
+    ...(resolvedPaint !== undefined ? { resolvedPaint } : {}),
+    ...(resolvedSamplingSpace !== undefined ? { resolvedPaintSamplingSpace: resolvedSamplingSpace } : {}),
   })
 }

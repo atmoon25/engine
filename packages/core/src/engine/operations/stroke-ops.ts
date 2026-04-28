@@ -30,10 +30,17 @@ import type { ModuleContext } from '../../types/module.js'
 import type { WetSimulationModule } from '../../modules/wet-simulation-module.js'
 import type { MaskAssetRegistry } from '../../constraints/mask-asset-registry.js'
 import type { RegionMapRegistry } from '../../regions/region-map-registry.js'
+import type { PaintImageRegistry } from '../../paint/paint-image-registry.js'
 import { resolveRasterConstraint } from '../../constraints/constraint-resolver.js'
 import { isPointAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
 import { applyConstraintToTiles } from './constraint-composite.js'
 import type { ResolvedRasterConstraint } from '../../types/constraint.js'
+import {
+  StrokeCoverageCache, createStrokeCoverageCacheFromConfig,
+} from './stroke-coverage.js'
+import {
+  colorCoverageWithPaintSource, commitPaintSourceStrokeTiles,
+} from './paint-source-stroke.js'
 
 export type StrokeOpsContext = {
   store: SnapshotStore | null
@@ -46,6 +53,7 @@ export type StrokeOpsContext = {
   diagnostics: DiagnosticsManager
   maskAssets: MaskAssetRegistry
   regionMaps: RegionMapRegistry
+  paintImages: PaintImageRegistry
   emitChanged: () => void
   emitFinalized: (id: StrokeId) => void
   emitDebug: (payload: StrokeDebugEvent) => void
@@ -91,6 +99,10 @@ const toDebug = (
 const dirtyByStroke = new WeakMap<ManagedSession, DirtyTracker>()
 const lastEventByStroke = new WeakMap<ManagedSession, NormalizedInputEvent>()
 const wetStrokes = new WeakSet<ManagedSession>()
+const paintSourceStrokes = new WeakMap<ManagedSession, StrokeCoverageCache>()
+
+const isPaintSourceStroke = (managed: ManagedSession): boolean =>
+  paintSourceStrokes.has(managed)
 
 const getWetSimModule = (ctx: StrokeOpsContext): WetSimulationModule | null => {
   const m = ctx.modules.get('official.wet-simulation') as WetSimulationModule | null
@@ -181,6 +193,14 @@ const drawStampsOrSplats = (
 ): void => {
   if (stamps.length === 0) return
   const id = managed.session.id
+  if (paintSourceStrokes.has(managed)) {
+    // PaintSource strokes go through the coverage + colored-tile path,
+    // not the renderer's per-stamp drawStamps. Coverage tiles are the
+    // single source of truth for both preview and finalize, so the
+    // user sees the same colored pixels mid-stroke and at pen-up.
+    dispatchPaintSourceStamps(ctx, managed, stamps)
+    return
+  }
   if (!wetStrokes.has(managed)) {
     ctx.renderer.drawStamps(id, stamps)
     return
@@ -195,6 +215,35 @@ const drawStampsOrSplats = (
   const layerId = managed.session.config.targetLayerId
   const splats = stampsToWetSplats(stamps, state)
   ctx.renderer.depositWetSplat?.(layerId, splats, state.resolvedParams)
+}
+
+const dispatchPaintSourceStamps = (
+  ctx: StrokeOpsContext,
+  managed: ManagedSession,
+  stamps: readonly StampCommand[],
+): void => {
+  const cache = paintSourceStrokes.get(managed)
+  if (!cache) return
+  const cfg = managed.session.config
+  const paint = cfg.resolvedPaint
+  if (!paint) return
+  const samplingSpace = cfg.resolvedPaintSamplingSpace ?? 'document'
+  const documentSize = cache.getDocumentSize()
+  // Add stamps to the sparse coverage cache. `addStamps` records the
+  // tiles whose alpha bytes changed; the dirty set drained below
+  // covers any tile a previous batch already touched but the renderer
+  // still needs an updated colored push for (e.g. paint-with-time
+  // sampling that depends on stamp metadata gathered later).
+  cache.addStamps(stamps)
+  const dirty = cache.drainDirty()
+  if (dirty.length === 0) return
+  const colored = colorCoverageWithPaintSource({
+    cache, paint, samplingSpace, documentSize,
+    tilesToColor: dirty,
+    constraint: cfg.resolvedConstraint,
+  })
+  if (colored.length === 0) return
+  ctx.renderer.previewPaintSourceStrokeTiles?.(managed.session.id, colored)
 }
 
 const nowMs = (): number => {
@@ -286,6 +335,7 @@ export const beginStrokeOp = (
     performanceTier: ctx.performance.getTier(),
     features: ctx.performance.getFeatures(),
     resolvedConstraint: resolvedConstraint.value,
+    paintContext: { paintImages: ctx.paintImages },
   })
   if (!locked.ok) return locked
   const managed = ctx.sessions.begin({
@@ -294,7 +344,18 @@ export const beginStrokeOp = (
     config: locked.value,
     startedAt,
   })
+  // Both stroke paths still call `beginActiveStroke` so the renderer
+  // can size up its active surface, register the resolved constraint
+  // mask, and (for non-PaintSource strokes) prepare to receive
+  // drawStamps. PaintSource strokes additionally allocate a sparse
+  // coverage cache; the renderer's `previewPaintSourceStrokeTiles`
+  // takes over from `drawStamps` for the duration of this stroke.
   ctx.renderer.beginActiveStroke(id, locked.value)
+  if (locked.value.resolvedPaint) {
+    paintSourceStrokes.set(managed, createStrokeCoverageCacheFromConfig(
+      locked.value, snapshot.size,
+    ))
+  }
   dirtyByStroke.set(managed, new DirtyTracker())
   lastEventByStroke.set(managed, validatedBegin.value)
   // Plan section 2.E — enter live_stroke on the first concurrent stroke.
@@ -485,6 +546,7 @@ export const finalizeStrokeOp = (
   const dirty = dirtyByStroke.get(managed)
   const snapshot = ctx.store.getSnapshot()
   const isWet = wetStrokes.has(managed)
+  const isPaintSource = paintSourceStrokes.has(managed)
   const resolvedConstraint: ResolvedRasterConstraint =
     managed.session.config.resolvedConstraint
   const hasMaskConstraint = resolvedConstraint.kind === 'mask'
@@ -496,7 +558,30 @@ export const finalizeStrokeOp = (
   // only mix against that baked reflectance, collapsing the math back toward
   // paint-over-paint). Tile-delta undo is a no-op for wet strokes in Phase 1;
   // Phase 3 will replace it with wet-state keyframe undo.
-  if (isWet) {
+  if (isPaintSource) {
+    // PaintSource finalize: tile-local commit. We re-color the
+    // touched coverage tiles through the resolved PaintSource (the
+    // exact same colored bytes the renderer was previewing) and
+    // source-over them onto BEFORE tiles. No full-document layer
+    // read; no second compute path that could diverge from preview.
+    const cache = paintSourceStrokes.get(managed)!
+    const cfg = managed.session.config
+    const paint = cfg.resolvedPaint!
+    const samplingSpace = cfg.resolvedPaintSamplingSpace ?? 'document'
+    const result = commitPaintSourceStrokeTiles({
+      renderer: ctx.renderer,
+      layerId,
+      cache,
+      paint,
+      samplingSpace,
+      documentSize: snapshot.size,
+      constraint: resolvedConstraint,
+    })
+    undoPayload = result.undoPayload
+    redoPayload = result.redoPayload
+    approxBytes = result.approxBytes
+    paintSourceStrokes.delete(managed)
+  } else if (isWet) {
     undoPayload = buildTileDelta(ctx.renderer, layerId, [])
     redoPayload = buildTileDelta(ctx.renderer, layerId, [])
     ctx.renderer.endWetLayer?.(layerId)
@@ -567,6 +652,9 @@ export const cancelStrokeOp = (ctx: StrokeOpsContext, id: StrokeId): EngineResul
   const managed = ctx.sessions.get(id)
   if (!managed) return err('missing_target', `stroke ${id} not active`)
   ctx.renderer.discardActiveStroke(id)
+  if (paintSourceStrokes.has(managed)) {
+    paintSourceStrokes.delete(managed)
+  }
   if (wetStrokes.has(managed)) {
     // Discard accumulated wet deposits without baking so the layer returns
     // to pre-stroke state.
