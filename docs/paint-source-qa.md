@@ -1,0 +1,175 @@
+# PaintSource QA harness
+
+A confidence pass for the BrushCoverageMask × PaintSource × Composite
+stroke pivot landed in PR #50 and PR #51. This is **not** a new
+drawing feature — it is a deterministic regression suite you can run
+locally, in vitest, and through Playwright / Codex via a browser
+global.
+
+The harness runs every scenario on an in-memory mock renderer (no
+WebGL, no canvas), so:
+
+* every run is byte-deterministic
+* no scenario depends on a host file upload or pointer event
+* `pnpm --filter @drawtopia/engine-demo test` exercises the same
+  scenarios the panel exposes
+
+## What it covers
+
+The harness is split into six categories. Every category has at least
+one scenario; many have several. Each scenario produces:
+
+* a list of pass/fail assertions
+* optional metrics (changed-pixel count, fringe score, preview/final
+  mismatch count, outside-mask painted pixels)
+* an optional thumbnail of the committed layer pixels (for the panel
+  UI)
+
+| Category          | Sample scenario ids                                                    |
+| ----------------- | ---------------------------------------------------------------------- |
+| `stroke-basics`   | `solid-red-stroke`, `rainbow-document-stroke`, `stripes-document-stroke`, `image-texture-document-stroke` |
+| `sampling-space`  | `document-vs-stroke-gradient`, `document-vs-stamp-pattern`, `stroke-space-phase-reset`, `stamp-space-repeat-per-dab` |
+| `image-texture`   | `image-texture-document`, `image-texture-stroke`, `image-texture-stamp` |
+| `selected-region` | `coloring-page-rainbow-region-brush`, `coloring-page-image-region-brush`, `coloring-page-region-boundary-cross` |
+| `bucket-fill`     | `bucket-fill-region-lock-on`, `bucket-fill-region-lock-off`, `bucket-fill-outside-region-blocks` |
+| `cancel`          | `paint-source-stroke-cancel`, `region-brush-cancel`                    |
+
+The full list comes from `listScenarios()` (or look at
+`apps/demo/src/qa/paint-source-scenarios.ts`).
+
+## Running it
+
+### From the demo UI
+
+1. `pnpm install`
+2. `pnpm --filter @drawtopia/engine-demo dev` — opens
+   `http://localhost:5174`
+3. Click the **PaintSource QA** tab.
+4. Click **Run all** (or pick a scenario in the sidebar and click
+   **Run scenario**).
+
+The summary in the sidebar shows passed/failed counts. Each scenario
+in the list shows a check / cross badge once it has run.
+
+### From vitest
+
+```sh
+pnpm --filter @drawtopia/engine-demo test
+```
+
+Runs `paint-source-assertions.test.ts` (assertion helpers in
+isolation) and `paint-source-scenarios.test.ts` (registry + a
+sampling of scenarios end-to-end). The full registry runs through
+`runAll()` in the registry test and the entire suite finishes in
+under a second.
+
+### From Codex / Playwright
+
+Once the dev server is running, the harness exposes a global on
+`window`:
+
+```ts
+type PaintSourceQAGlobal = {
+  runAll(): Promise<PaintSourceQAReport>
+  runScenario(id: string): Promise<PaintSourceQAScenarioResult>
+  listScenarios(): readonly PaintSourceQAScenarioMeta[]
+}
+
+(window as any).__PAINT_SOURCE_QA__: PaintSourceQAGlobal
+```
+
+Example Playwright snippet:
+
+```ts
+const report = await page.evaluate(() => window.__PAINT_SOURCE_QA__.runAll())
+expect(report.passed).toBe(true)
+```
+
+The global is installed as soon as `main.ts` finishes booting — it
+does not require the QA tab to be open.
+
+## Manual visual QA checklist
+
+Some things are not deterministically checkable from a mock renderer
+(real shader output, GPU rounding, the line-art compositor). Run
+through this list manually after a refactor of the PaintSource path:
+
+1. **PaintSource Stroke: Rainbow Document** — no pen-up pop. Mid-stroke
+   preview matches what's left on the canvas at pen-up.
+2. **PaintSource Stroke: Image Texture** — same property, but for
+   image-pattern paints.
+3. **Sampling spaces** — rainbow-gradient on a long single stroke
+   looks distinct between document / stroke / stamp.
+4. **Coloring page: region brush crossing boundary** — pick a region,
+   sweep across a black line into the next region. Paint stays inside
+   the picked region.
+5. **Coloring page: black line art on top** — paint may tuck under the
+   black outline (expanded mask) but the outline always stays visible.
+6. **Bucket fill with brush lock OFF** — toggle the coloring-page
+   brush lock off, then bucket-fill. Fill is still constrained to the
+   region; the page does not flood.
+7. **Cancel stroke** — start a stroke, drag, then press `Esc`. Preview
+   disappears and nothing commits.
+8. **Undo / redo** — round-trips one stroke, then a second stroke,
+   without crashing. The committed pixels are byte-stable.
+
+## How the bucket lock-off regression is caught
+
+The PR-#51 regression was **wiring**, not engine-side: the demo
+shared one `getConstraint()` between strokes and bucket fills, so
+toggling the brush-lock off let bucket fills receive `undefined` and
+flood the whole page. The harness guards against this in two layers:
+
+1. `resolveColoringPageWiring` (`apps/demo/src/coloring-page/region-brush-lock.ts`)
+   is a pure helper that, given a press point + lock toggle state,
+   returns `{ strokeConstraint, fillConstraint }`. Its unit tests
+   cover the four-case truth table:
+   - lock OFF + region found → `stroke=free`, `fill=region-paint`
+   - lock OFF + no region    → `stroke=free`, `fill=region-block`
+   - lock ON  + region found → both `region-paint`
+   - lock ON  + no region    → both `region-block`
+2. The QA scenarios `bucket-fill-region-lock-on` /
+   `bucket-fill-region-lock-off` /
+   `bucket-fill-outside-region-blocks` all derive their engine
+   constraint from `resolveColoringPageWiring` rather than handing
+   the engine a pre-built constraint. If a future refactor merges
+   the two paths back into a unified `getConstraint()`, the
+   `region-paint` expectation flips to `free` for the lock-off
+   variant and the scenario fails — same regression class, two
+   independent test surfaces.
+
+## Determinism notes
+
+* The harness's mock renderer is in
+  `apps/demo/src/qa/paint-source-mock-renderer.ts`. It implements the
+  same `DrawingRenderer` surface as the WebGL renderer but stores
+  tiles in an in-memory `Map`.
+* Document size is `512 × 256` for stroke / sampling scenarios, and
+  `64 × 32` for region / bucket scenarios. Both are small enough that
+  every scenario fits in a single 128 × 128 history tile so reads
+  back through `readLayerTile(layerId, 0, 0, 128)`.
+* The brush is a circle with hardness 0.6, fixed size 12, no
+  smoothing, no jitter (`QA_BRUSH` in `paint-source-qa-harness.ts`).
+* Image-texture scenarios use a generated 16 × 16 RGBA8 cyan/magenta
+  checker — never a host upload.
+* Region scenarios use a generated two-region line art (white
+  rectangles separated by a 2-pixel-wide black bar) — never a host
+  upload.
+
+## Known limitations
+
+* The harness exercises the engine through a mock renderer; it does
+  not catch shader-level regressions in the WebGL renderer (e.g.
+  texture-format rounding). The manual checklist above is the
+  intended counterpart.
+* Sampling-space comparisons assert "bytes differ" rather than a
+  specific byte pattern; that's enough to catch silent fall-back to
+  document sampling but not enough to nail down the exact pattern of
+  any given mode.
+* Wet / watercolor strokes are deliberately out of scope.
+* Brush textures and custom shape masks are deliberately out of scope.
+* The harness does not screenshot-diff. Adding a screenshot diff
+  pipeline is possible (Playwright already runs in
+  `scripts/capture-visual-tests.mts`) but not done here.
+* Each `runAll()` is sequential; the suite is fast enough that this
+  hasn't been an issue, but a larger suite might want a worker.

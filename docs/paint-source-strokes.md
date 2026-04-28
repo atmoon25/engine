@@ -351,3 +351,8 @@ Never acceptable, by design:
   in `packages/core/src/types/renderer.ts`.
 * See also: `docs/fill-operations.md` for PaintSource fills, which
   share the same `area mask × PaintSource → pixels` model.
+* QA / regression harness: `docs/paint-source-qa.md` —
+  `window.__PAINT_SOURCE_QA__` exposes deterministic scenarios for
+  preview / final parity, fringe detection, sampling-space
+  distinctness, region-brush clipping, bucket-fill safety, and
+  cancel behavior.

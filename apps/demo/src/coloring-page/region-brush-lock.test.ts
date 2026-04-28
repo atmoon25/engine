@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { detectRegionsFromRGBA } from './coloring-page-region-detection.js'
 import { buildExpandedRegionMask } from './coloring-page-mask.js'
 import {
-  resolveRegionBrushLock, buildBlockingMask,
+  resolveRegionBrushLock, buildBlockingMask, resolveColoringPageWiring,
 } from './region-brush-lock.js'
 
 const BLACK = [0, 0, 0, 255] as const
@@ -196,5 +196,85 @@ describe('selected-region mask construction', () => {
     expect(mask[0 * width + 4]).toBe(0)
     expect(mask[0 * width + 5]).toBe(0)
     expect(mask[0 * width + 6]).toBe(0)
+  })
+})
+
+describe('resolveColoringPageWiring (stroke / fill split)', () => {
+  // The four-case truth table from PR #51's review. If anyone
+  // collapses these back into a single `getConstraint()` that lets
+  // bucket fills receive `undefined` whenever the brush-lock toggle
+  // is off, the lock-OFF + region-found case below stops returning a
+  // region-locked fill constraint and this suite fails.
+
+  it('lock OFF + region found → strokes free, fill region-locked', () => {
+    const { regionData } = twoRegionFixture()
+    const inLeft = { x: 1, y: 1 }
+    const w = resolveColoringPageWiring({
+      regionData, point: inLeft, lockEnabled: false,
+    })
+    expect(w.strokeConstraint.kind).toBe('free')
+    expect(w.fillConstraint.kind).toBe('region-paint')
+    if (w.fillConstraint.kind !== 'region-paint') return
+    expect(w.fillConstraint.regionId).toBeGreaterThan(0)
+    // Selected region id reflects the region the bucket would target,
+    // even though the stroke is unconstrained.
+    expect(w.selectedRegionId).toBe(w.fillConstraint.regionId)
+  })
+
+  it('lock OFF + no region → strokes free, fill blocked', () => {
+    const { regionData } = twoRegionFixture()
+    // Far outside any region — the helper falls through to block.
+    const farOff = { x: 100, y: 100 }
+    const w = resolveColoringPageWiring({
+      regionData, point: farOff, lockEnabled: false,
+      nearestRegionMaxRadius: 0,
+    })
+    expect(w.strokeConstraint.kind).toBe('free')
+    expect(w.fillConstraint.kind).toBe('region-block')
+    expect(w.selectedRegionId).toBe(0)
+  })
+
+  it('lock ON + region found → strokes + fill both region-locked (same regionId)', () => {
+    const { regionData } = twoRegionFixture()
+    const w = resolveColoringPageWiring({
+      regionData, point: { x: 1, y: 1 }, lockEnabled: true,
+    })
+    expect(w.strokeConstraint.kind).toBe('region-paint')
+    expect(w.fillConstraint.kind).toBe('region-paint')
+    if (w.strokeConstraint.kind !== 'region-paint') return
+    if (w.fillConstraint.kind !== 'region-paint') return
+    expect(w.strokeConstraint.regionId).toBe(w.fillConstraint.regionId)
+  })
+
+  it('lock ON + no region → strokes + fill both blocked', () => {
+    const { regionData } = twoRegionFixture()
+    const w = resolveColoringPageWiring({
+      regionData, point: { x: 100, y: 100 }, lockEnabled: true,
+      nearestRegionMaxRadius: 0,
+    })
+    expect(w.strokeConstraint.kind).toBe('region-block')
+    expect(w.fillConstraint.kind).toBe('region-block')
+    expect(w.selectedRegionId).toBe(0)
+  })
+
+  it('regression guard: lock-OFF + region-found never silently produces a free fill', () => {
+    // Sweep both sides of the divider with the lock toggle off.
+    // Whichever region the press resolves to, the FILL constraint
+    // must remain region-locked. A unified `getConstraint()` that
+    // returned undefined when lock-off would fail this assertion.
+    const { regionData } = twoRegionFixture()
+    const leftPress = resolveColoringPageWiring({
+      regionData, point: { x: 1, y: 1 }, lockEnabled: false,
+    })
+    const rightPress = resolveColoringPageWiring({
+      regionData, point: { x: 5, y: 1 }, lockEnabled: false,
+    })
+    expect(leftPress.fillConstraint.kind).toBe('region-paint')
+    expect(rightPress.fillConstraint.kind).toBe('region-paint')
+    if (leftPress.fillConstraint.kind === 'region-paint'
+      && rightPress.fillConstraint.kind === 'region-paint') {
+      // Different regions selected for left vs right press.
+      expect(leftPress.fillConstraint.regionId).not.toBe(rightPress.fillConstraint.regionId)
+    }
   })
 })

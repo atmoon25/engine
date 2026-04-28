@@ -1,0 +1,242 @@
+/**
+ * Registry + runner for the PaintSource QA harness.
+ *
+ * Each registered entry pairs a static {@link PaintSourceQAScenarioMeta}
+ * (id / name / category / description) with a function that runs the
+ * scenario and returns a {@link PaintSourceQAScenarioResult}.
+ *
+ * The runner is intentionally synchronous — every scenario uses the
+ * in-memory mock renderer, so there is no async I/O to await. The
+ * public global wraps `runScenario` / `runAll` in promises so the
+ * Codex / Playwright surface can stay async-stable if a future
+ * scenario becomes async.
+ */
+
+import type {
+  PaintSourceQAReport, PaintSourceQAScenarioId,
+  PaintSourceQAScenarioMeta, PaintSourceQAScenarioResult,
+} from './paint-source-qa-types.js'
+import {
+  scenario_imageTextureDocumentStroke, scenario_rainbowDocumentStroke,
+  scenario_solidRedStroke, scenario_stripesDocumentStroke,
+} from './scenarios/paint-source-stroke-basics.js'
+import {
+  scenario_documentVsStampPattern, scenario_documentVsStrokeGradient,
+  scenario_stampSpaceRepeatPerDab, scenario_strokeSpacePhaseReset,
+} from './scenarios/paint-source-sampling-space.js'
+import {
+  scenario_imageTextureDocument, scenario_imageTextureStamp,
+  scenario_imageTextureStroke,
+} from './scenarios/paint-source-image-texture.js'
+import {
+  scenario_coloringPageImageRegionBrush,
+  scenario_coloringPageRainbowRegionBrush,
+  scenario_coloringPageRegionBoundaryCross,
+} from './scenarios/paint-source-selected-region.js'
+import {
+  scenario_bucketFillOutsideRegionBlocks, scenario_bucketFillRegionLockOff,
+  scenario_bucketFillRegionLockOn,
+} from './scenarios/paint-source-bucket-fill.js'
+import {
+  scenario_paintSourceStrokeCancel, scenario_regionBrushCancel,
+} from './scenarios/paint-source-cancel.js'
+
+export type PaintSourceQAScenarioFn = () => PaintSourceQAScenarioResult
+
+type RegistryEntry = PaintSourceQAScenarioMeta & {
+  readonly run: PaintSourceQAScenarioFn
+}
+
+/**
+ * Single source of truth for scenario metadata. The id / name /
+ * category / description here MUST match what the scenario function
+ * returns — `paint-source-scenarios.test.ts` enforces this so a
+ * drifting id can't slip past the test suite.
+ */
+const REGISTRY: readonly RegistryEntry[] = [
+  // 1. PaintSource stroke basics
+  {
+    id: 'solid-red-stroke',
+    name: 'Solid red stroke',
+    category: 'stroke-basics',
+    description: 'Solid red PaintSource stroke. No fringe, preview/final parity, undo/redo stable.',
+    run: scenario_solidRedStroke,
+  },
+  {
+    id: 'rainbow-document-stroke',
+    name: 'Rainbow gradient (document)',
+    category: 'stroke-basics',
+    description: 'Document-space rainbow gradient stroke. Preview matches final commit; no pen-up pop.',
+    run: scenario_rainbowDocumentStroke,
+  },
+  {
+    id: 'stripes-document-stroke',
+    name: 'Stripes pattern (document)',
+    category: 'stroke-basics',
+    description: 'Document-space stripes pattern. Preview matches final commit; tiles are premultiplied.',
+    run: scenario_stripesDocumentStroke,
+  },
+  {
+    id: 'image-texture-document-stroke',
+    name: 'Image texture (document)',
+    category: 'stroke-basics',
+    description: 'Document-space image-pattern stroke using a deterministic 16×16 checker texture.',
+    run: scenario_imageTextureDocumentStroke,
+  },
+  // 2. Sampling-space comparison
+  {
+    id: 'document-vs-stroke-gradient',
+    name: 'Sampling: document vs stroke (rainbow)',
+    category: 'sampling-space',
+    description: 'Same rainbow gradient rendered with paintSamplingSpace=document vs stroke. Bytes must differ.',
+    run: scenario_documentVsStrokeGradient,
+  },
+  {
+    id: 'document-vs-stamp-pattern',
+    name: 'Sampling: document vs stamp (dots)',
+    category: 'sampling-space',
+    description: 'Same dots pattern rendered with paintSamplingSpace=document vs stamp. Bytes must differ.',
+    run: scenario_documentVsStampPattern,
+  },
+  {
+    id: 'stroke-space-phase-reset',
+    name: 'Sampling: stroke-space phase reset',
+    category: 'sampling-space',
+    description: 'Two stroke-space strokes at different doc positions both write non-empty pixels (pattern phase resets per stroke).',
+    run: scenario_strokeSpacePhaseReset,
+  },
+  {
+    id: 'stamp-space-repeat-per-dab',
+    name: 'Sampling: stamp-space repeats per dab',
+    category: 'sampling-space',
+    description: 'Stamp-space stroke writes non-empty pixels. Combined with document-vs-stamp this proves the path is wired.',
+    run: scenario_stampSpaceRepeatPerDab,
+  },
+  // 3. Image texture strokes
+  {
+    id: 'image-texture-document',
+    name: 'Image texture (document)',
+    category: 'image-texture',
+    description: '16×16 RGBA8 checker, document sampling space.',
+    run: scenario_imageTextureDocument,
+  },
+  {
+    id: 'image-texture-stroke',
+    name: 'Image texture (stroke)',
+    category: 'image-texture',
+    description: '16×16 RGBA8 checker, stroke-local sampling space.',
+    run: scenario_imageTextureStroke,
+  },
+  {
+    id: 'image-texture-stamp',
+    name: 'Image texture (stamp)',
+    category: 'image-texture',
+    description: '16×16 RGBA8 checker, stamp-local sampling space.',
+    run: scenario_imageTextureStamp,
+  },
+  // 4. Selected-region brush
+  {
+    id: 'coloring-page-rainbow-region-brush',
+    name: 'Coloring page: rainbow region brush',
+    category: 'selected-region',
+    description: 'Rainbow PaintSource stroke clipped to LEFT region; sweep crosses the divider.',
+    run: scenario_coloringPageRainbowRegionBrush,
+  },
+  {
+    id: 'coloring-page-image-region-brush',
+    name: 'Coloring page: image region brush',
+    category: 'selected-region',
+    description: 'Image-pattern PaintSource (16×16 RGBA8 checker) clipped to the LEFT region — covers the combined image-pattern × selected-region path.',
+    run: scenario_coloringPageImageRegionBrush,
+  },
+  {
+    id: 'coloring-page-region-boundary-cross',
+    name: 'Coloring page: boundary cross',
+    category: 'selected-region',
+    description: 'Solid red stroke explicitly sweeps from left region into right region; bytes must remain in left.',
+    run: scenario_coloringPageRegionBoundaryCross,
+  },
+  // 5. Bucket / fill safety
+  {
+    id: 'bucket-fill-region-lock-on',
+    name: 'Bucket fill: region lock ON',
+    category: 'bucket-fill',
+    description: 'Lock ON + region found. Wiring resolves both stroke + fill to region-paint; the engine fill stays inside the picked region.',
+    run: scenario_bucketFillRegionLockOn,
+  },
+  {
+    id: 'bucket-fill-region-lock-off',
+    name: 'Bucket fill: brush-lock OFF (still constrained)',
+    category: 'bucket-fill',
+    description: 'Lock OFF + region found. Wiring split: stroke→free, fill→region-paint. The bucket path must NOT receive undefined when a coloring page is loaded.',
+    run: scenario_bucketFillRegionLockOff,
+  },
+  {
+    id: 'bucket-fill-outside-region-blocks',
+    name: 'Bucket fill: outside region blocks',
+    category: 'bucket-fill',
+    description: 'Lock OFF, press on the dividing line. Wiring fill constraint = region-block; bucket cannot flood the page.',
+    run: scenario_bucketFillOutsideRegionBlocks,
+  },
+  // 6. Cancel behavior
+  {
+    id: 'paint-source-stroke-cancel',
+    name: 'PaintSource stroke: cancel',
+    category: 'cancel',
+    description: 'Begin a PaintSource stroke, append moves, cancel — no preview tiles, no committed pixels, no history.',
+    run: scenario_paintSourceStrokeCancel,
+  },
+  {
+    id: 'region-brush-cancel',
+    name: 'Region brush: cancel',
+    category: 'cancel',
+    description: 'Begin a constrained PaintSource stroke (left-region mask), cancel — no preview tiles remain.',
+    run: scenario_regionBrushCancel,
+  },
+]
+
+const META_BY_ID = new Map<PaintSourceQAScenarioId, PaintSourceQAScenarioMeta>(
+  REGISTRY.map(e => [e.id, { id: e.id, name: e.name, category: e.category, description: e.description }]),
+)
+const RUN_BY_ID = new Map<PaintSourceQAScenarioId, PaintSourceQAScenarioFn>(
+  REGISTRY.map(e => [e.id, e.run]),
+)
+
+export const listScenarios = (): readonly PaintSourceQAScenarioMeta[] =>
+  REGISTRY.map(e => ({ id: e.id, name: e.name, category: e.category, description: e.description }))
+
+export const runScenario = (id: PaintSourceQAScenarioId): PaintSourceQAScenarioResult => {
+  const fn = RUN_BY_ID.get(id)
+  const meta = META_BY_ID.get(id)
+  if (!fn || !meta) {
+    return {
+      id,
+      name: id,
+      category: 'stroke-basics',
+      description: 'unknown scenario',
+      passed: false,
+      assertions: [{ name: 'scenario exists', passed: false, message: `unknown scenario id: ${id}` }],
+      durationMs: 0,
+      errorMessage: `unknown scenario id: ${id}`,
+    }
+  }
+  return fn()
+}
+
+export const runAll = (): PaintSourceQAReport => {
+  const startedAt = performance.now()
+  const generatedAt = new Date().toISOString()
+  const scenarios: PaintSourceQAScenarioResult[] = []
+  for (const e of REGISTRY) scenarios.push(e.run())
+  const passedCount = scenarios.filter(s => s.passed).length
+  const failedCount = scenarios.length - passedCount
+  return {
+    passed: failedCount === 0,
+    total: scenarios.length,
+    passedCount,
+    failedCount,
+    scenarios,
+    generatedAt,
+    durationMs: performance.now() - startedAt,
+  }
+}

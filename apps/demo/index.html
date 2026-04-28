@@ -41,25 +41,35 @@
       body > main,
       body > section#visual-tests,
       body > section#eval,
-      body > section#coloring-page { grid-area: content; }
+      body > section#coloring-page,
+      body > section#paint-source-qa { grid-area: content; }
       body > footer.statusbar { grid-area: footer; }
 
-      /* Hide toolbar + canvas stage while on the tests / eval / coloring-page tabs, and vice versa. */
+      /* Hide toolbar + canvas stage while on the tests / eval / coloring-page / paint-source-qa tabs, and vice versa. */
       body.view-tests > header.toolbar { display: none; }
       body.view-tests > main { display: none; }
       body.view-tests > section#eval { display: none; }
       body.view-tests > section#coloring-page { display: none; }
+      body.view-tests > section#paint-source-qa { display: none; }
       body.view-canvas > section#visual-tests { display: none; }
       body.view-canvas > section#eval { display: none; }
       body.view-canvas > section#coloring-page { display: none; }
+      body.view-canvas > section#paint-source-qa { display: none; }
       body.view-eval > header.toolbar { display: none; }
       body.view-eval > main { display: none; }
       body.view-eval > section#visual-tests { display: none; }
       body.view-eval > section#coloring-page { display: none; }
+      body.view-eval > section#paint-source-qa { display: none; }
       body.view-coloring-page > header.toolbar { display: none; }
       body.view-coloring-page > main { display: none; }
       body.view-coloring-page > section#visual-tests { display: none; }
       body.view-coloring-page > section#eval { display: none; }
+      body.view-coloring-page > section#paint-source-qa { display: none; }
+      body.view-paint-source-qa > header.toolbar { display: none; }
+      body.view-paint-source-qa > main { display: none; }
+      body.view-paint-source-qa > section#visual-tests { display: none; }
+      body.view-paint-source-qa > section#eval { display: none; }
+      body.view-paint-source-qa > section#coloring-page { display: none; }
 
       /* Brush Eval panel layout */
       section#eval {
@@ -921,6 +931,7 @@
       <button class="tab" id="tab-tests" role="tab" aria-selected="false" data-view="tests">Visual tests</button>
       <button class="tab" id="tab-eval" role="tab" aria-selected="false" data-view="eval">Brush Eval</button>
       <button class="tab" id="tab-coloring-page" role="tab" aria-selected="false" data-view="coloring-page">Coloring Page</button>
+      <button class="tab" id="tab-paint-source-qa" role="tab" aria-selected="false" data-view="paint-source-qa">PaintSource QA</button>
     </nav>
 
     <header class="toolbar">
@@ -1320,6 +1331,22 @@
           <canvas id="coloring-page-debug" width="240" height="180"></canvas>
           <canvas id="coloring-page-line-art" width="240" height="180"></canvas>
         </div>
+      </div>
+    </section>
+
+    <section id="paint-source-qa" role="tabpanel" aria-labelledby="tab-paint-source-qa">
+      <aside class="ps-qa-sidebar">
+        <div class="ps-qa-summary" id="ps-qa-summary"></div>
+        <div class="ps-qa-list" id="ps-qa-scenario-list" role="listbox" aria-label="PaintSource QA scenarios"></div>
+      </aside>
+      <div class="ps-qa-main">
+        <div class="ps-qa-toolbar">
+          <button class="btn" id="ps-qa-run-one" type="button">Run scenario</button>
+          <button class="btn" id="ps-qa-run-all" type="button">Run all</button>
+          <button class="btn" id="ps-qa-copy-json" type="button">Copy JSON</button>
+          <span id="ps-qa-status" class="ps-qa-status"></span>
+        </div>
+        <div id="ps-qa-detail"></div>
       </div>
     </section>
 

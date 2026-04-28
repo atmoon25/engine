@@ -1,0 +1,203 @@
+/* PaintSource QA panel styles. Shares colors / spacing with the
+ * Brush Eval panel to keep the demo's tabs visually coherent. */
+
+section#paint-source-qa {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  gap: 0;
+  overflow: hidden;
+}
+
+.ps-qa-sidebar {
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.ps-qa-toolbar {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.ps-qa-status {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.ps-qa-summary {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-soft);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ps-qa-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.ps-qa-group {
+  margin-bottom: 12px;
+}
+
+.ps-qa-group-heading {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+  padding: 4px 6px;
+}
+
+.ps-qa-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.ps-qa-row:hover { background: var(--bg-elevated); }
+.ps-qa-row.selected { background: var(--accent-soft); }
+
+.ps-qa-row-label { flex: 1; }
+
+.ps-qa-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-elevated);
+  color: var(--text-soft);
+}
+.ps-qa-badge.pass { background: #1f3a23; color: #80e08a; }
+.ps-qa-badge.fail { background: #3a1f1f; color: #ff8b8b; }
+.ps-qa-badge.pending { background: var(--bg-input); color: var(--text-muted); }
+
+.ps-qa-main {
+  overflow-y: auto;
+  padding: 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ps-qa-detail-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.ps-qa-detail-title-row h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.ps-qa-verdict {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+.ps-qa-verdict.pass { background: #1f3a23; color: #80e08a; }
+.ps-qa-verdict.fail { background: #3a1f1f; color: #ff8b8b; }
+
+.ps-qa-duration {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.ps-qa-description {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.ps-qa-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.ps-qa-thumb {
+  border: 1px solid var(--border);
+  background: #0f0f0f;
+  image-rendering: pixelated;
+  /* Cap displayed size at a manageable resolution; the thumbnail
+   * canvas is sized to the document while displayed CSS-wise at
+   * a fixed maximum. */
+  max-width: 100%;
+  max-height: 240px;
+  align-self: flex-start;
+}
+
+.ps-qa-assertions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ps-qa-assertion {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.ps-qa-assertion.pass { background: #122116; color: #c4e8c8; }
+.ps-qa-assertion.fail { background: #221212; color: #f6c4c4; }
+
+.ps-qa-icon { font-weight: 700; min-width: 12px; }
+.ps-qa-message {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #aa9090;
+  margin-left: 20px;
+  margin-top: 2px;
+}
+
+.ps-qa-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.ps-qa-metric-row { display: flex; gap: 12px; }
+.ps-qa-metric-key { color: var(--text-muted); min-width: 200px; }
+.ps-qa-metric-val { color: var(--text-soft); }
+
+.ps-qa-error {
+  background: #1c0a0a;
+  color: #f6c4c4;
+  padding: 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  white-space: pre-wrap;
+}

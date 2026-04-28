@@ -96,3 +96,79 @@ export const buildBlockingMask = (
   regionData: ColoringPageRegionData,
 ): Uint8Array =>
   new Uint8Array(regionData.imageWidth * regionData.imageHeight)
+
+/**
+ * Per-tool wiring decision for a single press. The brush-lock toggle
+ * is brush-specific: when off, strokes paint freely while bucket /
+ * fill stays region-locked. This is the regression PR #51's review
+ * caught — the demo used to gate both via one shared `getConstraint`
+ * which let bucket fills receive `undefined` and flood the whole
+ * page.
+ *
+ * Each output describes the *concept* of the constraint, decoupled
+ * from the engine's `RasterConstraint` shape so the demo wiring can
+ * map `'region-paint'` to either `mask-ref` (cached asset) or
+ * `mask-inline` (one-shot) as it sees fit:
+ *
+ *   - `'free'`         — no constraint, paint freely
+ *   - `'region-paint'` — constraint is the expanded mask of `regionId`
+ *   - `'region-block'` — constraint is an all-zero mask, every pixel
+ *                        rejected
+ *
+ * Bucket / fill never resolves to `'free'` — when the user presses
+ * outside any region, the bucket is intentionally blocked, never
+ * unbounded. Strokes resolve to `'free'` whenever the lock toggle is
+ * off, regardless of what the press point hit.
+ */
+export type ColoringPageConstraintKind =
+  | { readonly kind: 'free' }
+  | { readonly kind: 'region-paint'; readonly regionId: number }
+  | { readonly kind: 'region-block' }
+
+export type ColoringPageWiringInput = RegionBrushLockInput
+
+export type ColoringPageWiring = {
+  readonly strokeConstraint: ColoringPageConstraintKind
+  readonly fillConstraint: ColoringPageConstraintKind
+  /** Region id selected for status / diagnostics. 0 = none. */
+  readonly selectedRegionId: number
+}
+
+/**
+ * Pure helper capturing the demo's "constraint split" between
+ * strokes and fills given a coloring page, a press point, and the
+ * brush-lock toggle state. The four cases the harness asserts are:
+ *
+ *   - lock OFF + region found → strokes free, fill region-locked
+ *   - lock OFF + no region    → strokes free, fill blocked
+ *   - lock ON  + region found → strokes + fill both region-locked
+ *   - lock ON  + no region    → strokes + fill both blocked
+ *
+ * Mirrors the runtime decision baked into `wireColoringPageMode`
+ * (`getStrokeConstraint` honors the toggle; `getConstraint` ignores
+ * it). If a future refactor re-merges the two paths, the
+ * lock-OFF + region-found case stops returning a region-locked fill
+ * constraint and the matching test fails — that's the regression
+ * guard.
+ */
+export const resolveColoringPageWiring = (
+  input: ColoringPageWiringInput,
+): ColoringPageWiring => {
+  // Region resolution always runs as if the lock were on so the
+  // press point translates into a concrete decision. The wiring
+  // then re-applies the toggle to the *stroke* output only.
+  const regionDecision = resolveRegionBrushLock({ ...input, lockEnabled: true })
+  const fillConstraint: ColoringPageConstraintKind =
+    regionDecision.kind === 'paint'
+      ? { kind: 'region-paint', regionId: regionDecision.regionId }
+      : { kind: 'region-block' }
+  const strokeConstraint: ColoringPageConstraintKind = input.lockEnabled
+    ? fillConstraint
+    : { kind: 'free' }
+  return {
+    strokeConstraint,
+    fillConstraint,
+    selectedRegionId:
+      regionDecision.kind === 'paint' ? regionDecision.regionId : 0,
+  }
+}
