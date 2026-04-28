@@ -26,7 +26,10 @@ import { wireVisualTestsPanel } from './ui/visual-tests-panel.js'
 import { wireEvalPanel } from './ui/eval-panel.js'
 import { wireColoringPageRegionTestPanel } from './ui/coloring-page-region-test.js'
 import { wireColoringPageMode } from './ui/coloring-page-mode.js'
+import { wirePaintSourceQAPanel } from './ui/paint-source-qa-panel.js'
+import { installPaintSourceQAGlobal } from './qa/paint-source-qa-global.js'
 import './ui/coloring-page-region-test.css'
+import './ui/paint-source-qa.css'
 
 const stage = document.querySelector<HTMLCanvasElement>('#stage')
 const overlay = document.querySelector<HTMLCanvasElement>('#overlay')
@@ -492,22 +495,54 @@ const coloringPagePanel = wireColoringPageRegionTestPanel({
 
 // Tab switching — toggles the body class; the tests panel lazily renders the
 // first time it's opened (cheap no-op on subsequent opens if unchanged).
+// PaintSource QA panel — isolated harness on its own (mock) renderer.
+// All scenarios run in-memory; the panel just orchestrates and renders.
+const psQaList = document.getElementById('ps-qa-scenario-list') as HTMLElement | null
+const psQaDetail = document.getElementById('ps-qa-detail') as HTMLElement | null
+const psQaSummary = document.getElementById('ps-qa-summary') as HTMLElement | null
+const psQaStatus = document.getElementById('ps-qa-status') as HTMLElement | null
+const psQaRunOne = document.getElementById('ps-qa-run-one') as HTMLButtonElement | null
+const psQaRunAll = document.getElementById('ps-qa-run-all') as HTMLButtonElement | null
+const psQaCopyJson = document.getElementById('ps-qa-copy-json') as HTMLButtonElement | null
+const paintSourceQAPanel = (
+  psQaList && psQaDetail && psQaSummary && psQaStatus
+  && psQaRunOne && psQaRunAll && psQaCopyJson
+)
+  ? wirePaintSourceQAPanel({
+      scenarioList: psQaList,
+      detailEl: psQaDetail,
+      summaryEl: psQaSummary,
+      statusEl: psQaStatus,
+      runAllButton: psQaRunAll,
+      runOneButton: psQaRunOne,
+      copyJsonButton: psQaCopyJson,
+    })
+  : null
+// Always install the browser global, even if the panel DOM elements
+// were stripped — Codex / Playwright drives the harness through this
+// surface independently of the visible UI.
+installPaintSourceQAGlobal()
+
 let testsRenderedOnce = false
 let evalRenderedOnce = false
 let coloringPageRenderedOnce = false
+let paintSourceQARenderedOnce = false
 const tabCanvas = document.getElementById('tab-canvas') as HTMLButtonElement | null
 const tabTests = document.getElementById('tab-tests') as HTMLButtonElement | null
 const tabEval = document.getElementById('tab-eval') as HTMLButtonElement | null
 const tabColoringPage = document.getElementById('tab-coloring-page') as HTMLButtonElement | null
-const setView = (view: 'canvas' | 'tests' | 'eval' | 'coloring-page'): void => {
+const tabPaintSourceQA = document.getElementById('tab-paint-source-qa') as HTMLButtonElement | null
+const setView = (view: 'canvas' | 'tests' | 'eval' | 'coloring-page' | 'paint-source-qa'): void => {
   document.body.classList.toggle('view-canvas', view === 'canvas')
   document.body.classList.toggle('view-tests', view === 'tests')
   document.body.classList.toggle('view-eval', view === 'eval')
   document.body.classList.toggle('view-coloring-page', view === 'coloring-page')
+  document.body.classList.toggle('view-paint-source-qa', view === 'paint-source-qa')
   tabCanvas?.setAttribute('aria-selected', view === 'canvas' ? 'true' : 'false')
   tabTests?.setAttribute('aria-selected', view === 'tests' ? 'true' : 'false')
   tabEval?.setAttribute('aria-selected', view === 'eval' ? 'true' : 'false')
   tabColoringPage?.setAttribute('aria-selected', view === 'coloring-page' ? 'true' : 'false')
+  tabPaintSourceQA?.setAttribute('aria-selected', view === 'paint-source-qa' ? 'true' : 'false')
   if (view === 'tests' && !testsRenderedOnce) {
     testsRenderedOnce = true
     visualTests.refresh()
@@ -520,11 +555,16 @@ const setView = (view: 'canvas' | 'tests' | 'eval' | 'coloring-page'): void => {
     coloringPageRenderedOnce = true
     coloringPagePanel.refresh()
   }
+  if (view === 'paint-source-qa' && !paintSourceQARenderedOnce) {
+    paintSourceQARenderedOnce = true
+    paintSourceQAPanel?.refresh()
+  }
 }
 tabCanvas?.addEventListener('click', () => setView('canvas'))
 tabTests?.addEventListener('click', () => setView('tests'))
 tabEval?.addEventListener('click', () => setView('eval'))
 tabColoringPage?.addEventListener('click', () => setView('coloring-page'))
+tabPaintSourceQA?.addEventListener('click', () => setView('paint-source-qa'))
 
 // PaintSource stroke panel — when toggled on, supplies a PaintSource +
 // sampling space for every new stroke so the engine takes the
@@ -614,6 +654,7 @@ window.addEventListener('beforeunload', () => {
   bucket.dispose()
   maskDemo.dispose()
   psPanel?.dispose()
+  paintSourceQAPanel?.dispose()
   coloringPageMode?.dispose()
   adapter.dispose()
   engine.dispose()
