@@ -34,6 +34,7 @@ export type {
 } from './types/stroke.js'
 export {
   StrokeCoverageCache, COVERAGE_TILE_SIZE, DOCUMENT_TEXTURE_BASE_PERIOD,
+  PROCEDURAL_TEXTURE_NATURAL_PERIOD,
   createStrokeCoverageCacheFromConfig,
 } from './engine/operations/stroke-coverage.js'
 export type {

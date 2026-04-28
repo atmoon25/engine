@@ -213,13 +213,34 @@ only alpha modulates coverage.
 | `per-stroke`      | stroke-local — U along tangent + cumulative path, V perpendicular; phase resets per stroke |
 | `rolling`         | **iceboxed** for PaintSource strokes — `unsupported_feature` |
 
+#### Period semantics (texture scale)
+
+All three CPU mappings share one period rule so `texture.scale = 1`
+maps "one texel per doc pixel" — i.e. the texture reads at its
+natural visual scale:
+
+* asset textures use `texture.alpha.width` (the asset's pixel
+  dimensions) as the natural period;
+* procedural textures (`grain` / `weave` / `dots`) use
+  `PROCEDURAL_TEXTURE_NATURAL_PERIOD = 64` doc pixels.
+
+`texture.scale` multiplies this period: `scale = 2` makes the
+pattern twice as large, `scale = 0.5` packs twice as many copies into
+the same span.
+
+> **Why this matters:** an earlier draft tied `per-stamp` and
+> `per-stroke` periods to `stamp.size`, which collapsed to per-pixel
+> noise on small brushes (a 6 px pencil with a 128 px texture saw
+> ~21 texels per doc pixel — visually indistinguishable from any
+> other mapping). With the natural-period rule, all three modes
+> preserve the texture's structure and read as visibly different
+> behaviors.
+
 #### Document mapping (scratch-off feel)
 
 `texture.mapping = 'document'` samples the brush texture's alpha at
-`(docX, docY) / period`, where `period = texture.scale ×
-DOCUMENT_TEXTURE_BASE_PERIOD` (32 doc pixels at `scale = 1`). This
-coordinate space is independent of stamp pose and stroke direction,
-so:
+`(docX, docY) / period`. This coordinate space is independent of
+stamp pose and stroke direction, so:
 
 * the same doc pixel always reads the same texture cell, no matter
   which stroke or stamp painted it;
@@ -230,6 +251,15 @@ so:
 
 This is the right mode for chalky / weave / paper-grain feels where
 the user expects strokes to align to the underlying canvas.
+
+`per-stroke` uses the same period and the same procedural / asset
+texture, but anchors the UV origin to the stroke's own start instead
+of the document origin — so the pattern flows along the stroke and
+resets phase per pen-down.
+
+`per-stamp` keeps its stamp-relative period (`tex.scale × stamp.size`
+— one full texture revolution per dab), since the whole point of
+that mode is "the texture re-anchors on every dab."
 
 `'document'` brush texture mapping is *coverage-only* — completely
 independent of `paintSamplingSpace = 'document'`, which controls

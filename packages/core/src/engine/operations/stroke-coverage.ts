@@ -48,14 +48,23 @@ import {
 export const COVERAGE_TILE_SIZE = 128
 
 /**
- * Base tiling period in document pixels for `texture.mapping ===
- * 'document'`. With `texture.scale = 1`, the texture tiles once every
- * 32 doc pixels — small enough that a typical 12-30 px brush passes
- * over multiple cells, large enough that the pattern is recognisable
- * across separate strokes. Authors scale this up/down via
- * `texture.scale`.
+ * Period in document pixels for procedural brush textures (`grain`,
+ * `weave`, `dots`) under `'document'` and `'per-stroke'` mapping at
+ * `texture.scale = 1`. Sized so the procedural pattern's natural
+ * structure (16-cell grain, full-cycle weave, dot lattice) reads at
+ * brush-stroke scale rather than collapsing to per-pixel noise. Asset
+ * textures use their own pixel width as the natural period instead.
  */
-export const DOCUMENT_TEXTURE_BASE_PERIOD = 32
+export const PROCEDURAL_TEXTURE_NATURAL_PERIOD = 64
+
+/**
+ * @deprecated Retained for the existing public export. New code reads
+ * the texture's natural period via `tex.alpha?.width` (or the
+ * procedural fallback above). The `'document'` mapping picked 32 by
+ * default before that scaling was wired up, which made the pattern
+ * collapse to per-pixel noise once `tex.scale` was small.
+ */
+export const DOCUMENT_TEXTURE_BASE_PERIOD = PROCEDURAL_TEXTURE_NATURAL_PERIOD
 
 /**
  * Single coverage tile. `alpha[i]` is the brush coverage at the doc
@@ -513,22 +522,28 @@ export class StrokeCoverageCache {
    * Sample the brush texture's alpha at this pixel according to the
    * texture's mapping mode. Returns `[0, 1]`.
    *
-   *   - `document` — UV is sampled in document/canvas pixel
-   *     coordinates so separate strokes line up to the same texture
-   *     field. Pixel-stable: the same `(docX, docY)` always returns
-   *     the same alpha regardless of which stamp/stroke painted it,
-   *     stamp rotation, or stroke direction. Texture rotation pivots
-   *     around the document origin so it stays document-stable too.
-   *     This is the "scratch-off paper" mental model.
-   *   - `per-stamp` — UV is stamp-local, so the texture re-anchors
-   *     on every dab. Stretches with stamp size; rotates with texture
-   *     rotation (relative to the stamp's already-inverse-rotated
-   *     local frame).
-   *   - `per-stroke` — UV runs along the stroke axis (cumulative path
-   *     distance + projection along the stamp's tangent for U,
-   *     perpendicular for V). The pattern stays continuous across
-   *     overlapping stamps and resets phase per stroke, which is
-   *     visually distinct from per-stamp re-anchoring.
+   * Period semantics — `tex.scale = 1` means "one texel per doc
+   * pixel" so the texture's natural visual structure is preserved:
+   *
+   *   - asset textures use `tex.alpha.width` (the asset's pixel
+   *     dimensions) as the natural period;
+   *   - procedural textures (`grain` / `weave` / `dots`) use
+   *     {@link PROCEDURAL_TEXTURE_NATURAL_PERIOD} (64 doc pixels).
+   *
+   * Then per-mode behavior:
+   *
+   *   - `document` — UV in document/canvas pixel coordinates; the
+   *     same `(docX, docY)` always returns the same alpha. Texture
+   *     rotation pivots around the document origin so the pattern
+   *     stays anchored across strokes — the "scratch-off paper" feel.
+   *   - `per-stroke` — UV runs along the stroke axis (cumulative
+   *     path distance + projection along the stamp's tangent for U,
+   *     perpendicular for V). Visually the same period as `document`
+   *     but anchored to the stroke origin, so the pattern flows with
+   *     the stroke and resets phase per stroke begin.
+   *   - `per-stamp` — UV is stamp-local with one full texture
+   *     revolution per stamp footprint. Each dab re-anchors the
+   *     pattern at its own center.
    *
    * `'rolling'` is rejected at lock time so it never reaches here.
    */
@@ -539,14 +554,11 @@ export class StrokeCoverageCache {
     stamp: StrokeStampMetadata,
     docX: number, docY: number,
   ): number {
+    const naturalPeriod = tex.alpha?.width ?? PROCEDURAL_TEXTURE_NATURAL_PERIOD
     let u: number
     let v: number
     if (tex.mapping === 'document') {
-      // Document-space mapping: UV is independent of stamp pose, so
-      // texture rotation pivots around the document origin (not the
-      // stamp center) — keeps the texture pattern stable across
-      // strokes even when individual stamps are rotated.
-      const period = Math.max(1e-6, tex.scale * DOCUMENT_TEXTURE_BASE_PERIOD)
+      const period = Math.max(1e-6, tex.scale * naturalPeriod)
       u = docX / period
       v = docY / period
     } else if (tex.mapping === 'per-stroke') {
@@ -554,7 +566,9 @@ export class StrokeCoverageCache {
       // local frame) back through the stamp's rotation to recover the
       // doc-space delta, then onto the stroke tangent for U and the
       // perpendicular for V. Add the stamp's cumulative path distance
-      // so the pattern progresses along the stroke.
+      // so the pattern progresses along the stroke. Period matches
+      // 'document' so the texture reads at the same visual scale —
+      // just anchored to the stroke origin instead of the canvas.
       const cosS = Math.cos(stamp.rotation)
       const sinS = Math.sin(stamp.rotation)
       const dx = lx * cosS - ly * sinS
@@ -563,17 +577,17 @@ export class StrokeCoverageCache {
       const tdy = stamp.tangent.dy
       const pu = stamp.cumulativeStrokeDistance + (dx * tdx + dy * tdy)
       const pv = -dx * tdy + dy * tdx
-      // Texture scale is in stamp radii — divide by `stamp.size` so a
-      // larger brush still tiles the texture once per `size`-pixels.
-      const period = Math.max(1e-6, tex.scale * Math.max(1, stamp.size))
+      const period = Math.max(1e-6, tex.scale * naturalPeriod)
       u = pu / period
       v = pv / period
     } else {
-      // per-stamp: stamp-local lx, ly. Period = scale * stamp radius
-      // so `scale = 1` tiles roughly once across the stamp footprint.
-      const period = Math.max(1e-6, tex.scale * Math.max(0.5, stamp.size * 0.5))
-      u = lx / period
-      v = ly / period
+      // per-stamp: stamp-local lx, ly. One full texture revolution
+      // across the stamp footprint at scale=1 — the texture re-anchors
+      // on every dab. Shift by 0.5 so UV in [0, 1] spans the stamp
+      // without wrapping mid-dab.
+      const period = Math.max(1e-6, tex.scale * Math.max(1, stamp.size))
+      u = lx / period + 0.5
+      v = ly / period + 0.5
     }
     if (texRotSin !== 0) {
       const ru = u * texRotCos + v * texRotSin

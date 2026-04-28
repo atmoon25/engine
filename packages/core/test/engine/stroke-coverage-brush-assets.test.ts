@@ -436,3 +436,58 @@ describe('StrokeCoverageCache document texture mapping', () => {
     expect(comparable).toBeGreaterThan(10)
   })
 })
+
+describe('brush texture mapping produces visually distinct outputs', () => {
+  // Regression: with the old period semantics, document/per-stroke/
+  // per-stamp all collapsed to per-pixel noise on small brushes
+  // because the period was tied to stamp.size. The new period uses
+  // the texture's natural width (or the procedural fallback), so the
+  // three modes paint genuinely different alpha bytes for the same
+  // stroke.
+  const buildOnce = (mapping: 'document' | 'per-stroke' | 'per-stamp'): Uint8Array => {
+    // Use the procedural grain sampler — no asset, period falls back
+    // to PROCEDURAL_TEXTURE_NATURAL_PERIOD. Tests stay deterministic
+    // (grain is a closed-form hash).
+    const coverage: ResolvedBrushCoverage = {
+      shapeAlpha: null,
+      texture: {
+        kind: 'grain', mapping, scale: 1, rotation: 0, opacity: 1, alpha: null,
+      },
+    }
+    const cache = new StrokeCoverageCache(
+      { width: 256, height: 256 }, COVERAGE_TILE_SIZE, 1, 1,
+      null, 'document', { kind: 'none' }, coverage,
+    )
+    cache.addStamps([
+      stamp({ position: { x: 30, y: 50 }, size: 12 }),
+      stamp({ position: { x: 50, y: 50 }, size: 12 }),
+      stamp({ position: { x: 70, y: 50 }, size: 12 }),
+      stamp({ position: { x: 90, y: 50 }, size: 12 }),
+    ])
+    const tile = cache.getTile(0, 0)
+    if (!tile) throw new Error('no tile')
+    return new Uint8Array(tile.alpha)
+  }
+
+  const countDifferingPixels = (a: Uint8Array, b: Uint8Array): number => {
+    let n = 0
+    for (let i = 0; i < a.length; i++) {
+      if ((a[i] ?? 0) !== (b[i] ?? 0)) n++
+    }
+    return n
+  }
+
+  it('document, per-stroke, per-stamp produce different bytes for the same stroke', () => {
+    const docBytes = buildOnce('document')
+    const strokeBytes = buildOnce('per-stroke')
+    const stampBytes = buildOnce('per-stamp')
+
+    // Each pair must differ on a non-trivial number of pixels — if
+    // periods collapse, a previous version of this code returned
+    // identical bytes across all three modes (the bug that prompted
+    // this test).
+    expect(countDifferingPixels(docBytes, strokeBytes)).toBeGreaterThan(50)
+    expect(countDifferingPixels(docBytes, stampBytes)).toBeGreaterThan(50)
+    expect(countDifferingPixels(strokeBytes, stampBytes)).toBeGreaterThan(50)
+  })
+})
