@@ -123,24 +123,62 @@ export type ColorCoverageWithPaintSourceInput = {
 }
 
 /**
- * Render colored preview tiles from the supplied coverage cache.
+ * Render colored preview tiles for a coverage cache.
  *
- * For every covered pixel:
- *   1. compute a sample coordinate based on `samplingSpace`,
- *   2. sample the resolved PaintSource,
- *   3. multiply the sampled alpha by the coverage alpha,
- *   4. write straight RGBA8 into the tile.
+ * Two paths:
  *
- * Returns one ColoredStrokeTile per requested coordinate. Tiles that
- * end up fully transparent are still returned — the engine pushes
- * them to the renderer so any previous preview state is overwritten
- * to "transparent".
+ *   - **Paint-aware cache** (the engine's PaintSource stroke path):
+ *     the rasterizer already colored each pixel inline using the
+ *     stamp that won its coverage, and stored the RGBA bytes in the
+ *     tile. We just hand those bytes back. This is the parity-stable
+ *     path — a previously previewed pixel never recolors when later
+ *     stamps land in the same tile, so preview = final under stroke
+ *     and stamp sampling spaces.
+ *
+ *   - **Coverage-only cache** (legacy / external callers): the
+ *     rasterizer only stored alpha. We recompute by sampling the
+ *     resolved PaintSource per pixel, picking the "currently
+ *     nearest" stamp for sampling-space-aware coordinates. This path
+ *     is only safe when the full stamp list is final at call time
+ *     (e.g. one-shot tests / debug). The engine never uses this for
+ *     mid-stroke previews.
  */
 export const colorCoverageWithPaintSource = (
   input: ColorCoverageWithPaintSourceInput,
 ): readonly ColoredStrokeTile[] => {
   const { cache, paint, samplingSpace, documentSize, constraint } = input
   const tileSize = cache.getTileSize()
+
+  // Fast path: paint-aware cache returns the bytes the rasterizer
+  // already wrote inline. No re-sample, no nearest-stamp lookup —
+  // the per-pixel ownership is locked at rasterize time.
+  if (cache.isPaintAware()) {
+    const out: ColoredStrokeTile[] = []
+    if (input.tilesToColor) {
+      for (const t of input.tilesToColor) {
+        const stored = cache.getColoredTile(t.tileX, t.tileY)
+        if (!stored) continue
+        out.push({
+          tileX: stored.tileX,
+          tileY: stored.tileY,
+          tileSize: stored.tileSize,
+          pixels: stored.pixels,
+        })
+      }
+      return out
+    }
+    for (const stored of cache.getColoredTiles()) {
+      out.push({
+        tileX: stored.tileX,
+        tileY: stored.tileY,
+        tileSize: stored.tileSize,
+        pixels: stored.pixels,
+      })
+    }
+    return out
+  }
+
+  // Legacy recompute path (coverage-only cache).
   const stamps = cache.getStampMetadata()
   const tilesIter = input.tilesToColor
     ? input.tilesToColor.map(t => cache.getTile(t.tileX, t.tileY))
