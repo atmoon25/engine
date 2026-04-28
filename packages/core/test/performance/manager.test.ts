@@ -57,4 +57,47 @@ describe('PerformanceManager', () => {
     for (let i = 0; i < 200; i++) m.recordFrameTime(8)
     expect(m.getTier()).toBe('low')
   })
+
+  it('isAutoTier defaults to true', () => {
+    const m = createPerformanceManager({ forcedTier: 'high' })
+    expect(m.isAutoTier()).toBe(true)
+  })
+
+  it('setAutoTier(false) prevents slow-frame degradation', () => {
+    const m = createPerformanceManager({
+      signals: {
+        hardwareConcurrency: 8, deviceMemoryGB: 16,
+        gpu: { renderer: 'Apple M1 Max', maxTextureSize: 16384 },
+      },
+    })
+    expect(m.getTier()).toBe('high')
+    expect(m.getFeatures().allowTextures).toBe(true)
+    m.setAutoTier(false)
+    // Pump a bunch of slow frames — without auto-tier, the perf
+    // manager neither degrades nor downgrades.
+    for (let i = 0; i < 200; i++) m.recordFrameTime(80)
+    expect(m.isDegraded()).toBe(false)
+    expect(m.getTier()).toBe('high')
+    expect(m.getFeatures().allowTextures).toBe(true)
+  })
+
+  it('setAutoTier(false) clears an existing degraded state', () => {
+    const m = createPerformanceManager({ forcedTier: 'high' })
+    // Trip degradation manually via slow frames.
+    m.recordFrameTime(80)
+    expect(m.isDegraded()).toBe(true)
+    m.setAutoTier(false)
+    expect(m.isDegraded()).toBe(false)
+    expect(m.getFeatures().allowTextures).toBe(true)
+  })
+
+  it('setAutoTier(true) re-arms the auto pipeline', () => {
+    const m = createPerformanceManager({ forcedTier: 'high' })
+    m.setAutoTier(false)
+    for (let i = 0; i < 5; i++) m.recordFrameTime(80)
+    expect(m.isDegraded()).toBe(false)
+    m.setAutoTier(true)
+    m.recordFrameTime(80)
+    expect(m.isDegraded()).toBe(true)
+  })
 })

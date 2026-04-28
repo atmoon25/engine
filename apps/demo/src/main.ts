@@ -333,6 +333,26 @@ diagnosticsToggle?.addEventListener('change', () => {
   statusBar.setDiagnosticsEnabled(!!diagnosticsToggle.checked)
 })
 
+// Auto-tier toggle — when off, the perf manager stops downgrading on
+// slow frames and stops stripping textures/jitter from declared brushes
+// mid-session. Default OFF: a stylus stroke that hitches one frame
+// shouldn't silently turn the user's grain brush into a flat round
+// brush. Persisted in localStorage so the choice sticks across reloads.
+const AUTO_TIER_KEY = 'drawtopia.autoTier'
+const autoTierToggle = document.getElementById('toggle-auto-tier') as HTMLInputElement | null
+if (autoTierToggle) {
+  const stored = localStorage.getItem(AUTO_TIER_KEY)
+  // Default: false (auto-tier OFF, brush behavior locked).
+  const initial = stored === '1'
+  autoTierToggle.checked = initial
+  engine.getPerformanceManager().setAutoTier(initial)
+  autoTierToggle.addEventListener('change', () => {
+    const enabled = autoTierToggle.checked
+    engine.getPerformanceManager().setAutoTier(enabled)
+    localStorage.setItem(AUTO_TIER_KEY, enabled ? '1' : '0')
+  })
+}
+
 // Visual tests tab — isolated engine on its own canvas renders a grid of
 // variant strokes so every brush property can be eyeballed at once.
 const vtCanvas = document.getElementById('visual-tests-canvas') as HTMLCanvasElement | null
