@@ -55,12 +55,27 @@ import {
 
 export type ColoringPageModeHandles = {
   isActive: () => boolean
-  /** Constraint provider — returns undefined when mode is off. */
+  /**
+   * Constraint provider for non-stroke tools (bucket / region fill /
+   * mask demo passthrough). Always returns the press-point region
+   * constraint when a coloring page is loaded — independent of the
+   * brush-lock toggle, since the toggle is brush-specific. Returns
+   * undefined when mode is off.
+   */
   getConstraint: () => RasterConstraint | undefined
   /**
+   * Constraint provider specifically for stroke begins. Returns the
+   * same press-point region constraint as {@link getConstraint} when
+   * the brush-lock toggle is on; returns undefined when the toggle
+   * is off so strokes paint freely on the paint layer (the line-art
+   * overlay still sits on top, so the page still looks the same).
+   */
+  getStrokeConstraint: () => RasterConstraint | undefined
+  /**
    * Region id selected at the most recent pointerdown, or 0 when no
-   * region is selected (mode off, no press yet, or last press resolved
-   * to no region under the lock toggle). Useful for status text.
+   * region is selected (mode off, no press yet, or last press
+   * resolved to a black-line / off-document area). Useful for status
+   * text.
    */
   getSelectedRegionId: () => number
   /**
@@ -305,34 +320,32 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
     const docX = (c * dx + s * dy) / k
     const docY = (-s * dx + c * dy) / k
 
+    // Always resolve the region under the press point — the brush-lock
+    // toggle only gates *strokes* (`getStrokeConstraint`), not other
+    // tools that read the coloring-page constraint. Bucket fills must
+    // stay region-locked regardless of the brush toggle, otherwise a
+    // tap with the toggle off would flood the whole page (the line
+    // art is an overlay canvas, not paint pixels — there is nothing
+    // for an engine flood-fill to stop at).
     const decision = resolveRegionBrushLock({
       regionData: loaded.regionData,
       point: { x: docX, y: docY },
-      lockEnabled: isLockEnabled(),
+      lockEnabled: true,
     })
-
+    // The 'free' branch only fires when `lockEnabled` is false; we
+    // hard-code true above, so the helper can never return it here.
+    // Treat it as a defensive no-op so the type narrowing is exhaustive.
     if (decision.kind === 'free') {
-      // Region brush lock OFF: clear any constraint. The stroke paints
-      // freely on the paint_raster layer; the line-art overlay still
-      // sits above so the page looks the same. Falls through to other
-      // constraint sources (mask-demo, etc.) when this returns undefined.
-      if (appliedMaskAssetId) {
-        engine.releaseRasterMask(appliedMaskAssetId)
-        appliedMaskAssetId = null
-      }
-      appliedRegionId = 0
-      appliedDilation = -1
       currentConstraint = undefined
       selectedRegionId = 0
-      setStatus('Brush lock off — painting freely')
       return
     }
 
     if (decision.kind === 'block') {
       // No colorable region under the press — register an all-zero
       // mask so `mask-ref` blocks every pixel and the engine refuses
-      // the stroke. Silently painting unconstrained while the user
-      // believes the lock is on is the explicit anti-goal.
+      // both strokes and fills. Silently flooding outside any region
+      // is the explicit anti-goal.
       if (appliedMaskAssetId) {
         engine.releaseRasterMask(appliedMaskAssetId)
         appliedMaskAssetId = null
@@ -351,7 +364,7 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
         appliedDilation = COLORING_PAGE_REGION_DEFAULTS.maskDilationRadius
         currentConstraint = { kind: 'mask-ref', maskId: reg.value.maskId }
         selectedRegionId = 0
-        setStatus('Select a region first — stroke blocked')
+        setStatus('Select a region first — operation blocked')
       } else {
         currentConstraint = undefined
         selectedRegionId = 0
@@ -368,7 +381,8 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
     }
     currentConstraint = { kind: 'mask-ref', maskId }
     selectedRegionId = decision.regionId
-    setStatus(`Region ${decision.regionId} selected`)
+    const lockSuffix = isLockEnabled() ? '' : ' (brush lock off)'
+    setStatus(`Region ${decision.regionId} selected${lockSuffix}`)
   }
 
   // CAPTURE phase so we resolve before the input adapter triggers
@@ -578,6 +592,13 @@ export const wireColoringPageMode = (deps: WireColoringPageModeDeps): ColoringPa
   return {
     isActive: () => loaded !== null,
     getConstraint: () => loaded ? currentConstraint : undefined,
+    getStrokeConstraint: () => {
+      if (!loaded) return undefined
+      // Brush-lock toggle off → strokes paint freely. Bucket / fill
+      // tools keep using `getConstraint` so they stay region-locked.
+      if (!isLockEnabled()) return undefined
+      return currentConstraint
+    },
     getSelectedRegionId: () => loaded ? selectedRegionId : 0,
     isRegionLockEnabled: () => isLockEnabled(),
     loadImage,

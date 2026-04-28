@@ -220,18 +220,30 @@ flow:
    stay visible — even where the expanded mask let paint tuck a
    pixel or two under the line.
 
-When the toggle is **off**, `getStrokeConstraint()` returns undefined
-for the coloring-page provider (other constraint sources, e.g. the
-mask-demo toggle, can still take over). Strokes paint freely on the
-paint layer, with the line-art overlay still on top.
+The toggle is **brush-specific** — it gates only the engine's
+`getStrokeConstraint()` callback. Bucket fills, region fills, and any
+other tool that consumes the coloring-page constraint via the
+mode's `getConstraint()` accessor stay region-locked while a
+coloring page is loaded, regardless of the toggle. Without this
+split, turning off a UI labeled "brush only…" would also free
+bucket fills, and a single tap would flood the whole page (the line
+art is an HTML overlay, not paint pixels — there are no opaque
+pixels for an engine flood-fill to stop at).
+
+When the toggle is **off**, the mode's `getStrokeConstraint()`
+returns undefined for the coloring-page provider (other constraint
+sources, e.g. the mask-demo toggle, can still take over). Strokes
+paint freely on the paint layer, with the line-art overlay still on
+top. Bucket fills continue to respect the press-point region.
 
 When the toggle is **on** but the press lands far from any colorable
 region, the coloring-page mode registers an all-zero mask. The
-engine's `mask-ref` evaluation rejects every pixel, so `beginStroke`
-returns `{ ok: false, code: 'blocked' }` and the demo shows
-**Select a region first — stroke blocked** in the status bar.
-Silently painting unconstrained when the user believes the lock is on
-is the explicit anti-goal.
+engine's `mask-ref` evaluation rejects every pixel, so both
+`beginStroke` and `fillAtPoint` return `{ ok: false, code: 'blocked'
+}` and the demo shows **Select a region first — operation blocked**
+in the status bar. Silently painting / flooding unconstrained when
+the user believes a coloring page is active is the explicit
+anti-goal.
 
 ### Architecture
 
@@ -244,11 +256,17 @@ concern:
   returns one of `{ kind: 'paint', regionId } | { kind: 'block' }
   | { kind: 'free' }`. Pure on its inputs; unit-tested without DOM.
 * `apps/demo/src/ui/coloring-page-mode.ts` — pointerdown CAPTURE
-  listener calls the helper, then registers / reuses the expanded
-  mask asset via `engine.registerRasterMask`. The decision is
-  cached in `currentConstraint` and exposed via the mode's
-  `getConstraint()` accessor, which the demo's adapter reads via
-  `getStrokeConstraint`.
+  listener calls the helper with `lockEnabled: true` (so the
+  region is always resolved for fills), then registers / reuses
+  the expanded mask asset via `engine.registerRasterMask`. The
+  decision is cached in `currentConstraint` and exposed via two
+  accessors:
+  * `getConstraint()` — always returns the press-point region
+    constraint while a coloring page is loaded; consumed by the
+    bucket tool and any other non-stroke caller.
+  * `getStrokeConstraint()` — returns the same constraint when
+    the brush-lock toggle is on, undefined when off; consumed by
+    the web input adapter's `getStrokeConstraint`.
 
 ### Layering
 

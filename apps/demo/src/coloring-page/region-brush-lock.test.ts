@@ -137,6 +137,24 @@ describe('resolveRegionBrushLock', () => {
     })
     expect(decision.kind).toBe('free')
   })
+
+  // Regression: the helper preserves the 'free' branch for callers
+  // that *do* want to opt out of region resolution (e.g. unit tests
+  // or hosts that gate at the helper level). The demo's pointerdown
+  // wiring instead always passes `lockEnabled: true` and gates at the
+  // getter level, so bucket fills stay region-locked while the
+  // brush-only toggle frees strokes. See ColoringPageModeHandles
+  // `getStrokeConstraint` vs `getConstraint`.
+  it('always resolves the region when lockEnabled=true regardless of host toggle state', () => {
+    const { regionData } = twoRegionFixture()
+    const leftId = regionData.regionMapData[0]!
+    const decision = resolveRegionBrushLock({
+      regionData,
+      point: { x: 1, y: 1 },
+      lockEnabled: true,
+    })
+    expect(decision).toEqual({ kind: 'paint', regionId: leftId })
+  })
 })
 
 describe('buildBlockingMask', () => {
