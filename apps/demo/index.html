@@ -1135,6 +1135,12 @@
               <option value="linear">Linear gradient</option>
               <option value="radial">Radial gradient</option>
               <option value="rainbow">Rainbow gradient</option>
+              <option value="dots">Dots</option>
+              <option value="stripes">Stripes</option>
+              <option value="checker">Checker</option>
+              <option value="stars">Stars</option>
+              <option value="paper-grain">Paper grain</option>
+              <option value="image">Image texture</option>
             </select>
           </div>
           <div class="cp-row">
@@ -1152,10 +1158,34 @@
               <option value="document">Whole document</option>
             </select>
           </div>
+          <div class="cp-row">
+            <label for="cp-pattern-size">Pattern size</label>
+            <input id="cp-pattern-size" type="number" min="1" max="64" step="1" value="6" />
+          </div>
+          <div class="cp-row">
+            <label for="cp-pattern-spacing">Pattern spacing</label>
+            <input id="cp-pattern-spacing" type="number" min="2" max="128" step="1" value="18" />
+          </div>
+          <div class="cp-row">
+            <label for="cp-pattern-angle">Pattern angle</label>
+            <input id="cp-pattern-angle" type="number" min="-360" max="360" step="1" value="0" />
+          </div>
+          <div class="cp-row">
+            <label for="cp-pattern-opacity">Pattern opacity</label>
+            <input id="cp-pattern-opacity" type="number" min="0" max="1" step="0.05" value="1" />
+          </div>
+          <div class="cp-row">
+            <label for="cp-pattern-image">Texture image</label>
+            <input id="cp-pattern-image" type="file" accept="image/png,image/jpeg,image/webp" />
+          </div>
+          <div class="cp-hint" id="cp-pattern-image-status">No texture uploaded</div>
           <div class="cp-hint">
             Linear / Radial use Color A → Color B. Rainbow ignores the
             colors and sweeps the hue spectrum across the chosen
-            direction.
+            direction. Dots / stripes / checker / stars / paper-grain
+            use Color A as foreground and Color B as background.
+            Image texture uses the uploaded image; if none is uploaded
+            the fill is rejected with a status message.
           </div>
         </div>
         <div class="cp-group">

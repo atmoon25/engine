@@ -11,6 +11,13 @@ import type { MaskAssetId } from './constraint.js'
 import type {
   RegisterRasterMaskInput, RasterMaskAsset, RasterMaskInfo,
 } from '../constraints/mask-asset-registry.js'
+import type {
+  RegisterPaintImageInput,
+} from '../paint/paint-image-registry.js'
+import type { PaintImageAssetId } from './fill.js'
+import type {
+  PaintImageAsset, PaintImageInfo,
+} from './paint-image.js'
 import type { DocumentPoint } from './primitives.js'
 import type {
   RegionId, RegionMapId, RegionMapInfo,
@@ -247,6 +254,26 @@ export interface DrawingEngine {
      */
     readonly maxPixels?: number
   }): EngineResult<FillOperationResult>
+
+  /**
+   * Register an engine-owned paint image asset. The host's RGBA8
+   * source is validated, copied, and indexed by id. The returned id
+   * is referenced from {@link ImagePatternPaintSource} so repeated
+   * fills against the same texture do not re-upload pixel data.
+   * v1 paint images are runtime-only — see `docs/fill-operations.md`.
+   */
+  registerPaintImage(input: RegisterPaintImageInput): EngineResult<{ readonly imageId: PaintImageAssetId }>
+  releasePaintImage(imageId: PaintImageAssetId): EngineResult<void>
+  /** Lighter-weight metadata accessor; pixel buffer is not exposed. */
+  getPaintImageInfo(imageId: PaintImageAssetId): PaintImageInfo | null
+  /** List metadata for every registered paint image. */
+  listPaintImages(): readonly PaintImageInfo[]
+  /**
+   * Read a paint image's pixels. Returns a defensive copy of the data
+   * buffer so callers cannot mutate the registry-owned bytes.
+   * Returns `null` when the id is unregistered.
+   */
+  getPaintImage(imageId: PaintImageAssetId): PaintImageAsset | null
 
   /**
    * Convenience: hit-test the region under `point`, then call

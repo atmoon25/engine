@@ -4,6 +4,7 @@ import {
   sampleResolvedPaintSourceAtPoint, sampleGradientStops,
   normalizeGradientStops,
 } from '../../src/engine/operations/paint-source.js'
+import { PaintImageRegistry } from '../../src/paint/paint-image-registry.js'
 import type {
   PaintSource, GradientStop,
 } from '../../src/types/fill.js'
@@ -421,3 +422,370 @@ describe('paint-source: resolvePaintSource', () => {
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
 })
+
+// ===========================================================================
+// Procedural patterns
+// ===========================================================================
+
+describe('paint-source: procedural-pattern dots', () => {
+  const dots: PaintSource = {
+    kind: 'procedural-pattern',
+    pattern: 'dots',
+    foreground: RED,
+    background: BLUE,
+    size: 4,
+    spacing: 16,
+  }
+
+  it('returns foreground at the dot center', () => {
+    // First tile center is (8, 8) in pattern-local space.
+    expect(sample(dots, 8, 8)).toEqual(RED)
+  })
+
+  it('returns background outside the dot radius', () => {
+    // Tile corner — far from the center.
+    expect(sample(dots, 0.5, 0.5)).toEqual(BLUE)
+    expect(sample(dots, 15.5, 15.5)).toEqual(BLUE)
+  })
+
+  it('uses transparent background by default', () => {
+    const noBg: PaintSource = {
+      kind: 'procedural-pattern',
+      pattern: 'dots',
+      foreground: RED,
+      size: 4,
+      spacing: 16,
+    }
+    expect(sample(noBg, 0.5, 0.5)).toEqual({ r: 0, g: 0, b: 0, a: 0 })
+  })
+
+  it('reapplies opacity to the foreground alpha', () => {
+    const dim: PaintSource = {
+      kind: 'procedural-pattern',
+      pattern: 'dots',
+      foreground: RED,
+      background: BLUE,
+      size: 4, spacing: 16, opacity: 0.5,
+    }
+    const c = sample(dim, 8, 8)
+    expect(c.r).toBeCloseTo(1, 5)
+    expect(c.a).toBeCloseTo(0.5, 5)
+  })
+})
+
+describe('paint-source: procedural-pattern stripes', () => {
+  const stripes: PaintSource = {
+    kind: 'procedural-pattern',
+    pattern: 'stripes',
+    foreground: RED,
+    background: BLUE,
+    size: 4,
+    spacing: 8,
+  }
+
+  it('alternates foreground / background along the local x axis', () => {
+    expect(sample(stripes, 0, 0)).toEqual(RED)   // 0 < 4 → fg
+    expect(sample(stripes, 3.9, 0)).toEqual(RED) // still in stripe
+    expect(sample(stripes, 4.1, 0)).toEqual(BLUE) // gap
+    expect(sample(stripes, 7.9, 0)).toEqual(BLUE)
+    expect(sample(stripes, 8, 0)).toEqual(RED)   // next stripe starts
+  })
+})
+
+describe('paint-source: procedural-pattern checker', () => {
+  const checker: PaintSource = {
+    kind: 'procedural-pattern',
+    pattern: 'checker',
+    foreground: RED,
+    background: BLUE,
+    size: 8,
+  }
+
+  it('alternates cells in a (ix + iy) parity', () => {
+    expect(sample(checker, 0, 0)).toEqual(RED)
+    expect(sample(checker, 8, 0)).toEqual(BLUE)
+    expect(sample(checker, 0, 8)).toEqual(BLUE)
+    expect(sample(checker, 8, 8)).toEqual(RED)
+  })
+})
+
+describe('paint-source: procedural-pattern paper-grain', () => {
+  const grain: PaintSource = {
+    kind: 'procedural-pattern',
+    pattern: 'paper-grain',
+    foreground: { r: 1, g: 1, b: 1, a: 1 },
+    background: { r: 0, g: 0, b: 0, a: 1 },
+  }
+
+  it('is deterministic — same point yields same color', () => {
+    const a = sample(grain, 12, 5)
+    const b = sample(grain, 12, 5)
+    expect(a).toEqual(b)
+  })
+
+  it('produces different colors at different points (most of the time)', () => {
+    // Hash isn't perfect, but across 8 distinct points there must be
+    // at least 2 distinct outputs — assert that without prescribing
+    // exact bytes.
+    const seen = new Set<string>()
+    for (let i = 0; i < 8; i++) {
+      const c = sample(grain, i, i * 3)
+      seen.add(`${c.r.toFixed(3)}-${c.g.toFixed(3)}-${c.b.toFixed(3)}`)
+    }
+    expect(seen.size).toBeGreaterThan(1)
+  })
+})
+
+describe('paint-source: procedural-pattern validation', () => {
+  it('rejects unknown pattern kind', () => {
+    const r = resolvePaintSource({
+      kind: 'procedural-pattern',
+      pattern: 'spiral' as never,
+      foreground: RED,
+    } as PaintSource)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('rejects non-positive size', () => {
+    const r = resolvePaintSource({
+      kind: 'procedural-pattern',
+      pattern: 'dots',
+      foreground: RED,
+      size: 0,
+    })
+    expect(r.ok).toBe(false)
+  })
+
+  it('rejects non-positive spacing', () => {
+    const r = resolvePaintSource({
+      kind: 'procedural-pattern',
+      pattern: 'dots',
+      foreground: RED,
+      spacing: -2,
+    })
+    expect(r.ok).toBe(false)
+  })
+
+  it('rejects zero scale in transform', () => {
+    const r = resolvePaintSource({
+      kind: 'procedural-pattern',
+      pattern: 'dots',
+      foreground: RED,
+      transform: { scaleX: 0 },
+    })
+    expect(r.ok).toBe(false)
+  })
+
+  it('rejects non-finite rotation', () => {
+    const r = resolvePaintSource({
+      kind: 'procedural-pattern',
+      pattern: 'dots',
+      foreground: RED,
+      transform: { rotation: Number.NaN },
+    })
+    expect(r.ok).toBe(false)
+  })
+
+  it('rejects non-finite opacity', () => {
+    const r = resolvePaintSource({
+      kind: 'procedural-pattern',
+      pattern: 'dots',
+      foreground: RED,
+      opacity: Number.NaN,
+    })
+    expect(r.ok).toBe(false)
+  })
+
+  it('rejects unknown repeat mode', () => {
+    const r = resolvePaintSource({
+      kind: 'procedural-pattern',
+      pattern: 'dots',
+      foreground: RED,
+      repeat: 'tile' as never,
+    })
+    expect(r.ok).toBe(false)
+  })
+})
+
+// ===========================================================================
+// Image patterns
+// ===========================================================================
+
+const buildRegistry = () => {
+  const reg = new PaintImageRegistry()
+  // 2x2 image:  red blue
+  //             green white
+  const data = new Uint8Array([
+    255, 0, 0, 255,    0, 0, 255, 255,
+    0, 255, 0, 255,    255, 255, 255, 255,
+  ])
+  const r = reg.register({
+    id: 'img-2x2',
+    source: { kind: 'rgba8', width: 2, height: 2, data },
+  })
+  if (!r.ok) throw new Error('fixture register failed')
+  return reg
+}
+
+describe('paint-source: image-pattern resolution', () => {
+  it('rejects when no registry is provided', () => {
+    const r = resolvePaintSource({
+      kind: 'image-pattern',
+      imageId: 'img-2x2',
+    })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('returns missing_target when imageId is empty', () => {
+    const r = resolvePaintSource(
+      { kind: 'image-pattern', imageId: '' as never },
+      { paintImages: buildRegistry() },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('missing_target')
+  })
+
+  it('returns missing_target when the asset is not registered', () => {
+    const r = resolvePaintSource(
+      { kind: 'image-pattern', imageId: 'nope' },
+      { paintImages: buildRegistry() },
+    )
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('missing_target')
+  })
+
+  it('rejects unknown colorMode', () => {
+    const r = resolvePaintSource(
+      {
+        kind: 'image-pattern',
+        imageId: 'img-2x2',
+        colorMode: 'invert' as never,
+      },
+      { paintImages: buildRegistry() },
+    )
+    expect(r.ok).toBe(false)
+  })
+
+  it('rejects v1-reserved colorMode "tint"', () => {
+    const r = resolvePaintSource(
+      { kind: 'image-pattern', imageId: 'img-2x2', colorMode: 'tint' },
+      { paintImages: buildRegistry() },
+    )
+    expect(r.ok).toBe(false)
+  })
+
+  it('rejects unknown repeat mode', () => {
+    const r = resolvePaintSource(
+      {
+        kind: 'image-pattern',
+        imageId: 'img-2x2',
+        repeat: 'tile' as never,
+      },
+      { paintImages: buildRegistry() },
+    )
+    expect(r.ok).toBe(false)
+  })
+})
+
+describe('paint-source: image-pattern sampling', () => {
+  const sampleImage = (
+    paint: PaintSource, x: number, y: number, reg: PaintImageRegistry,
+  ) => {
+    const r = samplePaintSourceAtPoint({
+      paint, point: { x, y }, context: { paintImages: reg },
+    })
+    if (!r.ok) throw new Error(`sample failed: ${r.error.message}`)
+    return r.value
+  }
+
+  it('repeat samples wrapped pixel for out-of-range coords', () => {
+    const reg = buildRegistry()
+    const paint: PaintSource = { kind: 'image-pattern', imageId: 'img-2x2' }
+    // (0,0) → red
+    expect(sampleImage(paint, 0, 0, reg)).toEqual({ r: 1, g: 0, b: 0, a: 1 })
+    // (2,0) wraps to (0,0) → red again
+    expect(sampleImage(paint, 2, 0, reg)).toEqual({ r: 1, g: 0, b: 0, a: 1 })
+    // (1,0) → blue
+    expect(sampleImage(paint, 1, 0, reg)).toEqual({ r: 0, g: 0, b: 1, a: 1 })
+    // (0,1) → green
+    expect(sampleImage(paint, 0, 1, reg)).toEqual({ r: 0, g: 1, b: 0, a: 1 })
+  })
+
+  it('clamp samples the edge pixel for out-of-range coords', () => {
+    const reg = buildRegistry()
+    const paint: PaintSource = {
+      kind: 'image-pattern',
+      imageId: 'img-2x2',
+      repeat: 'clamp',
+    }
+    // x=10 clamps to last column (1). y=10 clamps to last row (1) → white.
+    expect(sampleImage(paint, 10, 10, reg)).toEqual({ r: 1, g: 1, b: 1, a: 1 })
+  })
+
+  it('mirror folds out-of-range coords back', () => {
+    const reg = buildRegistry()
+    const paint: PaintSource = {
+      kind: 'image-pattern',
+      imageId: 'img-2x2',
+      repeat: 'mirror',
+    }
+    // x=2 in mirror with size 2 maps to index 1 (descending half) → blue.
+    expect(sampleImage(paint, 2, 0, reg)).toEqual({ r: 0, g: 0, b: 1, a: 1 })
+  })
+
+  it('opacity multiplies the sampled alpha', () => {
+    const reg = buildRegistry()
+    const paint: PaintSource = {
+      kind: 'image-pattern',
+      imageId: 'img-2x2',
+      opacity: 0.5,
+    }
+    const c = sampleImage(paint, 0, 0, reg)
+    expect(c.r).toBeCloseTo(1, 5)
+    expect(c.a).toBeCloseTo(0.5, 5)
+  })
+
+  it('tint multiplies the sampled color (replace mode)', () => {
+    const reg = buildRegistry()
+    const paint: PaintSource = {
+      kind: 'image-pattern',
+      imageId: 'img-2x2',
+      // White pixel at (1, 1) × half-grey tint → half-grey.
+      tint: { r: 0.5, g: 0.5, b: 0.5, a: 1 },
+    }
+    const c = sampleImage(paint, 1, 1, reg)
+    expect(c.r).toBeCloseTo(0.5, 5)
+    expect(c.g).toBeCloseTo(0.5, 5)
+    expect(c.b).toBeCloseTo(0.5, 5)
+    expect(c.a).toBeCloseTo(1, 5)
+  })
+
+  it('translate shifts the sampled coordinate', () => {
+    const reg = buildRegistry()
+    const paint: PaintSource = {
+      kind: 'image-pattern',
+      imageId: 'img-2x2',
+      // Shift the image origin by 1 pixel right; sampling at (1, 0)
+      // now reads texture pixel (0, 0) → red.
+      transform: { translateX: 1 },
+    }
+    expect(sampleImage(paint, 1, 0, reg)).toEqual({ r: 1, g: 0, b: 0, a: 1 })
+  })
+
+  it('scale stretches sampling — scaleX=2 means the image is twice as wide', () => {
+    const reg = buildRegistry()
+    const paint: PaintSource = {
+      kind: 'image-pattern',
+      imageId: 'img-2x2',
+      transform: { scaleX: 2, scaleY: 2 },
+      repeat: 'clamp',
+    }
+    // Doc x=1 → local x=0.5 → floor → 0 → red.
+    expect(sampleImage(paint, 1, 0, reg)).toEqual({ r: 1, g: 0, b: 0, a: 1 })
+    // Doc x=2 → local x=1 → floor → 1 → blue.
+    expect(sampleImage(paint, 2, 0, reg)).toEqual({ r: 0, g: 0, b: 1, a: 1 })
+  })
+})
+

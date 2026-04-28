@@ -22,12 +22,14 @@ import {
   type LayerId,
   type RegionMapId,
   type MaskAssetId,
+  type PaintImageAssetId,
   type RegionMapStats,
   type StrokeId,
   type NormalizedInputSample,
   type PaintSource,
   type ColorRGBA,
   type Rect,
+  type ProceduralPatternKind,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import {
@@ -91,6 +93,18 @@ export type WireColoringPageRegionTestDeps = {
    * continuous gradient.
    */
   readonly gradientScopeSelect: HTMLSelectElement
+  /** Pattern feature size (procedural). */
+  readonly patternSizeInput: HTMLInputElement
+  /** Pattern tile period (procedural). */
+  readonly patternSpacingInput: HTMLInputElement
+  /** Pattern rotation in degrees (demo converts to radians). */
+  readonly patternAngleInput: HTMLInputElement
+  /** Pattern alpha multiplier in [0, 1]. */
+  readonly patternOpacityInput: HTMLInputElement
+  /** File input for the image-texture fill style. */
+  readonly patternImageInput: HTMLInputElement
+  /** Status element that reports the registered texture's dimensions. */
+  readonly patternImageStatusEl: HTMLElement
   readonly alphaInput: HTMLInputElement
   readonly darkInput: HTMLInputElement
   readonly dilationInput: HTMLInputElement
@@ -196,12 +210,29 @@ const hexToRGBA = (hex: string): { r: number; g: number; b: number; a: number } 
   }
 }
 
-type FillStyle = 'solid' | 'linear' | 'radial' | 'rainbow'
+type FillStyle =
+  | 'solid' | 'linear' | 'radial' | 'rainbow'
+  | 'dots' | 'stripes' | 'checker' | 'stars' | 'paper-grain'
+  | 'image'
 type GradientDirection = 'vertical' | 'horizontal' | 'diagonal'
 type GradientScope = 'region' | 'document'
 
-const parseFillStyle = (v: string): FillStyle =>
-  (v === 'linear' || v === 'radial' || v === 'rainbow') ? v : 'solid'
+const parseFillStyle = (v: string): FillStyle => {
+  switch (v) {
+    case 'linear':
+    case 'radial':
+    case 'rainbow':
+    case 'dots':
+    case 'stripes':
+    case 'checker':
+    case 'stars':
+    case 'paper-grain':
+    case 'image':
+      return v
+    default:
+      return 'solid'
+  }
+}
 
 const parseGradientDirection = (v: string): GradientDirection =>
   (v === 'horizontal' || v === 'diagonal') ? v : 'vertical'
@@ -209,16 +240,51 @@ const parseGradientDirection = (v: string): GradientDirection =>
 const parseGradientScope = (v: string): GradientScope =>
   v === 'document' ? 'document' : 'region'
 
+type ProceduralFillStyle = 'dots' | 'stripes' | 'checker' | 'stars' | 'paper-grain'
+
+const PROCEDURAL_PATTERN_STYLES: Readonly<Record<ProceduralFillStyle, ProceduralPatternKind>> = {
+  dots: 'dots',
+  stripes: 'stripes',
+  checker: 'checker',
+  stars: 'stars',
+  'paper-grain': 'paper-grain',
+}
+
+const isProceduralStyle = (v: FillStyle): v is ProceduralFillStyle => (
+  v === 'dots' || v === 'stripes' || v === 'checker'
+    || v === 'stars' || v === 'paper-grain'
+)
+
+type PatternControls = {
+  readonly size: number
+  readonly spacing: number
+  /** Angle in **degrees** as entered by the user. Converted to radians. */
+  readonly angleDeg: number
+  readonly opacity: number
+  /** When `style === 'image'`, the registered paint image id. */
+  readonly imageId: PaintImageAssetId | null
+}
+
 /**
  * Demo-only helper. Build a `PaintSource` for the tapped region with
- * the chosen style, colors, direction, and scope. Lives in the demo
- * (not in core) per the spec — region-local convenience must not leak
- * into engine fill semantics.
+ * the chosen style, colors, direction, scope, and pattern controls.
+ * Lives in the demo (not in core) per the spec — region-local
+ * convenience must not leak into engine fill semantics.
  *
  * For `region` scope, gradient endpoints are derived from the region
  * bounding box so the gradient looks contained inside the region. For
  * `document` scope, endpoints span the whole document — multiple
- * regions filled with the same source share one continuous gradient.
+ * regions filled with the same source share one continuous paint.
+ *
+ * Pattern / image fills also honor `scope`: in `region` scope the
+ * `transform.translate` is set to the region origin so the tile
+ * grid restarts inside each region; in `document` scope the
+ * transform is identity and adjacent regions share one continuous
+ * tile grid.
+ *
+ * Returns `null` for image-pattern when no texture has been
+ * uploaded yet — the caller surfaces a status message rather than
+ * filing a useless engine call.
  */
 const buildPaintSourceForRegion = (params: {
   readonly style: FillStyle
@@ -228,9 +294,48 @@ const buildPaintSourceForRegion = (params: {
   readonly colorB: ColorRGBA
   readonly bounds: Rect
   readonly documentSize: { readonly width: number; readonly height: number }
-}): PaintSource => {
-  const { style, direction, scope, colorA, colorB, bounds, documentSize } = params
+  readonly pattern: PatternControls
+}): PaintSource | null => {
+  const { style, direction, scope, colorA, colorB, bounds, documentSize, pattern } = params
   if (style === 'solid') return { kind: 'solid', color: colorA }
+
+  // Pattern transform: place the tile origin at the region's top-
+  // left for `region` scope so the pattern is anchored inside the
+  // region, identity for `document` scope so adjacent regions share
+  // one tiling.
+  const patternTransform = scope === 'region'
+    ? {
+        translateX: bounds.x,
+        translateY: bounds.y,
+        rotation: (pattern.angleDeg * Math.PI) / 180,
+      }
+    : {
+        rotation: (pattern.angleDeg * Math.PI) / 180,
+      }
+
+  if (isProceduralStyle(style)) {
+    return {
+      kind: 'procedural-pattern',
+      pattern: PROCEDURAL_PATTERN_STYLES[style],
+      foreground: colorA,
+      background: colorB,
+      size: pattern.size,
+      spacing: pattern.spacing,
+      opacity: pattern.opacity,
+      transform: patternTransform,
+      // `repeat` defaults to 'repeat' — leave it implicit so the
+      // demo doesn't have to hold a separate UI knob for it.
+    }
+  }
+  if (style === 'image') {
+    if (!pattern.imageId) return null
+    return {
+      kind: 'image-pattern',
+      imageId: pattern.imageId,
+      opacity: pattern.opacity,
+      transform: patternTransform,
+    }
+  }
 
   // Pick the rectangle the gradient spans.
   const rect = scope === 'document'
@@ -320,6 +425,12 @@ export const wireColoringPageRegionTestPanel = (
   let loaded: LoadedPage | null = null
   let selectedRegionId = 0
   let expandedMaskAssetId: MaskAssetId | null = null
+  // Active uploaded texture for the `image` fill style. Released
+  // whenever the user uploads a replacement, the engine is torn down,
+  // or the panel is disposed. Only the most recently uploaded texture
+  // is kept registered — this is a single-slot demo, not an asset
+  // browser.
+  let patternImageId: PaintImageAssetId | null = null
   // Cache key components used to know if the expanded mask asset
   // currently registered with the engine matches the user's current
   // selection + dilation. When this differs, we re-register.
@@ -353,6 +464,12 @@ export const wireColoringPageRegionTestPanel = (
 
   const tearDownEngine = (): void => {
     if (!loaded) return
+    // Clear the registered texture id — `engine.dispose()` clears the
+    // paint image registry below, so the id is stale either way, but
+    // we want the local state to track that fact so the next upload
+    // gets a fresh registration.
+    patternImageId = null
+    deps.patternImageStatusEl.textContent = 'No texture uploaded'
     try { loaded.engineState.engine.dispose() } catch (e) {
       console.warn('[coloring-page] engine dispose failed', e)
     }
@@ -823,6 +940,20 @@ export const wireColoringPageRegionTestPanel = (
     return expandedMaskAssetId
   }
 
+  const readPatternControls = (): PatternControls => {
+    const sizeRaw = parseFloat(deps.patternSizeInput.value)
+    const spacingRaw = parseFloat(deps.patternSpacingInput.value)
+    const angleRaw = parseFloat(deps.patternAngleInput.value)
+    const opacityRaw = parseFloat(deps.patternOpacityInput.value)
+    return {
+      size: Number.isFinite(sizeRaw) && sizeRaw > 0 ? sizeRaw : 6,
+      spacing: Number.isFinite(spacingRaw) && spacingRaw > 0 ? spacingRaw : 18,
+      angleDeg: Number.isFinite(angleRaw) ? angleRaw : 0,
+      opacity: Number.isFinite(opacityRaw) ? Math.max(0, Math.min(1, opacityRaw)) : 1,
+      imageId: patternImageId,
+    }
+  }
+
   const fillTappedPoint = (docX: number, docY: number): void => {
     if (!loaded) return
     const regionData = loaded.activeRegionData
@@ -847,12 +978,22 @@ export const wireColoringPageRegionTestPanel = (
     const style = parseFillStyle(deps.fillStyleSelect.value)
     const direction = parseGradientDirection(deps.gradientDirectionSelect.value)
     const scope = parseGradientScope(deps.gradientScopeSelect.value)
+    const pattern = readPatternControls()
     const bounds = findRegionBounds(regionData, regionId, { x, y })
     const paint = buildPaintSourceForRegion({
       style, direction, scope, colorA, colorB,
       bounds,
       documentSize: { width: regionData.imageWidth, height: regionData.imageHeight },
+      pattern,
     })
+    if (!paint) {
+      // The only way `buildPaintSourceForRegion` returns null today is
+      // image-pattern with no texture uploaded. Surface a status
+      // message so the user knows what they're missing instead of
+      // queueing a no-op into the engine.
+      setStatus('Upload a texture image to use the Image fill style.')
+      return
+    }
     if (fillMode === 'strict') {
       // Deterministic engine primitive — fills exactly the pixels
       // where regionMapData[i] === regionId. Region 0 (line) and
@@ -1123,6 +1264,82 @@ export const wireColoringPageRegionTestPanel = (
     unloadPage()
   }
 
+  /**
+   * Decode the supplied file, rasterize to RGBA8, and register it as
+   * a paint image with the engine. Releases any previously-registered
+   * texture first so only one texture is held at a time. Updates the
+   * status element with the texture's dimensions.
+   *
+   * Demo-side rasterization: a 2D canvas decodes the image and reads
+   * pixels via getImageData. Engine receives the same RGBA8 view it
+   * would for any host-supplied texture — no demo-specific path.
+   */
+  const onPatternImageChange = (): void => {
+    const file = deps.patternImageInput.files?.[0]
+    if (!file) return
+    if (!loaded) {
+      setStatus('Load a coloring page first, then upload a texture.')
+      return
+    }
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = (): void => {
+      try {
+        const w = img.naturalWidth || img.width
+        const h = img.naturalHeight || img.height
+        if (w <= 0 || h <= 0) {
+          setStatus('Texture image has zero dimensions.')
+          return
+        }
+        const off = document.createElement('canvas')
+        off.width = w; off.height = h
+        const ctx = off.getContext('2d')
+        if (!ctx) {
+          setStatus('Texture: 2D canvas unavailable.')
+          return
+        }
+        ctx.drawImage(img, 0, 0)
+        const data = ctx.getImageData(0, 0, w, h).data
+        // `ImageData.data` is a Uint8ClampedArray; copy into a Uint8Array
+        // because the engine validates the constructor identity.
+        const rgba = new Uint8Array(data.length)
+        rgba.set(data)
+        // The engine could have been torn down between `img.onload`
+        // arming and firing — bail out cleanly. (Captured via the
+        // `loaded` ref check the typecheck flagged below.)
+        if (!loaded) {
+          setStatus('Coloring page unloaded before texture finished decoding.')
+          return
+        }
+        const engine = loaded.engineState.engine
+        // Release the previously-registered texture, if any.
+        if (patternImageId) {
+          engine.releasePaintImage(patternImageId)
+          patternImageId = null
+        }
+        const reg = engine.registerPaintImage({
+          source: { kind: 'rgba8', width: w, height: h, data: rgba },
+          name: file.name,
+        })
+        if (!reg.ok) {
+          setStatus(`Texture register failed: ${reg.error.message}`)
+          return
+        }
+        patternImageId = reg.value.imageId
+        deps.patternImageStatusEl.textContent =
+          `Texture: ${file.name} (${w}×${h})`
+        setStatus(`Texture registered as ${reg.value.imageId.slice(0, 12)}…`)
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    }
+    img.onerror = (): void => {
+      setStatus('Failed to decode texture image.')
+      URL.revokeObjectURL(url)
+    }
+    img.src = url
+  }
+
   const unloadPage = (): void => {
     // Cancel any in-flight preprocessing first so its result doesn't
     // re-populate `loaded` immediately after we tear it down.
@@ -1165,6 +1382,9 @@ export const wireColoringPageRegionTestPanel = (
   cleanups.push(() => deps.generateButton.removeEventListener('click', onGenerateClick))
   deps.clearButton.addEventListener('click', onClearClick)
   cleanups.push(() => deps.clearButton.removeEventListener('click', onClearClick))
+  deps.patternImageInput.addEventListener('change', onPatternImageChange)
+  cleanups.push(() =>
+    deps.patternImageInput.removeEventListener('change', onPatternImageChange))
   deps.cleanupApplyButton.addEventListener('click', onCleanupApply)
   cleanups.push(() => deps.cleanupApplyButton.removeEventListener('click', onCleanupApply))
   deps.cleanupResetButton.addEventListener('click', onCleanupReset)

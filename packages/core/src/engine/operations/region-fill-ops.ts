@@ -11,6 +11,7 @@ import type {
 import { DEFAULT_FILL_LABEL, DEFAULT_MAX_FILL_PIXELS } from '../../types/fill.js'
 import type { RegionMapAsset, RegionMapId, RegionId } from '../../types/region-map.js'
 import type { RegionMapRegistry } from '../../regions/region-map-registry.js'
+import type { PaintImageRegistry } from '../../paint/paint-image-registry.js'
 import type { PaintRasterTileDelta, HistoryPayload } from '../../types/history.js'
 import type { DocumentPoint, Rect } from '../../types/primitives.js'
 import { ok, err } from '../../util/result.js'
@@ -36,6 +37,7 @@ export type RegionFillOpsContext = {
   sessions: StrokeSessionManager
   stateMachine: EngineStateMachine
   regionMaps: RegionMapRegistry
+  paintImages: PaintImageRegistry
   emitChanged: () => void
   emitHistoryChanged: () => void
   scheduleRender: () => void
@@ -227,7 +229,9 @@ export const fillRegionOp = (
     return err('invalid_argument',
       `fillRegion regionId must be a positive integer (got ${input.regionId})`)
   }
-  const paintResolved = resolvePaintSource(input.paint)
+  const paintResolved = resolvePaintSource(input.paint, {
+    paintImages: ctx.paintImages,
+  })
   if (!paintResolved.ok) return paintResolved
   const maxPixelsResult = validateMaxPixels(input.maxPixels)
   if (!maxPixelsResult.ok) return maxPixelsResult
@@ -275,7 +279,9 @@ export const fillRegionAtPointOp = (
       !Number.isFinite(input.point.x) || !Number.isFinite(input.point.y)) {
     return err('invalid_argument', 'fillRegionAtPoint point must have finite x/y')
   }
-  const paintResolved = resolvePaintSource(input.paint)
+  const paintResolved = resolvePaintSource(input.paint, {
+    paintImages: ctx.paintImages,
+  })
   if (!paintResolved.ok) return paintResolved
   const maxPixelsResult = validateMaxPixels(input.maxPixels)
   if (!maxPixelsResult.ok) return maxPixelsResult

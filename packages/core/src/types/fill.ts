@@ -2,6 +2,9 @@ import type { LayerId } from './ids.js'
 import type { ColorRGBA, DocumentPoint, Rect } from './primitives.js'
 import type { RasterConstraint } from './constraint.js'
 
+/** Identifier for a {@link PaintImageAsset} registered with the engine. */
+export type PaintImageAssetId = string
+
 /**
  * Defaults shared by the engine's bucket-fill primitive and any host
  * preset that wants to derive from them. Numbers are byte-space (0..255)
@@ -44,19 +47,28 @@ export type FillConnectivity = 'four-way' | 'eight-way'
 
 /**
  * Discriminated paint source. v1 supported solid RGBA only; gradient
- * variants extend the union without breaking solid callers.
+ * variants extend the union without breaking solid callers, and the
+ * pattern / image variants further extend it without breaking gradient
+ * callers.
  *
- * Coordinates on gradients are document-space — multiple regions filled
- * with the same `LinearGradientPaintSource` therefore share one
- * continuous gradient. Demo UIs that want a region-local look should
- * derive `from` / `to` / `center` from the region bounds before passing
- * the source in.
+ * Coordinates on gradients and patterns are document-space — multiple
+ * regions filled with the same source therefore share one continuous
+ * paint. Demo UIs that want a region-local look should derive endpoint
+ * / center / transform from the region bounds before passing the
+ * source in.
+ *
+ * Image-pattern sources reference an engine-owned
+ * {@link PaintImageAssetId}; the underlying pixels are uploaded once
+ * via `engine.registerPaintImage` so repeated fills don't re-upload
+ * megabytes per click.
  */
 export type PaintSource =
   | SolidPaintSource
   | LinearGradientPaintSource
   | RadialGradientPaintSource
   | RainbowGradientPaintSource
+  | ProceduralPatternPaintSource
+  | ImagePatternPaintSource
 
 export type SolidPaintSource = {
   readonly kind: 'solid'
@@ -100,6 +112,145 @@ export type GradientRepeatMode = 'clamp' | 'repeat' | 'mirror'
 export const DEFAULT_GRADIENT_COLOR_SPACE: GradientColorSpace = 'srgb'
 export const DEFAULT_GRADIENT_REPEAT_MODE: GradientRepeatMode = 'clamp'
 export const DEFAULT_RAINBOW_ALPHA = 1
+
+// ---------------------------------------------------------------------------
+// Pattern / image paint sources
+// ---------------------------------------------------------------------------
+
+/**
+ * Wrap behavior for pattern / image local coordinates that fall outside
+ * the natural tile / image rectangle. Independent of
+ * {@link GradientRepeatMode} because the defaults differ — patterns
+ * naturally tile, gradients naturally clamp.
+ */
+export type PatternRepeatMode = 'repeat' | 'mirror' | 'clamp'
+
+/**
+ * How an {@link ImagePatternPaintSource} mixes a sampled image color
+ * with an optional `tint`.
+ *
+ *  - `replace`: write the sampled image color directly. If `tint` is
+ *    also set, the image RGB is multiplied by `tint` RGB and the alpha
+ *    by `tint.a`. Use this for textured stickers / photos.
+ *  - `tint`: reserved for future expansion. v1 rejects it at validate
+ *    time so callers don't silently get `replace` semantics.
+ */
+export type PatternColorMode = 'replace' | 'tint'
+
+/**
+ * 2D affine paint transform applied before sampling. Only a fixed
+ * subset of affine ops to keep the inverse cheap and obviously correct.
+ *
+ * Order applied to the paint source's local frame: scale → rotate →
+ * translate. The sampler inverts this order when mapping a document
+ * pixel back into pattern-local space.
+ *
+ * `rotation` is in **radians**. The demo converts degrees on the way in.
+ */
+export type PaintTransform = {
+  readonly translateX?: number
+  readonly translateY?: number
+  readonly scaleX?: number
+  readonly scaleY?: number
+  readonly rotation?: number
+}
+
+/** Built-in deterministic procedural patterns. */
+export type ProceduralPatternKind =
+  | 'dots'
+  | 'stripes'
+  | 'checker'
+  | 'stars'
+  | 'paper-grain'
+
+/**
+ * Mathematically-generated tiling pattern. No asset registry needed —
+ * the pattern is computed per pixel from `pattern`, `size`, `spacing`,
+ * and the (transformed) document coordinate.
+ *
+ * Defaults applied at resolve time:
+ *  - `size` = 8
+ *  - `spacing` = 16
+ *  - `angle` = 0 (radians)
+ *  - `opacity` = 1
+ *  - `transform` = identity
+ *  - `repeat` = `'repeat'`
+ *  - `background` = transparent if omitted
+ *
+ * Coordinates are document-space; multiple regions filled with the
+ * same source therefore share one continuous tiling. Demo UIs that
+ * want a region-local look should set `transform.translate` to the
+ * region origin before calling fill.
+ */
+export type ProceduralPatternPaintSource = {
+  readonly kind: 'procedural-pattern'
+  readonly pattern: ProceduralPatternKind
+  readonly foreground: ColorRGBA
+  readonly background?: ColorRGBA
+  /**
+   * Pattern-specific size in pattern-local pixels. Interpretation
+   * depends on `pattern`:
+   *  - `dots`: dot radius.
+   *  - `stripes`: stripe width.
+   *  - `checker`: square edge length.
+   *  - `stars`: half-size of the star bounding cell.
+   *  - `paper-grain`: ignored.
+   */
+  readonly size?: number
+  /**
+   * Pattern tile period in pattern-local pixels. For dots / stars this
+   * is the full tile size (one feature per tile). For stripes it's
+   * the period between stripe starts. Ignored for `checker` (uses
+   * `size`) and `paper-grain`.
+   */
+  readonly spacing?: number
+  /** Extra rotation (radians) applied on top of `transform.rotation`. */
+  readonly angle?: number
+  readonly opacity?: number
+  readonly transform?: PaintTransform
+  readonly repeat?: PatternRepeatMode
+}
+
+/**
+ * Image-sourced tiling pattern. The image data is owned by the engine —
+ * hosts upload a {@link PaintImageSource} once via
+ * `engine.registerPaintImage` and reference the returned id from any
+ * number of fills.
+ *
+ * Sampling is **nearest-neighbor** in v1 — deterministic, easy to test,
+ * and good for pixel-art textures. No bilinear filtering yet.
+ *
+ * Defaults applied at resolve time:
+ *  - `opacity` = 1
+ *  - `colorMode` = `'replace'`
+ *  - `transform` = identity
+ *  - `repeat` = `'repeat'`
+ *  - `tint` = none
+ */
+export type ImagePatternPaintSource = {
+  readonly kind: 'image-pattern'
+  readonly imageId: PaintImageAssetId
+  readonly opacity?: number
+  /**
+   * Optional multiply tint for `colorMode: 'replace'`. RGB and alpha
+   * are multiplied by the sampled image color. Omit for an untinted
+   * texture sample.
+   */
+  readonly tint?: ColorRGBA
+  readonly colorMode?: PatternColorMode
+  readonly transform?: PaintTransform
+  readonly repeat?: PatternRepeatMode
+}
+
+export const DEFAULT_PATTERN_REPEAT_MODE: PatternRepeatMode = 'repeat'
+export const DEFAULT_PATTERN_COLOR_MODE: PatternColorMode = 'replace'
+export const DEFAULT_PATTERN_OPACITY = 1
+export const DEFAULT_PATTERN_DOT_SIZE = 4
+export const DEFAULT_PATTERN_STRIPE_SIZE = 8
+export const DEFAULT_PATTERN_CHECKER_SIZE = 8
+export const DEFAULT_PATTERN_STAR_SIZE = 4
+export const DEFAULT_PATTERN_SPACING = 16
+export const DEFAULT_PATTERN_ANGLE = 0
 
 /**
  * Legacy fill constraint shape kept for backwards compatibility with

@@ -28,11 +28,21 @@ import type {
   PaintSource, GradientStop, GradientColorSpace, GradientRepeatMode,
   LinearGradientPaintSource, RadialGradientPaintSource,
   RainbowGradientPaintSource, SolidPaintSource,
+  ProceduralPatternPaintSource, ImagePatternPaintSource,
+  ProceduralPatternKind, PatternRepeatMode, PatternColorMode,
+  PaintTransform,
 } from '../../types/fill.js'
 import {
   DEFAULT_GRADIENT_COLOR_SPACE, DEFAULT_GRADIENT_REPEAT_MODE,
   DEFAULT_RAINBOW_ALPHA,
+  DEFAULT_PATTERN_REPEAT_MODE, DEFAULT_PATTERN_COLOR_MODE,
+  DEFAULT_PATTERN_OPACITY,
+  DEFAULT_PATTERN_DOT_SIZE, DEFAULT_PATTERN_STRIPE_SIZE,
+  DEFAULT_PATTERN_CHECKER_SIZE, DEFAULT_PATTERN_STAR_SIZE,
+  DEFAULT_PATTERN_SPACING, DEFAULT_PATTERN_ANGLE,
 } from '../../types/fill.js'
+import type { PaintImageAsset } from '../../types/paint-image.js'
+import type { PaintImageRegistry } from '../../paint/paint-image-registry.js'
 import { ok, err } from '../../util/result.js'
 import { srgbToLinear, linearToSrgb } from '../../materials/kubelka-munk.js'
 
@@ -74,11 +84,74 @@ export type ResolvedRainbowGradientPaintSource = {
   readonly lenSq: number
 }
 
+/**
+ * Resolved 2D affine paint transform. All fields are concrete numbers
+ * (no `undefined`) and the cosine / sine of `rotation` are pre-computed
+ * so the per-pixel sampler avoids re-running `Math.cos` / `Math.sin`
+ * for every coordinate.
+ *
+ * `invScaleX` / `invScaleY` are also cached: scale is applied to the
+ * paint's local frame, so the sampler divides by it on the inverse
+ * pass. Caching the reciprocal turns a per-pixel division into a
+ * multiplication.
+ */
+export type ResolvedPaintTransform = {
+  readonly translateX: number
+  readonly translateY: number
+  readonly scaleX: number
+  readonly scaleY: number
+  readonly rotation: number
+  readonly cos: number
+  readonly sin: number
+  readonly invScaleX: number
+  readonly invScaleY: number
+}
+
+export type ResolvedProceduralPatternPaintSource = {
+  readonly kind: 'procedural-pattern'
+  readonly pattern: ProceduralPatternKind
+  readonly foreground: ColorRGBA
+  readonly background: ColorRGBA | null
+  readonly size: number
+  readonly spacing: number
+  readonly angle: number
+  readonly opacity: number
+  readonly transform: ResolvedPaintTransform
+  readonly repeat: PatternRepeatMode
+}
+
+export type ResolvedImagePatternPaintSource = {
+  readonly kind: 'image-pattern'
+  readonly image: PaintImageAsset
+  readonly opacity: number
+  readonly tint: ColorRGBA | null
+  readonly colorMode: PatternColorMode
+  readonly transform: ResolvedPaintTransform
+  readonly repeat: PatternRepeatMode
+}
+
 export type ResolvedPaintSource =
   | ResolvedSolidPaintSource
   | ResolvedLinearGradientPaintSource
   | ResolvedRadialGradientPaintSource
   | ResolvedRainbowGradientPaintSource
+  | ResolvedProceduralPatternPaintSource
+  | ResolvedImagePatternPaintSource
+
+/**
+ * Optional context that {@link resolvePaintSource} needs for paint
+ * sources that reference engine-owned assets. v1 only image-pattern
+ * sources need it; solid / gradient / procedural-pattern resolution
+ * never reads from the context.
+ *
+ * Callers that only ever pass solid or gradient or procedural patterns
+ * may safely omit the context and the function still works. Image
+ * patterns without a context return `invalid_argument` so a caller
+ * can't accidentally look up against a missing registry.
+ */
+export type ResolvePaintSourceContext = {
+  readonly paintImages?: PaintImageRegistry
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -299,15 +372,146 @@ const resolveGradientColorSpace = (
 }
 
 /**
+ * Validate a runtime pattern repeat mode. Defaults to `'repeat'` —
+ * patterns naturally tile, unlike gradients which naturally clamp.
+ */
+const resolvePatternRepeatMode = (
+  value: unknown,
+): EngineResult<PatternRepeatMode> => {
+  if (value === undefined) return ok(DEFAULT_PATTERN_REPEAT_MODE)
+  if (value === 'repeat' || value === 'mirror' || value === 'clamp') return ok(value)
+  return err('invalid_argument',
+    `invalid pattern repeat mode '${String(value)}'` +
+    ` (expected 'repeat' | 'mirror' | 'clamp')`)
+}
+
+/**
+ * Validate a runtime image-pattern color mode. v1 only supports
+ * `'replace'` (with optional multiply tint); `'tint'` is reserved for
+ * future expansion and rejects today rather than silently behaving like
+ * `'replace'`.
+ */
+const resolvePatternColorMode = (
+  value: unknown,
+): EngineResult<PatternColorMode> => {
+  if (value === undefined) return ok(DEFAULT_PATTERN_COLOR_MODE)
+  if (value === 'replace') return ok('replace')
+  if (value === 'tint') {
+    return err('invalid_argument',
+      `image-pattern colorMode 'tint' is reserved for a future PR` +
+      ` — use 'replace' with the optional 'tint' multiply field`)
+  }
+  return err('invalid_argument',
+    `invalid pattern colorMode '${String(value)}'` +
+    ` (expected 'replace')`)
+}
+
+const TRANSFORM_SCALE_EPSILON = 1e-6
+
+/**
+ * Validate + cache a {@link PaintTransform}. The cached `cos` / `sin`
+ * and reciprocal scales are used by the per-pixel sampler to avoid
+ * re-running trig and division inside the hot loop.
+ *
+ * Rotation is in radians; tiny / zero scale values reject so the
+ * inverse mapping can't produce NaN or Infinity.
+ */
+const resolvePaintTransform = (
+  transform: PaintTransform | undefined,
+): EngineResult<ResolvedPaintTransform> => {
+  if (transform === undefined) {
+    return ok({
+      translateX: 0, translateY: 0,
+      scaleX: 1, scaleY: 1,
+      rotation: 0, cos: 1, sin: 0,
+      invScaleX: 1, invScaleY: 1,
+    })
+  }
+  if (!transform || typeof transform !== 'object') {
+    return err('invalid_argument', 'paint transform must be an object')
+  }
+  const tx = transform.translateX === undefined ? 0 : transform.translateX
+  const ty = transform.translateY === undefined ? 0 : transform.translateY
+  const sx = transform.scaleX === undefined ? 1 : transform.scaleX
+  const sy = transform.scaleY === undefined ? 1 : transform.scaleY
+  const rot = transform.rotation === undefined ? 0 : transform.rotation
+  if (!finiteNumber(tx) || !finiteNumber(ty)) {
+    return err('invalid_argument',
+      'paint transform translate must be finite numbers')
+  }
+  if (!finiteNumber(sx) || !finiteNumber(sy)) {
+    return err('invalid_argument',
+      'paint transform scale must be finite numbers')
+  }
+  if (Math.abs(sx) < TRANSFORM_SCALE_EPSILON || Math.abs(sy) < TRANSFORM_SCALE_EPSILON) {
+    return err('invalid_argument',
+      `paint transform scale must not be zero (got scaleX=${sx}, scaleY=${sy})`)
+  }
+  if (!finiteNumber(rot)) {
+    return err('invalid_argument',
+      'paint transform rotation must be a finite number (radians)')
+  }
+  return ok({
+    translateX: tx, translateY: ty,
+    scaleX: sx, scaleY: sy,
+    rotation: rot,
+    cos: Math.cos(rot), sin: Math.sin(rot),
+    invScaleX: 1 / sx, invScaleY: 1 / sy,
+  })
+}
+
+const resolveOpacity = (
+  value: number | undefined,
+  field: string,
+): EngineResult<number> => {
+  if (value === undefined) return ok(DEFAULT_PATTERN_OPACITY)
+  if (!finiteNumber(value)) {
+    return err('invalid_argument',
+      `${field} must be a finite number (got ${value})`)
+  }
+  return ok(clamp01(value))
+}
+
+const resolveProceduralPatternKind = (
+  value: unknown,
+): EngineResult<ProceduralPatternKind> => {
+  if (value === 'dots' || value === 'stripes' || value === 'checker'
+      || value === 'stars' || value === 'paper-grain') {
+    return ok(value)
+  }
+  return err('invalid_argument',
+    `invalid procedural pattern kind '${String(value)}'` +
+    ` (expected 'dots' | 'stripes' | 'checker' | 'stars' | 'paper-grain')`)
+}
+
+const defaultProceduralSize = (kind: ProceduralPatternKind): number => {
+  switch (kind) {
+    case 'dots': return DEFAULT_PATTERN_DOT_SIZE
+    case 'stripes': return DEFAULT_PATTERN_STRIPE_SIZE
+    case 'checker': return DEFAULT_PATTERN_CHECKER_SIZE
+    case 'stars': return DEFAULT_PATTERN_STAR_SIZE
+    // paper-grain doesn't use `size`; pick something positive so the
+    // resolved record stays well-formed.
+    case 'paper-grain': return DEFAULT_PATTERN_DOT_SIZE
+  }
+}
+
+/**
  * Validate + normalize a paint source for use by fill ops. Cheap to
- * call once per fill; expensive to call once per pixel (it sorts stops).
+ * call once per fill; expensive to call once per pixel (it sorts stops
+ * and runs trig).
  *
  * The returned resolved value is what `sampleResolvedPaintSourceAtPoint`
  * expects — it skips re-validation, applies cached lengths, and assumes
  * stops are sorted.
+ *
+ * `context.paintImages` is required for `image-pattern` sources but is
+ * otherwise ignored. Callers that only ever pass solid / gradient /
+ * procedural-pattern sources may safely omit it.
  */
 export const resolvePaintSource = (
   paint: PaintSource,
+  context?: ResolvePaintSourceContext,
 ): EngineResult<ResolvedPaintSource> => {
   if (!paint || typeof paint !== 'object') {
     return err('invalid_argument', 'paint source is required')
@@ -317,6 +521,8 @@ export const resolvePaintSource = (
     case 'linear-gradient': return resolveLinear(paint)
     case 'radial-gradient': return resolveRadial(paint)
     case 'rainbow-gradient': return resolveRainbow(paint)
+    case 'procedural-pattern': return resolveProceduralPattern(paint)
+    case 'image-pattern': return resolveImagePattern(paint, context)
     default:
       return err('invalid_argument',
         `unknown PaintSource kind '${(paint as { kind: string }).kind}'`)
@@ -425,6 +631,360 @@ const resolveRainbow = (
   })
 }
 
+const resolveProceduralPattern = (
+  paint: ProceduralPatternPaintSource,
+): EngineResult<ResolvedProceduralPatternPaintSource> => {
+  const kind = resolveProceduralPatternKind(paint.pattern)
+  if (!kind.ok) return kind
+  const fg = validateColor(paint.foreground)
+  if (!fg.ok) return err('invalid_argument',
+    `procedural pattern foreground: ${fg.error.message}`)
+  let bg: ColorRGBA | null = null
+  if (paint.background !== undefined) {
+    const r = validateColor(paint.background)
+    if (!r.ok) return err('invalid_argument',
+      `procedural pattern background: ${r.error.message}`)
+    bg = r.value
+  }
+  // `size` and `spacing` are pattern-local pixel counts; rejecting non-
+  // finite or non-positive keeps the inverse-transform math from
+  // dividing by zero or producing NaN inside the per-pixel loop.
+  const size = paint.size === undefined
+    ? defaultProceduralSize(kind.value)
+    : paint.size
+  if (!finiteNumber(size) || size <= 0) {
+    return err('invalid_argument',
+      `procedural pattern size must be a finite positive number (got ${paint.size})`)
+  }
+  const spacing = paint.spacing === undefined
+    ? DEFAULT_PATTERN_SPACING
+    : paint.spacing
+  if (!finiteNumber(spacing) || spacing <= 0) {
+    return err('invalid_argument',
+      `procedural pattern spacing must be a finite positive number (got ${paint.spacing})`)
+  }
+  const angle = paint.angle === undefined ? DEFAULT_PATTERN_ANGLE : paint.angle
+  if (!finiteNumber(angle)) {
+    return err('invalid_argument',
+      `procedural pattern angle must be a finite number in radians (got ${paint.angle})`)
+  }
+  const opacity = resolveOpacity(paint.opacity, 'procedural pattern opacity')
+  if (!opacity.ok) return opacity
+  const transform = resolvePaintTransform(paint.transform)
+  if (!transform.ok) return transform
+  const repeat = resolvePatternRepeatMode(paint.repeat)
+  if (!repeat.ok) return repeat
+  return ok({
+    kind: 'procedural-pattern',
+    pattern: kind.value,
+    foreground: fg.value,
+    background: bg,
+    size,
+    spacing,
+    angle,
+    opacity: opacity.value,
+    transform: transform.value,
+    repeat: repeat.value,
+  })
+}
+
+const resolveImagePattern = (
+  paint: ImagePatternPaintSource,
+  context: ResolvePaintSourceContext | undefined,
+): EngineResult<ResolvedImagePatternPaintSource> => {
+  if (typeof paint.imageId !== 'string' || paint.imageId.length === 0) {
+    return err('missing_target',
+      'image-pattern imageId must be a non-empty string')
+  }
+  if (!context || !context.paintImages) {
+    return err('invalid_argument',
+      'image-pattern paint source requires a paint image registry context')
+  }
+  // Zero-copy lookup: per-pixel sampling iterates the asset's data
+  // buffer directly, so copying the whole image on every fill would
+  // be a regression. The internal `getForSampling` getter is
+  // documented as engine-only; the public host API
+  // (`DrawingEngine.getPaintImage`) still returns a defensive copy.
+  const image = context.paintImages.getForSampling(paint.imageId)
+  if (!image) {
+    return err('missing_target',
+      `paint image '${paint.imageId}' not registered`)
+  }
+  const opacity = resolveOpacity(paint.opacity, 'image-pattern opacity')
+  if (!opacity.ok) return opacity
+  let tint: ColorRGBA | null = null
+  if (paint.tint !== undefined) {
+    const r = validateColor(paint.tint)
+    if (!r.ok) return err('invalid_argument',
+      `image-pattern tint: ${r.error.message}`)
+    tint = r.value
+  }
+  const colorMode = resolvePatternColorMode(paint.colorMode)
+  if (!colorMode.ok) return colorMode
+  const transform = resolvePaintTransform(paint.transform)
+  if (!transform.ok) return transform
+  const repeat = resolvePatternRepeatMode(paint.repeat)
+  if (!repeat.ok) return repeat
+  return ok({
+    kind: 'image-pattern',
+    image,
+    opacity: opacity.value,
+    tint,
+    colorMode: colorMode.value,
+    transform: transform.value,
+    repeat: repeat.value,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Pattern sampling helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Inverse-map a document-space point into the paint source's local
+ * frame, undoing the resolved transform. Mirror of the apply-transform
+ * the host conceptually used: scale → rotate → translate. To go back
+ * we subtract the translate, rotate by `-rotation`, then divide by
+ * scale (multiply by the cached reciprocal).
+ *
+ * Result is written into the supplied output object to avoid GC churn
+ * inside the per-pixel sampler hot loop.
+ */
+const invertTransform = (
+  t: ResolvedPaintTransform,
+  px: number, py: number,
+  out: { x: number; y: number },
+): void => {
+  const sx = px - t.translateX
+  const sy = py - t.translateY
+  // Inverse rotation: (cos, -sin) / (sin, cos) → (cos, sin) / (-sin, cos).
+  const rx = sx * t.cos + sy * t.sin
+  const ry = -sx * t.sin + sy * t.cos
+  out.x = rx * t.invScaleX
+  out.y = ry * t.invScaleY
+}
+
+/**
+ * Wrap an integer index into `[0, size)` according to the supplied
+ * repeat mode. `size` must be a positive integer; the caller is
+ * responsible for floor()ing the input first.
+ */
+const wrapIndex = (i: number, size: number, mode: PatternRepeatMode): number => {
+  if (size <= 0) return 0
+  switch (mode) {
+    case 'clamp': {
+      if (i < 0) return 0
+      if (i >= size) return size - 1
+      return i
+    }
+    case 'repeat': {
+      const m = i % size
+      return m < 0 ? m + size : m
+    }
+    case 'mirror': {
+      // Period is 2*size: indices in [0, size) walk forward, indices
+      // in [size, 2*size) walk back. Using a positive modulo first
+      // handles negative inputs cleanly.
+      const period = size * 2
+      let m = i % period
+      if (m < 0) m += period
+      return m < size ? m : period - 1 - m
+    }
+  }
+}
+
+/**
+ * Wrap a floating-point coordinate into `[0, size)` according to the
+ * supplied repeat mode. Used for the procedural pattern sampler where
+ * cell-local coordinates need to live inside a unit-cell range.
+ */
+const wrapFloat = (v: number, size: number, mode: PatternRepeatMode): number => {
+  if (!Number.isFinite(v) || size <= 0) return 0
+  switch (mode) {
+    case 'clamp': {
+      if (v < 0) return 0
+      if (v >= size) return size - EPSILON
+      return v
+    }
+    case 'repeat': {
+      const m = v - Math.floor(v / size) * size
+      return m < 0 ? m + size : m
+    }
+    case 'mirror': {
+      const period = size * 2
+      let m = v - Math.floor(v / period) * period
+      if (m < 0) m += period
+      return m < size ? m : period - m
+    }
+  }
+}
+
+/**
+ * Nearest-neighbor sample from a registered paint image, with the
+ * specified repeat mode applied to out-of-range coordinates. Returns
+ * an RGBA in [0, 1] — the caller is responsible for applying any
+ * tint / opacity / colorMode logic.
+ */
+const sampleImageNearest = (
+  image: PaintImageAsset,
+  x: number,
+  y: number,
+  repeat: PatternRepeatMode,
+): ColorRGBA => {
+  const ix = wrapIndex(Math.floor(x), image.width, repeat)
+  const iy = wrapIndex(Math.floor(y), image.height, repeat)
+  const idx = (iy * image.width + ix) * 4
+  const data = image.data
+  return {
+    r: (data[idx] ?? 0) / 255,
+    g: (data[idx + 1] ?? 0) / 255,
+    b: (data[idx + 2] ?? 0) / 255,
+    a: (data[idx + 3] ?? 0) / 255,
+  }
+}
+
+/**
+ * Deterministic hash of two integer coordinates → `[0, 1)`. Used by
+ * the paper-grain procedural pattern. No `Math.random`: every call
+ * with the same input returns the same float, so undo / redo / re-fill
+ * all produce byte-identical bytes.
+ *
+ * The mixing constants are large primes; the bit-twiddling produces
+ * acceptable visual entropy without pulling in a real hash function.
+ */
+const hash2D = (x: number, y: number): number => {
+  let h = (x | 0) * 374761393 + (y | 0) * 668265263
+  h = (h ^ (h >>> 13)) * 1274126177
+  h = h ^ (h >>> 16)
+  return ((h >>> 0) & 0xffffff) / 0x1000000
+}
+
+const TRANSPARENT: ColorRGBA = { r: 0, g: 0, b: 0, a: 0 }
+
+const sampleProceduralPattern = (
+  paint: ResolvedProceduralPatternPaintSource,
+  point: DocumentPoint,
+): ColorRGBA => {
+  // Apply both the transform's rotation and the pattern's intrinsic
+  // `angle`. We bake `angle` into the pre-cached transform values by
+  // composing them at sample time — could be hoisted into the
+  // resolved record, but we keep it inline so callers can see the
+  // separate transform vs angle paths in the source.
+  const t = paint.transform
+  // Subtract translate.
+  const sx = point.x - t.translateX
+  const sy = point.y - t.translateY
+  // Combined inverse rotation: -(transform.rotation + pattern.angle).
+  // Pre-compute trig up front; the pattern's `angle` is rarely
+  // changed during a fill so the extra cos/sin per pixel is fine.
+  const totalRotation = t.rotation + paint.angle
+  const cos = totalRotation === t.rotation ? t.cos : Math.cos(totalRotation)
+  const sin = totalRotation === t.rotation ? t.sin : Math.sin(totalRotation)
+  const rx = sx * cos + sy * sin
+  const ry = -sx * sin + sy * cos
+  const lx = rx * t.invScaleX
+  const ly = ry * t.invScaleY
+
+  const fg = paint.foreground
+  const bg = paint.background ?? TRANSPARENT
+  const opacity = paint.opacity
+
+  let inside = false
+  switch (paint.pattern) {
+    case 'dots': {
+      // Each tile is `spacing` × `spacing`; the dot is a circle of
+      // radius `size` centered in the tile.
+      const cx = wrapFloat(lx, paint.spacing, paint.repeat) - paint.spacing / 2
+      const cy = wrapFloat(ly, paint.spacing, paint.repeat) - paint.spacing / 2
+      inside = (cx * cx + cy * cy) <= paint.size * paint.size
+      break
+    }
+    case 'stripes': {
+      // Tile period = `spacing`, filled width = `size`. Walk the local
+      // x axis only; rotation lives in the inverse transform we
+      // already applied.
+      const m = wrapFloat(lx, paint.spacing, paint.repeat)
+      inside = m < paint.size
+      break
+    }
+    case 'checker': {
+      const ix = Math.floor(lx / paint.size)
+      const iy = Math.floor(ly / paint.size)
+      // `(ix + iy) & 1` gives the checker parity, but we want
+      // identical output for negative cells too — the bitwise AND
+      // already handles negatives correctly because the JS spec
+      // converts to int32 first.
+      inside = ((ix + iy) & 1) === 0
+      break
+    }
+    case 'stars': {
+      // Simple plus / cross shape inside a `spacing` × `spacing` cell.
+      // Yields obvious-looking stars without needing a polygon
+      // rasterizer. The half-size of each arm is `paint.size`.
+      const cx = wrapFloat(lx, paint.spacing, paint.repeat) - paint.spacing / 2
+      const cy = wrapFloat(ly, paint.spacing, paint.repeat) - paint.spacing / 2
+      const arm = paint.size
+      const half = arm / 2
+      const horizArm = Math.abs(cy) <= half && Math.abs(cx) <= arm
+      const vertArm = Math.abs(cx) <= half && Math.abs(cy) <= arm
+      // Diagonal accents — a small square at 45° inside the cross
+      // gives a more star-like silhouette than a plain plus.
+      const dArm = (Math.abs(cx) + Math.abs(cy)) <= arm * 0.85
+        && Math.abs(cx) <= arm * 0.7 && Math.abs(cy) <= arm * 0.7
+      inside = horizArm || vertArm || dArm
+      break
+    }
+    case 'paper-grain': {
+      // Deterministic noise modulates between bg and fg. Hash the
+      // floored local coordinate so the grain is stable per pixel and
+      // survives repeats / re-fills. No `size` / `spacing` math —
+      // grain is a per-pixel thing.
+      const ix = Math.floor(lx)
+      const iy = Math.floor(ly)
+      const n = hash2D(ix, iy)
+      // Low-amplitude mix towards foreground. The threshold here is
+      // tuned for visible-but-subtle grain.
+      const mix = 0.25 + n * 0.5
+      const r = bg.r + (fg.r - bg.r) * mix
+      const g = bg.g + (fg.g - bg.g) * mix
+      const b = bg.b + (fg.b - bg.b) * mix
+      // For paper-grain we always emit a solid pixel (no transparent
+      // gaps). When background is omitted we collapse to fg-only.
+      const a = paint.background === null
+        ? fg.a * opacity
+        : (bg.a + (fg.a - bg.a) * mix) * opacity
+      return { r, g, b, a: clamp01(a) }
+    }
+  }
+  if (inside) {
+    return { r: fg.r, g: fg.g, b: fg.b, a: clamp01(fg.a * opacity) }
+  }
+  return { r: bg.r, g: bg.g, b: bg.b, a: clamp01(bg.a * opacity) }
+}
+
+const _scratchUV = { x: 0, y: 0 }
+
+const sampleImagePattern = (
+  paint: ResolvedImagePatternPaintSource,
+  point: DocumentPoint,
+): ColorRGBA => {
+  invertTransform(paint.transform, point.x, point.y, _scratchUV)
+  const sample = sampleImageNearest(
+    paint.image, _scratchUV.x, _scratchUV.y, paint.repeat,
+  )
+  let r = sample.r, g = sample.g, b = sample.b, a = sample.a
+  // colorMode: 'replace' is the only value v1 accepts; the optional
+  // tint is a multiply against the sampled image color.
+  if (paint.tint) {
+    r *= paint.tint.r
+    g *= paint.tint.g
+    b *= paint.tint.b
+    a *= paint.tint.a
+  }
+  a *= paint.opacity
+  return { r, g, b, a: clamp01(a) }
+}
+
 // ---------------------------------------------------------------------------
 // Sampling
 // ---------------------------------------------------------------------------
@@ -461,6 +1021,10 @@ export const sampleResolvedPaintSourceAtPoint = (
       const c = hsvToSrgb(wrapped * 360, 1, 1)
       return { r: c.r, g: c.g, b: c.b, a: paint.alpha }
     }
+    case 'procedural-pattern':
+      return sampleProceduralPattern(paint, point)
+    case 'image-pattern':
+      return sampleImagePattern(paint, point)
   }
 }
 
@@ -468,12 +1032,16 @@ export const sampleResolvedPaintSourceAtPoint = (
  * Convenience: validate + sample. Use for tests / one-off lookups; do
  * NOT call from a per-pixel hot loop — it re-runs validation and
  * stop-sorting every call.
+ *
+ * For image-pattern paint sources, pass a `context.paintImages`
+ * registry so the resolver can look up the asset by id.
  */
 export const samplePaintSourceAtPoint = (input: {
   readonly paint: PaintSource
   readonly point: DocumentPoint
+  readonly context?: ResolvePaintSourceContext
 }): EngineResult<ColorRGBA> => {
-  const resolved = resolvePaintSource(input.paint)
+  const resolved = resolvePaintSource(input.paint, input.context)
   if (!resolved.ok) return resolved
   if (!isFinitePoint(input.point)) {
     return err('invalid_argument', 'sample point must have finite x/y')
