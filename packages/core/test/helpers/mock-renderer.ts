@@ -11,11 +11,21 @@ import type { FlatExportOptions, FlatExportResult } from '../../src/types/export
 
 const TILE_BYTES = (size: number): number => size * size * 4
 
+export type MockPreviewTile = {
+  readonly strokeId: StrokeId
+  readonly tileX: number
+  readonly tileY: number
+  readonly tileSize: number
+  readonly pixels: Uint8Array
+}
+
 export class MockRenderer implements DrawingRenderer {
   readonly calls: string[] = []
   private readonly layerTiles = new Map<string, Uint8Array>()
   private readonly stampLog: { strokeId: StrokeId; stamps: StampCommand[] }[] = []
   private readonly activeConfigs: { strokeId: StrokeId; config: LockedStrokeConfig }[] = []
+  private readonly previewTiles = new Map<string, MockPreviewTile>()
+  private readonly previewLog: MockPreviewTile[] = []
   private contextLostHandlers: (() => void)[] = []
   private contextRestoredHandlers: (() => void)[] = []
   private docSize: Size = { width: 0, height: 0 }
@@ -93,7 +103,41 @@ export class MockRenderer implements DrawingRenderer {
   }
   discardActiveStroke(id: StrokeId): void {
     this.calls.push(`discardActiveStroke:${id}`)
+    // Drop any preview tiles tied to this stroke; finalize/cancel both
+    // call discardActiveStroke, so this is the cleanup path the
+    // preview API contract relies on.
+    for (const key of Array.from(this.previewTiles.keys())) {
+      if (key.startsWith(`${id}:`)) this.previewTiles.delete(key)
+    }
   }
+  previewPaintSourceStrokeTiles(
+    id: StrokeId,
+    tiles: readonly { tileX: number; tileY: number; tileSize: number; pixels: Uint8Array }[],
+  ): void {
+    this.calls.push(`previewPaintSourceStrokeTiles:${id}:${tiles.length}`)
+    for (const t of tiles) {
+      const stored: MockPreviewTile = {
+        strokeId: id,
+        tileX: t.tileX,
+        tileY: t.tileY,
+        tileSize: t.tileSize,
+        pixels: new Uint8Array(t.pixels),
+      }
+      this.previewTiles.set(`${id}:${t.tileX}:${t.tileY}`, stored)
+      this.previewLog.push(stored)
+    }
+  }
+  getPreviewTile(id: StrokeId, tileX: number, tileY: number): MockPreviewTile | null {
+    return this.previewTiles.get(`${id}:${tileX}:${tileY}`) ?? null
+  }
+  getPreviewTiles(id: StrokeId): readonly MockPreviewTile[] {
+    const out: MockPreviewTile[] = []
+    for (const [key, tile] of this.previewTiles) {
+      if (key.startsWith(`${id}:`)) out.push(tile)
+    }
+    return out
+  }
+  getPreviewLog(): readonly MockPreviewTile[] { return this.previewLog }
   readLayerTile(layerId: LayerId, tileX: number, tileY: number, tileSize: number): Uint8Array {
     const key = `${layerId}:${tileX}:${tileY}`
     const existing = this.layerTiles.get(key)

@@ -109,6 +109,33 @@ export interface DrawingRenderer {
   discardActiveStroke(strokeId: StrokeId): void
 
   /**
+   * PaintSource stroke preview — temporary RGBA tiles displayed above
+   * the document while a PaintSource stroke (BrushCoverageMask ×
+   * PaintSource) is active. The supplied tiles already carry the
+   * masked-source pixels the engine plans to commit at finalize, so
+   * preview and final cannot diverge.
+   *
+   * Tiles are tile-grid aligned (`tileX * tileSize, tileY * tileSize`,
+   * 128×128 by default) and arrive incrementally as new stamps land.
+   * Renderers should overlay them above all layer content. They MUST
+   * NOT be written into the target layer texture by this call — the
+   * engine commits the same pixels itself, tile-locally, at finalize.
+   *
+   * Cleared by {@link DrawingRenderer.discardActiveStroke}. A renderer
+   * that does not implement this method effectively renders no
+   * preview; the engine still commits correct pixels at finalize.
+   */
+  previewPaintSourceStrokeTiles?(
+    strokeId: StrokeId,
+    tiles: readonly {
+      readonly tileX: number
+      readonly tileY: number
+      readonly tileSize: number
+      readonly pixels: Uint8Array
+    }[],
+  ): void
+
+  /**
    * Wet-paint pipeline — parallel to `drawStamps`/`composite...` for watercolor
    * material layers. Deposits go straight into per-layer pigment textures; the
    * K-M compositor produces the visible display RGBA that `presentScene` blits.

@@ -272,6 +272,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     diagnostics,
     maskAssets,
     regionMaps,
+    paintImages,
     emitChanged, emitFinalized, emitDebug,
     scheduleRender: () => scheduler.request(),
     stateMachine, modules, buildModuleContext,

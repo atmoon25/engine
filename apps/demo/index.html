@@ -1019,6 +1019,72 @@
 
         <span class="help-hint">Wheel/pinch to zoom · Space+drag or middle-click to pan · ⌘/Ctrl+Z to undo</span>
       </div>
+
+      <div class="toolbar-row" id="paint-source-stroke-row" title="PaintSource strokes — brush coverage mask × PaintSource × composite. Strokes preview AND finalize the same colored tiles. Toggle on to use the PaintSource panel below; off to fall back to solid color strokes.">
+        <div class="group">
+          <label class="toggle"><input type="checkbox" id="ps-stroke-toggle" /> PaintSource Stroke</label>
+        </div>
+        <div class="divider"></div>
+        <div class="group">
+          <span class="label">Style</span>
+          <select id="ps-style" aria-label="PaintSource style">
+            <option value="solid">Solid</option>
+            <option value="linear-gradient">Linear gradient</option>
+            <option value="radial-gradient">Radial gradient</option>
+            <option value="rainbow-gradient">Rainbow</option>
+            <option value="dots">Dots</option>
+            <option value="stripes">Stripes</option>
+            <option value="checker">Checker</option>
+            <option value="stars">Stars</option>
+            <option value="paper-grain">Paper grain</option>
+            <option value="image">Image</option>
+          </select>
+        </div>
+        <div class="group">
+          <span class="label">Sampling</span>
+          <select id="ps-sampling" aria-label="Sampling space">
+            <option value="document">Document</option>
+            <option value="stroke">Stroke</option>
+            <option value="stamp">Stamp</option>
+          </select>
+        </div>
+        <div class="divider"></div>
+        <div class="group">
+          <span class="label">Color A</span>
+          <input id="ps-color-a" type="color" value="#ff3b30" aria-label="PaintSource Color A" />
+          <span class="label">Color B</span>
+          <input id="ps-color-b" type="color" value="#0a84ff" aria-label="PaintSource Color B" />
+        </div>
+        <div class="divider"></div>
+        <div class="group">
+          <span class="slider">
+            <span class="name">Pattern size</span>
+            <input id="ps-pattern-size" type="range" min="1" max="48" value="4" />
+            <span class="val" id="ps-pattern-size-val">4</span>
+          </span>
+          <span class="slider">
+            <span class="name">Spacing</span>
+            <input id="ps-pattern-spacing" type="range" min="2" max="64" value="16" />
+            <span class="val" id="ps-pattern-spacing-val">16</span>
+          </span>
+          <span class="slider">
+            <span class="name">Angle</span>
+            <input id="ps-pattern-angle" type="range" min="0" max="360" value="0" />
+            <span class="val" id="ps-pattern-angle-val">0°</span>
+          </span>
+          <span class="slider">
+            <span class="name">Opacity</span>
+            <input id="ps-pattern-opacity" type="range" min="0" max="100" value="100" />
+            <span class="val" id="ps-pattern-opacity-val">100%</span>
+          </span>
+        </div>
+        <div class="divider"></div>
+        <div class="group">
+          <span class="label">Image</span>
+          <input id="ps-image-input" type="file" accept="image/png,image/jpeg,image/webp" />
+          <span id="ps-image-status" style="font-size:11px;color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;"></span>
+        </div>
+      </div>
     </header>
 
     <main>

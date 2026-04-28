@@ -602,6 +602,33 @@ runtime, not just at the type level. Plain JS / JSON callers that
 pass an unknown value get an `invalid_argument` result rather than
 a silent fallback. Same rationale as the gradient enums above.
 
+## Relationship to PaintSource strokes
+
+Fills and strokes share one model:
+
+```
+area mask × PaintSource → pixels
+```
+
+* **Fills** generate the area mask from a fill algorithm
+  (`fillAtPoint`, `fillRegion`) and write the masked PaintSource
+  samples directly into the layer.
+* **Strokes** generate the area mask from a brush coverage
+  rasterizer (the brush touches the canvas, see
+  [`docs/paint-source-strokes.md`](./paint-source-strokes.md)) and
+  follow the same masked-source compositing rule.
+
+Solid color is the simplest PaintSource, `{ kind: 'solid', color }`.
+The same `PaintSource` types feed both APIs unchanged.
+
+The existing solid-color **stroke** path (no `paint` field) keeps the
+optimized stamp renderer it already had — full brush texture, custom
+shape, watercolor wet-sim, blend modes, and shader effects. The
+PaintSource stroke path is the new opt-in route for sources that
+need deterministic per-pixel sampling through brush coverage. See
+[`docs/paint-source-strokes.md`](./paint-source-strokes.md) for
+details.
+
 ## Known v1 limitations
 
 - No region-map object / magic-wand-style selection UI.

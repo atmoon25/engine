@@ -1,5 +1,6 @@
 import type {
   CameraIntent, ColorRGBA, DrawingEngine, LayerId, NormalizedInputEvent,
+  PaintSource, PaintSourceStrokeSamplingSpace,
   PointerType, RasterConstraint, StrokeId, ToolMode,
 } from '@drawtopia/engine-core'
 import { CoordinateMapper } from './normalize/coordinates.js'
@@ -28,6 +29,20 @@ export type WebInputAdapterOptions = {
   readonly getActiveLayerId?: () => LayerId | null
   /** Optional per-stroke brush override — called on beginStroke. */
   readonly getBrushId?: () => string
+  /**
+   * Optional per-stroke PaintSource. When the getter returns a
+   * non-null value, the stroke is started as a PaintSource stroke
+   * (`StrokeInvocation.paint`). The legacy `getStrokeColor` is
+   * ignored for that stroke and the engine validates the combination
+   * (e.g. paint + erase rejects with `invalid_argument`). Hosts that
+   * never want PaintSource strokes can omit this field.
+   */
+  readonly getPaintSource?: () => PaintSource | null | undefined
+  /**
+   * Optional sampling space for the PaintSource stroke. Defaults to
+   * `'document'`. Ignored when `getPaintSource` returns null/undefined.
+   */
+  readonly getPaintSamplingSpace?: () => PaintSourceStrokeSamplingSpace | undefined
   /**
    * Optional per-stroke raster constraint. When the getter returns a
    * non-`none` constraint, it's attached to the stroke invocation so the
@@ -287,12 +302,23 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
     if (!layerId) return
     const begin = normalizeBeginEvent(event, mapper)
     const constraint = options.getStrokeConstraint?.()
+    const paint = options.getPaintSource?.()
+    const samplingSpace = paint ? options.getPaintSamplingSpace?.() : undefined
+    const toolMode = options.getToolMode?.() ?? 'draw'
+    // PaintSource strokes never combine with `color` — pass the
+    // conventional default transparent so the engine accepts the
+    // invocation. Solid color strokes still take the existing path.
+    const color = paint
+      ? { r: 0, g: 0, b: 0, a: 0 }
+      : (options.getStrokeColor?.() ?? { r: 0, g: 0, b: 0, a: 1 })
     const result = engine.beginStroke({
       brushId: options.getBrushId?.() ?? defaultBrushId,
-      color: options.getStrokeColor?.() ?? { r: 0, g: 0, b: 0, a: 1 },
-      toolMode: options.getToolMode?.() ?? 'draw',
+      color,
+      toolMode,
       layerId,
       ...(constraint && constraint.kind !== 'none' ? { constraint } : {}),
+      ...(paint ? { paint } : {}),
+      ...(samplingSpace !== undefined ? { paintSamplingSpace: samplingSpace } : {}),
     }, begin)
     if (!result.ok) {
       options.onStrokeRejected?.({
