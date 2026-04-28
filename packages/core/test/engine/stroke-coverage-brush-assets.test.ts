@@ -264,3 +264,175 @@ describe('StrokeCoverageCache texture alpha', () => {
     }
   })
 })
+
+describe('StrokeCoverageCache document texture mapping', () => {
+  /**
+   * Build two coverage caches sharing the same brush coverage spec
+   * (document-mapped checker), but rasterize different stamp setups.
+   * Returns both tile alpha buffers so callers can compare per-pixel
+   * alignment.
+   */
+  const makeDocCache = (
+    stamps: readonly Partial<StampCommand>[],
+  ): Uint8Array => {
+    const tex = decodeOrThrow(buildCheckerTextureMask())
+    const coverage: ResolvedBrushCoverage = {
+      shapeAlpha: null,
+      texture: {
+        kind: 'custom', mapping: 'document', scale: 1, rotation: 0,
+        opacity: 1, alpha: tex,
+      },
+    }
+    const cache = new StrokeCoverageCache(
+      { width: 256, height: 256 }, COVERAGE_TILE_SIZE, 1, 1,
+      null, 'document', { kind: 'none' }, coverage,
+    )
+    cache.addStamps(stamps.map(s => stamp({ position: { x: 50, y: 50 }, size: 40, ...s })))
+    const tile = cache.getTile(0, 0)
+    if (!tile) throw new Error('no tile')
+    return tile.alpha
+  }
+
+  it('same doc pixel sampled across different strokes yields same alpha', () => {
+    // First "stroke": two stamps at different positions. Second
+    // "stroke": a single stamp at the second position only. Where the
+    // same doc pixel is reached by both, the document-mapped texture
+    // alpha must be identical.
+    const aTwo = makeDocCache([
+      { position: { x: 30, y: 50 }, size: 30 },
+      { position: { x: 60, y: 50 }, size: 30 },
+    ])
+    const bOne = makeDocCache([
+      { position: { x: 60, y: 50 }, size: 30 },
+    ])
+    // Sample a pixel that both rasterizations cover (close to (60,50)).
+    // The 30 px stamp at (60,50) covers a ~15 px radius — pick (62,50).
+    expect(aTwo[idx(62, 50)] ?? 0).toBe(bOne[idx(62, 50)] ?? 0)
+  })
+
+  it('two strokes at different positions share the same document texture grid', () => {
+    // Build a single multi-stamp stroke spanning a long row to guarantee
+    // many pixels are covered. Then build a second cache with one
+    // stamp far enough away that there's no overlap. The texture
+    // pattern is purely document-mapped, so the alpha at any covered
+    // pixel must match what the first stroke wrote at that same pixel.
+    const wide = makeDocCache([
+      { position: { x: 30, y: 50 }, size: 30 },
+      { position: { x: 60, y: 50 }, size: 30 },
+      { position: { x: 90, y: 50 }, size: 30 },
+    ])
+    const isolated = makeDocCache([
+      { position: { x: 90, y: 50 }, size: 30 },
+    ])
+    // Several pixels around (90, 50) are covered by both — they must
+    // see the same document texture cell.
+    let comparable = 0
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const x = 90 + dx
+        const y = 50 + dy
+        const a = wide[idx(x, y)] ?? 0
+        const b = isolated[idx(x, y)] ?? 0
+        if (a > 0 && b > 0) {
+          // Same doc coordinate, same texture grid → equal alpha.
+          expect(a).toBe(b)
+          comparable++
+        }
+      }
+    }
+    expect(comparable).toBeGreaterThan(0)
+  })
+
+  it('stamp rotation does not move the document-mapped texture', () => {
+    // A rotated stamp must read the same texture alpha at the same
+    // doc pixels — texture is document-anchored, not stamp-anchored.
+    // We only compare pixels that BOTH rasterizations actually cover
+    // (rotation reshapes the footprint when aspect != 1).
+    const noRot = makeDocCache([
+      { position: { x: 50, y: 50 }, size: 30, rotation: 0 },
+    ])
+    const rot = makeDocCache([
+      { position: { x: 50, y: 50 }, size: 30, rotation: Math.PI / 4 },
+    ])
+    let comparable = 0
+    for (let y = 40; y <= 60; y++) {
+      for (let x = 40; x <= 60; x++) {
+        const a = noRot[idx(x, y)] ?? 0
+        const b = rot[idx(x, y)] ?? 0
+        if (a > 0 && b > 0) {
+          // Both stamps cover this pixel — document-mapped texture
+          // alpha is pose-independent, so a/b must match exactly.
+          expect(a).toBe(b)
+          comparable++
+        }
+      }
+    }
+    expect(comparable).toBeGreaterThan(20)
+  })
+
+  it('stroke direction does not move the document-mapped texture', () => {
+    // Two multi-stamp strokes traversing the same doc range in opposite
+    // directions. Document mapping ignores tangent/direction, so any
+    // pixel both rasterizations cover must have identical alpha.
+    const ltr = makeDocCache([
+      { position: { x: 30, y: 50 }, size: 24 },
+      { position: { x: 60, y: 50 }, size: 24 },
+      { position: { x: 90, y: 50 }, size: 24 },
+    ])
+    const rtl = makeDocCache([
+      { position: { x: 90, y: 50 }, size: 24 },
+      { position: { x: 60, y: 50 }, size: 24 },
+      { position: { x: 30, y: 50 }, size: 24 },
+    ])
+    let comparable = 0
+    for (let y = 42; y <= 58; y++) {
+      for (let x = 25; x <= 95; x++) {
+        const a = ltr[idx(x, y)] ?? 0
+        const b = rtl[idx(x, y)] ?? 0
+        if (a > 0 && b > 0) {
+          expect(a).toBe(b)
+          comparable++
+        }
+      }
+    }
+    expect(comparable).toBeGreaterThan(50)
+  })
+
+  it('texture rotation pivots around document origin (still pose-independent)', () => {
+    // With non-zero texture rotation, document mapping rotates the UV
+    // around (0,0) — same doc pixel still sees the same alpha
+    // regardless of stamp rotation.
+    const rotateAroundDoc = (rot: number, stampRot: number): Uint8Array => {
+      const tex = decodeOrThrow(buildCheckerTextureMask())
+      const coverage: ResolvedBrushCoverage = {
+        shapeAlpha: null,
+        texture: {
+          kind: 'custom', mapping: 'document', scale: 1, rotation: rot,
+          opacity: 1, alpha: tex,
+        },
+      }
+      const cache = new StrokeCoverageCache(
+        { width: 256, height: 256 }, COVERAGE_TILE_SIZE, 1, 1,
+        null, 'document', { kind: 'none' }, coverage,
+      )
+      cache.addStamps([stamp({ position: { x: 50, y: 50 }, size: 30, rotation: stampRot })])
+      const tile = cache.getTile(0, 0)
+      if (!tile) throw new Error('no tile')
+      return tile.alpha
+    }
+    const a = rotateAroundDoc(0.4, 0)
+    const b = rotateAroundDoc(0.4, Math.PI / 3)
+    let comparable = 0
+    for (let y = 40; y <= 60; y++) {
+      for (let x = 40; x <= 60; x++) {
+        const va = a[idx(x, y)] ?? 0
+        const vb = b[idx(x, y)] ?? 0
+        if (va > 0 && vb > 0) {
+          expect(va).toBe(vb)
+          comparable++
+        }
+      }
+    }
+    expect(comparable).toBeGreaterThan(10)
+  })
+})

@@ -26,6 +26,10 @@ const REQUIRED_SCENARIO_IDS: readonly PaintSourceQAScenarioId[] = [
   'custom-tip-solid-stroke',
   'custom-tip-image-texture-stroke',
   'textured-region-brush',
+  'document-texture-rainbow-stroke',
+  'document-texture-two-stroke-alignment',
+  'document-texture-region-brush',
+  'rolling-texture-rejected',
 ]
 
 describe('paint-source QA scenario registry', () => {

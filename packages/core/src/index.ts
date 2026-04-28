@@ -33,7 +33,8 @@ export type {
   PaintSourceStrokeSamplingSpace,
 } from './types/stroke.js'
 export {
-  StrokeCoverageCache, COVERAGE_TILE_SIZE, createStrokeCoverageCacheFromConfig,
+  StrokeCoverageCache, COVERAGE_TILE_SIZE, DOCUMENT_TEXTURE_BASE_PERIOD,
+  createStrokeCoverageCacheFromConfig,
 } from './engine/operations/stroke-coverage.js'
 export type {
   StrokeCoverageTile, StrokeStampMetadata,

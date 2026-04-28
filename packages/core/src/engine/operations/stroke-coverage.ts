@@ -48,6 +48,16 @@ import {
 export const COVERAGE_TILE_SIZE = 128
 
 /**
+ * Base tiling period in document pixels for `texture.mapping ===
+ * 'document'`. With `texture.scale = 1`, the texture tiles once every
+ * 32 doc pixels — small enough that a typical 12-30 px brush passes
+ * over multiple cells, large enough that the pattern is recognisable
+ * across separate strokes. Authors scale this up/down via
+ * `texture.scale`.
+ */
+export const DOCUMENT_TEXTURE_BASE_PERIOD = 32
+
+/**
  * Single coverage tile. `alpha[i]` is the brush coverage at the doc
  * pixel `(tileX * tileSize + (i % tileSize), tileY * tileSize + (tileSize - 1 - Math.floor(i / tileSize)))`,
  * scaled to [0, 255]. 0 means untouched; 255 means fully covered.
@@ -449,6 +459,7 @@ export class StrokeCoverageCache {
         if (tex) {
           coverage *= this.sampleTextureAlpha(
             tex, texRotCos, texRotSin, lx, ly, meta,
+            x + 0.5, y + 0.5,
           )
           if (coverage <= 0) continue
         }
@@ -499,10 +510,16 @@ export class StrokeCoverageCache {
   }
 
   /**
-   * Sample the brush texture's alpha at this pixel's stamp-local
-   * `(lx, ly)` according to the texture's mapping mode. Returns
-   * `[0, 1]`.
+   * Sample the brush texture's alpha at this pixel according to the
+   * texture's mapping mode. Returns `[0, 1]`.
    *
+   *   - `document` — UV is sampled in document/canvas pixel
+   *     coordinates so separate strokes line up to the same texture
+   *     field. Pixel-stable: the same `(docX, docY)` always returns
+   *     the same alpha regardless of which stamp/stroke painted it,
+   *     stamp rotation, or stroke direction. Texture rotation pivots
+   *     around the document origin so it stays document-stable too.
+   *     This is the "scratch-off paper" mental model.
    *   - `per-stamp` — UV is stamp-local, so the texture re-anchors
    *     on every dab. Stretches with stamp size; rotates with texture
    *     rotation (relative to the stamp's already-inverse-rotated
@@ -520,10 +537,19 @@ export class StrokeCoverageCache {
     texRotCos: number, texRotSin: number,
     lx: number, ly: number,
     stamp: StrokeStampMetadata,
+    docX: number, docY: number,
   ): number {
     let u: number
     let v: number
-    if (tex.mapping === 'per-stroke') {
+    if (tex.mapping === 'document') {
+      // Document-space mapping: UV is independent of stamp pose, so
+      // texture rotation pivots around the document origin (not the
+      // stamp center) — keeps the texture pattern stable across
+      // strokes even when individual stamps are rotated.
+      const period = Math.max(1e-6, tex.scale * DOCUMENT_TEXTURE_BASE_PERIOD)
+      u = docX / period
+      v = docY / period
+    } else if (tex.mapping === 'per-stroke') {
       // Project the pixel-from-stamp-center offset (already in stamp-
       // local frame) back through the stamp's rotation to recover the
       // doc-space delta, then onto the stroke tangent for U and the

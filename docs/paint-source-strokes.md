@@ -82,6 +82,17 @@ masked-source path does not support.
 
 Invalid values are rejected with `invalid_argument`.
 
+> **Don't confuse `paintSamplingSpace` with `texture.mapping`.**
+> `paintSamplingSpace` controls **color**: where the PaintSource is
+> sampled. `texture.mapping` controls **coverage**: where the brush
+> texture's alpha mask is sampled. They live in different layers of
+> the `BrushCoverageMask × PaintSource × Composite` model and can be
+> set independently. A common combination is
+> `paintSamplingSpace: 'document'` (color anchored to canvas) +
+> `texture.mapping: 'document'` (texture anchored to canvas) for a
+> chalky-paper feel where both color and grain stay aligned across
+> strokes.
+
 ## Sparse tile storage
 
 Coverage and colored preview are sparse. Allocation tracks the brush
@@ -197,15 +208,46 @@ only alpha modulates coverage.
 
 | `texture.mapping` | CPU coverage UV                                    |
 | ----------------- | -------------------------------------------------- |
+| `document`        | doc-pixel-local — texture alpha is anchored to canvas coordinates; separate strokes line up to the same texture field ("scratch-off paper" feel) |
 | `per-stamp`       | stamp-local — pattern re-anchors on every dab      |
 | `per-stroke`      | stroke-local — U along tangent + cumulative path, V perpendicular; phase resets per stroke |
-| `rolling`         | **rejected** with `unsupported_feature` in v1      |
+| `rolling`         | **iceboxed** for PaintSource strokes — `unsupported_feature` |
 
-`rolling` is the renderer-side shader's stamp-rolling pattern. The
-CPU coverage path doesn't honor it end-to-end yet; silently
-approximating it as `per-stroke` would diverge from the visible
-brush behavior, so the engine rejects until a real CPU rolling
-sampler lands.
+#### Document mapping (scratch-off feel)
+
+`texture.mapping = 'document'` samples the brush texture's alpha at
+`(docX, docY) / period`, where `period = texture.scale ×
+DOCUMENT_TEXTURE_BASE_PERIOD` (32 doc pixels at `scale = 1`). This
+coordinate space is independent of stamp pose and stroke direction,
+so:
+
+* the same doc pixel always reads the same texture cell, no matter
+  which stroke or stamp painted it;
+* turning the brush, drawing in reverse, or starting a fresh stroke
+  do not move the texture pattern;
+* `texture.rotation` pivots the UV around the document origin so
+  rotation stays document-stable too.
+
+This is the right mode for chalky / weave / paper-grain feels where
+the user expects strokes to align to the underlying canvas.
+
+`'document'` brush texture mapping is *coverage-only* — completely
+independent of `paintSamplingSpace = 'document'`, which controls
+**color** sampling. They can be combined (PaintSource sampled in doc
+space × brush texture also fixed to doc space) or used independently.
+
+#### Rolling is iceboxed for PaintSource strokes
+
+`rolling` is the renderer-side shader's stamp-rolling pattern (UV
+advances by stamp-distance traveled). The CPU coverage path doesn't
+have a deterministic match for it yet; silently approximating it as
+`document` or `per-stroke` would diverge from the visible brush
+behavior. The engine rejects with `unsupported_feature` and an error
+message that lists `document`, `per-stroke`, and `per-stamp` as
+working alternatives. Rolling stays in `BrushTextureMapping` so the
+existing renderer-side stamp path is unaffected for non-PaintSource
+strokes; it is iceboxed *for PaintSource strokes only* until a real
+CPU rolling sampler lands.
 
 ### Supported asset payloads
 
@@ -269,6 +311,9 @@ without affecting the registry.
 | `paint` + custom shape (rgba asset)      | accepted              |
 | `paint` + grain / weave / dots texture   | accepted (procedural) |
 | `paint` + custom texture (rgba asset)    | accepted              |
+| `paint` + texture mapping `document`     | accepted              |
+| `paint` + texture mapping `per-stroke`   | accepted              |
+| `paint` + texture mapping `per-stamp`    | accepted              |
 | `paint` + texture mapping `rolling`      | `unsupported_feature` |
 | `paint` + non-`normal` stampBlendMode    | `unsupported_feature` |
 | invalid `paintSamplingSpace`             | `invalid_argument`    |

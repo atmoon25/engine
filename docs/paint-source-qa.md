@@ -33,7 +33,7 @@ one scenario; many have several. Each scenario produces:
 | `selected-region` | `coloring-page-rainbow-region-brush`, `coloring-page-image-region-brush`, `coloring-page-region-boundary-cross` |
 | `bucket-fill`     | `bucket-fill-region-lock-on`, `bucket-fill-region-lock-off`, `bucket-fill-outside-region-blocks` |
 | `cancel`          | `paint-source-stroke-cancel`, `region-brush-cancel`                    |
-| `brush-assets`    | `textured-rainbow-stroke`, `custom-tip-solid-stroke`, `custom-tip-image-texture-stroke`, `textured-region-brush` |
+| `brush-assets`    | `textured-rainbow-stroke`, `custom-tip-solid-stroke`, `custom-tip-image-texture-stroke`, `textured-region-brush`, `document-texture-rainbow-stroke`, `document-texture-two-stroke-alignment`, `document-texture-region-brush`, `rolling-texture-rejected` |
 
 The full list comes from `listScenarios()` (or look at
 `apps/demo/src/qa/paint-source-scenarios.ts`).
@@ -121,6 +121,22 @@ through this list manually after a refactor of the PaintSource path:
    color. No pen-up pop. Then turn on **Brush only inside selected
    region** and brush across a region boundary — paint stays inside
    the region even with the texture.
+10. **Document brush texture (scratch-off feel)** — pick a brush
+    with a texture (e.g. `weave` or `Custom (demo-noise)`) and set
+    its mapping to **Document (scratch-off)** in the brush settings
+    panel. Turn PaintSource Stroke ON. Paint two separate strokes
+    that overlap, then a third stroke far from them. Confirm the
+    grain/weave pattern lines up across all three strokes (same
+    canvas pixel ⇒ same texture cell). Switch the mapping to
+    **Per-stroke** and confirm the pattern phase resets at each
+    pen-down — strokes no longer share the same texture grid.
+11. **Rolling rejection** — switch the texture mapping to **Rolling
+    (PaintSource: unsupported)** while PaintSource Stroke is ON.
+    Click to start a stroke. Confirm the status bar surfaces
+    "Rolling brush texture is not supported for PaintSource strokes
+    yet. Use Document, Per-stroke, or Per-stamp." rather than
+    silently dropping the stroke. With PaintSource Stroke OFF, the
+    rolling renderer-side path keeps working unchanged.
 
 ## How the bucket lock-off regression is caught
 

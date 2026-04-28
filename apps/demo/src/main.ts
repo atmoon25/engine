@@ -632,6 +632,20 @@ const adapter = createWebInputAdapter({
     if (maskDemo.isActive() && info.code === 'blocked') {
       console.info('[mask-demo] stroke blocked: start point is outside the mask region')
     }
+    // Brush feature rejections (e.g. PaintSource stroke + rolling
+    // texture mapping) — show in the status bar so the user doesn't
+    // see "I drew but nothing happened" with no explanation.
+    if (info.code === 'unsupported_feature') {
+      const isRolling = /rolling/.test(info.message)
+      const friendly = isRolling
+        ? 'Rolling brush texture is not supported for PaintSource strokes yet. Use Document, Per-stroke, or Per-stamp.'
+        : `Stroke unsupported: ${info.message}`
+      statusBar.showMessage(friendly)
+      console.warn('[stroke] unsupported_feature:', info.message)
+    } else if (info.code === 'missing_target') {
+      statusBar.showMessage(`Stroke blocked: ${info.message}`)
+      console.warn('[stroke] missing_target:', info.message)
+    }
   },
 })
 

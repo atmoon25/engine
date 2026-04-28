@@ -59,7 +59,8 @@ const TEXTURE_KINDS: readonly { value: Exclude<BrushTextureKind, 'none'>; label:
 ]
 
 const TEXTURE_MAPPINGS: readonly { value: BrushTextureMapping; label: string }[] = [
-  { value: 'rolling', label: 'Rolling' },
+  { value: 'document', label: 'Document (scratch-off)' },
+  { value: 'rolling', label: 'Rolling (PaintSource: unsupported)' },
   { value: 'per-stroke', label: 'Per-stroke' },
   { value: 'per-stamp', label: 'Per-stamp' },
 ]

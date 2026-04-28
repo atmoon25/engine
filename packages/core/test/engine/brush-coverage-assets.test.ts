@@ -158,7 +158,8 @@ describe('sampleProceduralTextureAlpha', () => {
 })
 
 describe('isSupportedTextureMapping', () => {
-  it('per-stamp + per-stroke supported, rolling not', () => {
+  it('document, per-stamp, per-stroke supported; rolling not', () => {
+    expect(isSupportedTextureMapping('document')).toBe(true)
     expect(isSupportedTextureMapping('per-stamp')).toBe(true)
     expect(isSupportedTextureMapping('per-stroke')).toBe(true)
     expect(isSupportedTextureMapping('rolling')).toBe(false)
@@ -280,13 +281,32 @@ describe('resolveBrushCoverage', () => {
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
 
-  it('rolling mapping -> unsupported_feature', () => {
+  it('rolling mapping -> unsupported_feature with helpful message', () => {
     const brush: BrushDefinition = {
       ...baseBrush,
       texture: { kind: 'grain', mapping: 'rolling' },
     }
     const r = resolveBrushCoverage(brush, undefined)
     expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.error.code).toBe('unsupported_feature')
+    if (!r.ok) {
+      expect(r.error.code).toBe('unsupported_feature')
+      // Error message must list the supported alternatives so callers
+      // can switch without consulting the docs.
+      expect(r.error.message).toMatch(/document/)
+      expect(r.error.message).toMatch(/per-stroke/)
+      expect(r.error.message).toMatch(/per-stamp/)
+    }
+  })
+
+  it('document mapping is supported', () => {
+    const brush: BrushDefinition = {
+      ...baseBrush,
+      texture: { kind: 'grain', mapping: 'document' },
+    }
+    const r = resolveBrushCoverage(brush, undefined)
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.value.texture?.mapping).toBe('document')
+    }
   })
 })

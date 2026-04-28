@@ -143,20 +143,20 @@ const VALID_TEXTURE_KINDS: ReadonlySet<BrushTextureKind> = new Set([
 ])
 
 const VALID_TEXTURE_MAPPINGS: ReadonlySet<BrushTextureMapping> = new Set([
-  'rolling', 'per-stroke', 'per-stamp',
+  'document', 'rolling', 'per-stroke', 'per-stamp',
 ])
 
 /**
  * Texture mappings the v1 CPU rasterizer can produce deterministic,
- * preview-equals-final bytes for. `'rolling'` is intentionally excluded
- * — the renderer-side rolling shader uses cumulative-stroke-position
- * driven UVs we don't honor end-to-end on the CPU yet, and silently
- * downgrading it to `'per-stroke'` would diverge from the visible
- * brush behavior. Reject explicitly until a real CPU rolling sampler
- * lands.
+ * preview-equals-final bytes for. `'rolling'` is intentionally
+ * excluded — the renderer-side rolling shader uses
+ * cumulative-stroke-position driven UVs we don't honor end-to-end on
+ * the CPU yet, and silently downgrading it to `'document'` /
+ * `'per-stroke'` would diverge from the visible brush behavior.
+ * Iceboxed until a real CPU rolling sampler lands.
  */
 const SUPPORTED_TEXTURE_MAPPINGS: ReadonlySet<BrushTextureMapping> = new Set([
-  'per-stroke', 'per-stamp',
+  'document', 'per-stroke', 'per-stamp',
 ])
 
 export const isSupportedTextureMapping = (m: BrushTextureMapping): boolean =>
@@ -210,8 +210,9 @@ export const resolveBrushCoverage = (
     }
     if (!SUPPORTED_TEXTURE_MAPPINGS.has(brush.texture.mapping)) {
       return err('unsupported_feature',
-        `PaintSource strokes do not support brush.texture.mapping '${brush.texture.mapping}' yet — ` +
-        `use 'per-stamp' or 'per-stroke', or drop the texture`)
+        `PaintSource strokes do not support brush.texture.mapping ` +
+        `'${brush.texture.mapping}' yet. Use 'document', 'per-stroke', ` +
+        `or 'per-stamp' (or drop the texture).`)
     }
     let alpha: BrushCoverageAlphaSource | null = null
     if (brush.texture.kind === 'custom') {

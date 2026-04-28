@@ -5,7 +5,24 @@ export type BrushShapeKind =
 
 export type BrushTextureKind = 'none' | 'grain' | 'weave' | 'dots' | 'custom'
 
-export type BrushTextureMapping = 'rolling' | 'per-stroke' | 'per-stamp'
+/**
+ * Brush texture coverage mapping. Decides which coordinate space the
+ * brush texture's alpha is sampled in:
+ *
+ *   - `document` — texture alpha is anchored to canvas/document
+ *     pixels, so separate strokes line up to the same underlying
+ *     texture field ("scratch-off paper" feel).
+ *   - `per-stroke` — UV runs along the stroke axis with phase reset
+ *     per stroke (cumulative path distance for U, perpendicular V).
+ *   - `per-stamp` — UV is stamp-local, so the texture re-anchors
+ *     on every dab.
+ *   - `rolling` — texture rolls along the stroke distance like a
+ *     stamp roller. PaintSource strokes do not support this in v1;
+ *     it is iceboxed pending a CPU rolling sampler that matches the
+ *     renderer-side semantics.
+ */
+export type BrushTextureMapping =
+  | 'document' | 'rolling' | 'per-stroke' | 'per-stamp'
 
 export type BrushDynamicsSource =
   | 'speed' | 'pressure' | 'tilt-x' | 'tilt-y' | 'direction'
