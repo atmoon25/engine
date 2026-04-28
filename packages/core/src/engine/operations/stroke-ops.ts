@@ -234,9 +234,21 @@ const dispatchPaintSourceStamps = (
   // covers any tile a previous batch already touched but the renderer
   // still needs an updated colored push for (e.g. paint-with-time
   // sampling that depends on stamp metadata gathered later).
+  // The paint-aware cache colors each pixel inline at rasterization
+  // time using the stamp that won that pixel's coverage. Once a
+  // pixel's color is written, only a strictly higher coverage byte
+  // can change it — later stamps that don't increase a pixel's
+  // coverage NEVER touch its RGBA. That is what gives stroke- and
+  // stamp-sampling preview tiles byte-stability under multi-batch
+  // appends: an old preview tile cannot recolor when new stamps
+  // land in the same tile.
   cache.addStamps(stamps)
   const dirty = cache.drainDirty()
   if (dirty.length === 0) return
+  // colorCoverageWithPaintSource short-circuits on paint-aware
+  // caches and returns the stored RGBA bytes directly — no
+  // re-sample, no nearest-stamp lookup. Same bytes the finalize
+  // path will commit.
   const colored = colorCoverageWithPaintSource({
     cache, paint, samplingSpace, documentSize,
     tilesToColor: dirty,
