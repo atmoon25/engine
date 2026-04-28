@@ -184,6 +184,142 @@ without affecting the registry.
 
 Existing solid-color callers (no `paint` field) keep working unchanged.
 
+## Selected-region brush lock (coloring-page integration)
+
+The demo wires PaintSource strokes into the coloring-page workflow via
+the existing raster constraint plumbing — no new core concepts. The
+flow:
+
+1. The user uploads or loads a black-and-white line-art coloring page.
+2. The page is preprocessed into a `RegionMap` and an alpha-keyed
+   line-art overlay; the line art sits on top of the paint layer as
+   an HTML `<canvas>` overlay so the original pixels are never
+   modified.
+3. The user enables **Brush only inside selected region** in the
+   demo toolbar.
+4. On every pointerdown:
+   - The press point is mapped from client → document space.
+   - The region under the press is resolved (with `findNearestRegion`
+     fallback when the press lands on a black line pixel).
+   - An **expanded** binary mask is built for that region — the
+     dilated, boundary-aware mask the coloring-page system already
+     uses for fills, so paint tucks slightly under anti-aliased
+     outlines and there is no white halo.
+   - The mask is registered (or reused from the host's LRU cache)
+     via `engine.registerRasterMask`, and the resulting `MaskAssetId`
+     is wrapped in `{ kind: 'mask-ref' }`.
+5. The web input adapter's `getStrokeConstraint()` returns this
+   constraint. PR 50's PaintSource stroke path applies it through
+   `LockedStrokeConfig.resolvedConstraint`, so:
+   - Coverage stamps outside the mask never produce colored preview
+     tiles → preview never shows paint outside the selected region.
+   - The same colored tiles are committed at finalize → no pen-up
+     pop, no paint outside the region.
+6. The black line-art `<canvas>` overlay (z-index above the engine
+   stage) renders on top of every committed stroke, so outlines
+   stay visible — even where the expanded mask let paint tuck a
+   pixel or two under the line.
+
+The toggle is **brush-specific** — it gates only the engine's
+`getStrokeConstraint()` callback. Bucket fills, region fills, and any
+other tool that consumes the coloring-page constraint via the
+mode's `getConstraint()` accessor stay region-locked while a
+coloring page is loaded, regardless of the toggle. Without this
+split, turning off a UI labeled "brush only…" would also free
+bucket fills, and a single tap would flood the whole page (the line
+art is an HTML overlay, not paint pixels — there are no opaque
+pixels for an engine flood-fill to stop at).
+
+When the toggle is **off**, the mode's `getStrokeConstraint()`
+returns undefined for the coloring-page provider (other constraint
+sources, e.g. the mask-demo toggle, can still take over). Strokes
+paint freely on the paint layer, with the line-art overlay still on
+top. Bucket fills continue to respect the press-point region.
+
+When the toggle is **on** but the press lands far from any colorable
+region, the coloring-page mode registers an all-zero mask. The
+engine's `mask-ref` evaluation rejects every pixel, so both
+`beginStroke` and `fillAtPoint` return `{ ok: false, code: 'blocked'
+}` and the demo shows **Select a region first — operation blocked**
+in the status bar. Silently painting / flooding unconstrained when
+the user believes a coloring page is active is the explicit
+anti-goal.
+
+### Architecture
+
+The decision tree is split between a pure helper and the
+DOM/engine wiring so the host's LRU mask cache stays a host-side
+concern:
+
+* `apps/demo/src/coloring-page/region-brush-lock.ts` —
+  `resolveRegionBrushLock({ regionData, point, lockEnabled })`
+  returns one of `{ kind: 'paint', regionId } | { kind: 'block' }
+  | { kind: 'free' }`. Pure on its inputs; unit-tested without DOM.
+* `apps/demo/src/ui/coloring-page-mode.ts` — pointerdown CAPTURE
+  listener calls the helper with `lockEnabled: true` (so the
+  region is always resolved for fills), then registers / reuses
+  the expanded mask asset via `engine.registerRasterMask`. The
+  decision is cached in `currentConstraint` and exposed via two
+  accessors:
+  * `getConstraint()` — always returns the press-point region
+    constraint while a coloring page is loaded; consumed by the
+    bucket tool and any other non-stroke caller.
+  * `getStrokeConstraint()` — returns the same constraint when
+    the brush-lock toggle is on, undefined when off; consumed by
+    the web input adapter's `getStrokeConstraint`.
+
+### Layering
+
+The demo's visual stack, from bottom to top, is:
+
+```
+bottom: paint_raster layer    (engine-managed, what brushes commit to)
+        line-art overlay      (HTML canvas, z-index:6, alpha-keyed)
+top:    cursor / FX overlays
+```
+
+Black outlines are never baked into the paint layer; the overlay
+canvas is positioned over the engine's stage and uses
+`pointer-events: none` so input flows through. Paint may extend
+slightly under the outline (the expanded mask is dilated under the
+line) so there is no white gap, but the outline pixels themselves
+remain unchanged.
+
+### Visual QA
+
+To exercise the feature manually:
+
+1. Open the demo, switch to the **Canvas** tab.
+2. Click **Sample** in the *Coloring Page* toolbar group (or upload a
+   PNG line drawing).
+3. Toggle on **PaintSource Stroke** in the second toolbar row.
+4. Confirm **Brush only inside selected region** is checked.
+5. Pick a style (Rainbow, Dots, Image, Paper grain, …) and adjust
+   sampling space / pattern controls.
+6. Brush across a region's boundary.
+7. Confirm:
+   - Mid-stroke preview shows colored tiles only inside the region.
+   - On pen-up there is no pop and no paint outside the region.
+   - Black outlines remain visible above the paint.
+8. Undo (⌘/Ctrl+Z) and redo (⌘/Ctrl+Shift+Z) — paint disappears /
+   reappears cleanly.
+9. Switch regions by tapping inside a different region; brush again.
+10. Toggle the lock off and brush — paint now extends across the
+    whole document; line art stays on top.
+
+### Limitations
+
+* Region selection is per-press: the press point determines the
+  selected region. There is no separate "pick region" tool in this
+  pass; this keeps the demo's pointer pipeline simple.
+* No live region hover preview while moving the pointer with the
+  button up.
+* No manual region merge / split repair from the main toolbar; the
+  *Coloring Page* tab still has the full preprocessing + cleanup UI.
+* Line-art layer ordering is a host responsibility — the engine
+  does not know about "the line art." Hosts that bake outlines into
+  the paint layer will not get the under-line tuck behaviour.
+
 ## Limitations
 
 Acceptable in v1:

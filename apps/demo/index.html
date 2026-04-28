@@ -973,6 +973,10 @@
           <button class="btn" id="btn-cp-sample" title="Load the built-in sample. Replaces the current demo document.">Sample</button>
           <button class="btn" id="btn-cp-exit" title="Exit coloring-page mode. Restores a blank default document.">Exit</button>
           <input type="file" id="cp-mode-file-input" accept="image/png,image/jpeg,image/webp" style="display:none" />
+          <label class="toggle" id="cp-region-lock-label" title="When on, the next pointerdown picks the region under the press point and clips the stroke (PaintSource or solid) to that region's expanded mask. Pressing outside any region blocks the stroke with a status message instead of painting unconstrained.">
+            <input type="checkbox" id="cp-region-lock-toggle" checked />
+            Brush only inside selected region
+          </label>
           <span id="cp-mode-status" style="font-size:11px;color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-left:6px;" title="Coloring-page mode v1 uses a plain paint_raster layer; watercolor brushes degrade to ordinary stamps. Use a non-watercolor brush for the cleanest output."></span>
         </div>
 

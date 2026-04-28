@@ -121,6 +121,12 @@ const cpSampleModeBtn = document.getElementById('btn-cp-sample') as HTMLButtonEl
 const cpExitBtn = document.getElementById('btn-cp-exit') as HTMLButtonElement | null
 const cpModeFile = document.getElementById('cp-mode-file-input') as HTMLInputElement | null
 const cpModeStatus = document.getElementById('cp-mode-status') as HTMLElement | null
+// Region brush lock — when checked, the next pointerdown picks the
+// region under the press point and clips strokes (PaintSource or
+// solid) to that region's expanded mask. When unchecked, strokes
+// paint freely on the paint_raster layer with the line-art overlay
+// still on top, so users can scribble across the whole page.
+const cpRegionLockToggle = document.getElementById('cp-region-lock-toggle') as HTMLInputElement | null
 const coloringPageMode = (cpLoadBtn && cpSampleModeBtn && cpExitBtn && cpModeFile)
   ? wireColoringPageMode({
       engine, stage,
@@ -129,17 +135,53 @@ const coloringPageMode = (cpLoadBtn && cpSampleModeBtn && cpExitBtn && cpModeFil
       exitButton: cpExitBtn,
       fileInput: cpModeFile,
       statusEl: cpModeStatus,
+      // Default true when the toggle isn't present in the DOM so any
+      // host that strips this row keeps the original constrained
+      // behavior.
+      isRegionLockEnabled: () => cpRegionLockToggle ? !!cpRegionLockToggle.checked : true,
     })
   : null
 
+// Toggling the region-lock checkbox doesn't itself fire a pointerdown,
+// so the cached status text in `cp-mode-status` would otherwise stay
+// frozen on whatever the previous press left there. Reflect the
+// current lock state immediately so users get feedback without
+// pressing first.
+cpRegionLockToggle?.addEventListener('change', () => {
+  if (!coloringPageMode || !coloringPageMode.isActive()) return
+  if (cpModeStatus) {
+    // The toggle is brush-specific. Bucket / fill tools always honor
+    // the region constraint while a coloring page is loaded; only
+    // strokes are released when the lock is off.
+    cpModeStatus.textContent = cpRegionLockToggle.checked
+      ? 'Region brush lock on — tap a region to select it'
+      : 'Brush lock off — strokes paint freely (fills still region-locked)'
+  }
+})
+
 /**
- * Resolve the constraint for the next stroke / fill. Coloring-page
- * mode wins when active (its press-point-aware constraint reflects
- * the region the user just pressed); otherwise fall back to the
- * mask-demo toggle.
+ * Resolve the constraint for non-stroke tools (bucket / fill / mask
+ * demo). Coloring-page mode wins when active — its press-point-aware
+ * region constraint applies to fills regardless of the brush-lock
+ * toggle, because the toggle is brush-specific. Without this, a
+ * bucket tap with the toggle off would flood the whole page (the
+ * line art is an overlay canvas, not paint pixels).
  */
 const resolveConstraint = () => {
   const cp = coloringPageMode?.getConstraint()
+  if (cp !== undefined) return cp
+  return maskDemo.getConstraint()
+}
+
+/**
+ * Resolve the constraint for stroke begins. Honours the coloring-
+ * page brush-lock toggle: when the toggle is off,
+ * `getStrokeConstraint` returns undefined so strokes paint freely
+ * on the paint layer with the line-art overlay still on top. Falls
+ * back to the mask-demo toggle when coloring-page mode is off.
+ */
+const resolveStrokeConstraint = () => {
+  const cp = coloringPageMode?.getStrokeConstraint()
   if (cp !== undefined) return cp
   return maskDemo.getConstraint()
 }
@@ -538,7 +580,7 @@ const adapter = createWebInputAdapter({
   getToolMode: () => toolbar.getTool(),
   getBrushId: () => toolbar.getBrushId(),
   getActiveLayerId: () => engine.getSnapshot()?.activeLayerId ?? null,
-  getStrokeConstraint: () => resolveConstraint(),
+  getStrokeConstraint: () => resolveStrokeConstraint(),
   ...(psPanel ? {
     getPaintSource: () => psPanel.getPaintSource(),
     getPaintSamplingSpace: () => psPanel.getSamplingSpace(),

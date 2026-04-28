@@ -420,9 +420,14 @@ This works in both fill modes:
 - **Strict region fill**: gradient or pattern is clamped to the exact
   region pixels; the outline is preserved.
 
-Strokes (brush-inside-region) still use solid color from Color A — this
-PR did not add brush gradient or pattern dynamics; that is a separate
-feature.
+Strokes inside the selected region can now also use the full
+`PaintSource` library — gradients, dots, stripes, checker, stars,
+paper grain, and uploaded image textures — through PR 50's
+`StrokeInvocation.paint` field combined with the same expanded
+no-halo region mask used for tap-fill. See
+`docs/paint-source-strokes.md` *"Selected-region brush lock"* for
+the full integration. The masks are identical; only the source of
+coverage changes (fill algorithm vs. brush stamps).
 
 ## Pattern and image paint sources
 
