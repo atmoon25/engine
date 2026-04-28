@@ -5,11 +5,17 @@ import { documentId } from '../../src/types/ids.js'
 import type { BrushDefinition } from '../../src/types/brush.js'
 import { beginEvent, endEvent, moveEvent } from '../helpers/input-fixtures.js'
 
+// A procedural grain texture forces every solid PaintSource stroke
+// through the masked-source CPU coverage path so the constraint
+// backstop has visible RGBA writes to clip — without it solid paint
+// would take the optimized stamp path, which the test mock renderer
+// doesn't bake into actual layer pixels.
 const brush: BrushDefinition = {
   id: 'b1', name: 'b',
   stamp: { size: 10, opacity: 1 },
   path: { spacing: { base: 0.5, minDistance: 0 }, smoothing: { mode: 'none' } },
   shape: { kind: 'circle', hardness: 0.5 },
+  texture: { kind: 'grain', mapping: 'per-stamp', scale: 1 },
 }
 
 const W = 256
@@ -44,7 +50,7 @@ describe('PaintSource stroke constraints', () => {
   it('begin outside constraint returns blocked', () => {
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
       constraint: {
         kind: 'mask-inline',
@@ -58,7 +64,7 @@ describe('PaintSource stroke constraints', () => {
   it('constrained PaintSource stroke commits only allowed pixels', () => {
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
       constraint: {
         kind: 'mask-inline',
@@ -110,7 +116,7 @@ describe('PaintSource stroke constraints', () => {
     // brush pixel (size 10 → ~5px radius) lands outside.
     allow[50 * W + 50] = 1
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
       constraint: {
         kind: 'mask-inline',
@@ -130,7 +136,7 @@ describe('PaintSource stroke constraints', () => {
   it('preview tiles already mask out forbidden pixels', () => {
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
       constraint: {
         kind: 'mask-inline',
@@ -173,7 +179,7 @@ describe('PaintSource stroke constraints', () => {
     const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
     if (!lr.ok) throw new Error('setup')
     const r = engine.beginStroke({
-      brushId: 'doc-tex', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw',
+      brushId: 'doc-tex', toolMode: 'draw',
       layerId: lr.value.layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
       constraint: {
@@ -222,7 +228,7 @@ describe('PaintSource stroke constraints', () => {
     const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
     if (!lr.ok) throw new Error('setup')
     const r = engine.beginStroke({
-      brushId: 'grain', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw',
+      brushId: 'grain', toolMode: 'draw',
       layerId: lr.value.layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
       constraint: {

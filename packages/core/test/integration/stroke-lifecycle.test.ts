@@ -28,7 +28,7 @@ describe('phase 5 — stroke lifecycle invariants', () => {
   it('finalize composites to the persistent layer AND pushes exactly one history entry', () => {
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       beginEvent(0, 0, 0),
     )
     if (!r.ok) throw new Error('begin')
@@ -48,7 +48,7 @@ describe('phase 5 — stroke lifecycle invariants', () => {
     const { engine, renderer, layerId } = makeEngine()
     // Establish a known baseline: one stroke finalized → 1 stroke entry + 1 add_layer.
     const warmup = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       beginEvent(0, 0, 0),
     )
     if (!warmup.ok) throw new Error('begin')
@@ -56,7 +56,7 @@ describe('phase 5 — stroke lifecycle invariants', () => {
     const compositesBefore = renderer.calls.filter(c => c.startsWith('composite:')).length
     // Now start a stroke and cancel it.
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       beginEvent(50, 50, 10),
     )
     if (!r.ok) throw new Error('begin2')
@@ -77,7 +77,7 @@ describe('phase 5 — stroke lifecycle invariants', () => {
     const { engine, layerId } = makeEngine()
     expect(engine.setLayerLocked(layerId, true).ok).toBe(true)
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       beginEvent(0, 0, 0),
     )
     expect(r.ok).toBe(false)
@@ -89,7 +89,7 @@ describe('phase 5 — stroke lifecycle invariants', () => {
     const group = engine.addLayer({ kind: 'group', name: 'G' })
     if (!group.ok) throw new Error('group')
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: group.value.layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: group.value.layerId },
       beginEvent(0, 0, 0),
     )
     expect(r.ok).toBe(false)

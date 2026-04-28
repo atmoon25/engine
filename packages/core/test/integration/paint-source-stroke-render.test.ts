@@ -5,11 +5,16 @@ import { documentId } from '../../src/types/ids.js'
 import type { BrushDefinition } from '../../src/types/brush.js'
 import { beginEvent, endEvent, moveEvent } from '../helpers/input-fixtures.js'
 
+// Procedural grain texture forces the masked-source CPU coverage
+// path even for solid PaintSource. Without it, solid `kind: 'solid'`
+// paint on a plain analytic brush takes the optimized stamp shader
+// path and these preview-tile assertions don't apply.
 const brush: BrushDefinition = {
   id: 'b1', name: 'b',
   stamp: { size: 10, opacity: 1 },
   path: { spacing: { base: 0.5, minDistance: 0 }, smoothing: { mode: 'none' } },
   shape: { kind: 'circle', hardness: 0.5 },
+  texture: { kind: 'grain', mapping: 'per-stamp', scale: 1 },
 }
 
 const makeEngine = () => {
@@ -28,7 +33,7 @@ describe('PaintSource stroke preview / final parity', () => {
   it('appendInput pushes preview tiles', () => {
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
     }, beginEvent(50, 50, 0))
     if (!r.ok) throw new Error('begin')
@@ -56,7 +61,7 @@ describe('PaintSource stroke preview / final parity', () => {
   it('cancel discards preview and writes no pixels to layer', () => {
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
     }, beginEvent(50, 50, 0))
     if (!r.ok) throw new Error('begin')
@@ -75,7 +80,7 @@ describe('PaintSource stroke preview / final parity', () => {
   it('finalize commits the same red pixels the preview showed', () => {
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
     }, beginEvent(50, 50, 0))
     if (!r.ok) throw new Error('begin')
@@ -107,7 +112,7 @@ describe('PaintSource stroke preview / final parity', () => {
   it('does not call drawStamps for PaintSource strokes', () => {
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
     }, beginEvent(50, 50, 0))
     if (!r.ok) throw new Error('begin')
@@ -120,7 +125,7 @@ describe('PaintSource stroke preview / final parity', () => {
   it('PaintSource stroke produces exactly one history entry on finalize', () => {
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
     }, beginEvent(50, 50, 0))
     if (!r.ok) throw new Error('begin')
@@ -135,7 +140,7 @@ describe('PaintSource stroke preview / final parity', () => {
   it('undo/redo round-trips PaintSource stroke pixels', () => {
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'solid', color: { r: 0, g: 0, b: 1, a: 1 } },
     }, beginEvent(50, 50, 0))
     if (!r.ok) throw new Error('begin')
@@ -199,7 +204,7 @@ describe('PaintSource stroke preview / final parity', () => {
     // and wrapped to the top/bottom of the tile.
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'solid', color: { r: 0, g: 1, b: 0, a: 1 } },
     }, beginEvent(50, 100, 0))
     if (!r.ok) throw new Error('begin')
@@ -245,7 +250,7 @@ describe('PaintSource stroke preview / final parity', () => {
       ],
     }
     const stroke1 = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: linear, paintSamplingSpace: 'document',
     }, beginEvent(20, 100, 0))
     if (!stroke1.ok) throw new Error('begin')
@@ -254,7 +259,7 @@ describe('PaintSource stroke preview / final parity', () => {
     engine.finalizeStroke(stroke1.value.strokeId, endEvent(25, 100, 6))
 
     const stroke2 = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: linear, paintSamplingSpace: 'document',
     }, beginEvent(180, 100, 10))
     if (!stroke2.ok) throw new Error('begin2')

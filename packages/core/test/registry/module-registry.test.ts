@@ -232,7 +232,7 @@ describe('Engine-level module registration', () => {
     const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
     if (!lr.ok) throw new Error('layer')
     const begin = engine.beginStroke(
-      { brushId: 'b', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId },
+      { brushId: 'b', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lr.value.layerId },
       { kind: 'begin', sample: {
         pointerId: 1, pointerType: 'mouse', phase: 'begin', x: 0, y: 0,
         timestamp: 0, pressure: 0.5, tiltX: 0, tiltY: 0, isPrimary: true,

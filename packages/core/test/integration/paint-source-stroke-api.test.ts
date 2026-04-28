@@ -49,7 +49,7 @@ describe('PaintSource stroke API validation', () => {
   it('existing solid color stroke (no paint) keeps working', () => {
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0.2, g: 0.4, b: 0.6, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0.2, g: 0.4, b: 0.6, a: 1 } }, toolMode: 'draw', layerId },
       beginEvent(10, 10, 0),
     )
     expect(r.ok).toBe(true)
@@ -62,33 +62,37 @@ describe('PaintSource stroke API validation', () => {
     }
   })
 
-  it('paint: { kind: "solid" } works', () => {
+  it('non-solid paint routes through the masked-source preview API', () => {
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'b1',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
-      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+      paint: {
+        kind: 'linear-gradient',
+        from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+        stops: [
+          { offset: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+          { offset: 1, color: { r: 0, g: 0, b: 1, a: 1 } },
+        ],
+      },
     }, beginEvent(10, 10, 0))
     expect(r.ok).toBe(true)
-    // PaintSource strokes do NOT call drawStamps and DO call the
-    // preview API for the first stamp.
+    // Non-solid PaintSource strokes go through the masked-source CPU
+    // path: no drawStamps, only preview tiles.
     const drawCalls = renderer.calls.filter(c => c.startsWith('drawStamps:'))
     expect(drawCalls.length).toBe(0)
     const previewCalls = renderer.calls.filter(c => c.startsWith('previewPaintSourceStrokeTiles:'))
     expect(previewCalls.length).toBeGreaterThan(0)
   })
 
-  it('color + paint rejects invalid_argument', () => {
+  it('draw without paint rejects invalid_argument', () => {
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'b1',
-      color: { r: 1, g: 0, b: 0, a: 1 }, // <- non-default color while paint present
       toolMode: 'draw',
       layerId,
-      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
-    }, beginEvent(10, 10, 0))
+    } as unknown as Parameters<typeof engine.beginStroke>[0], beginEvent(10, 10, 0))
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
@@ -97,7 +101,6 @@ describe('PaintSource stroke API validation', () => {
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'b1',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'erase',
       layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
@@ -106,14 +109,24 @@ describe('PaintSource stroke API validation', () => {
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
 
-  it('paint + watercolor brush rejects unsupported_feature', () => {
+  it('non-solid paint + watercolor brush rejects unsupported_feature', () => {
+    // Solid paint on a watercolor brush is allowed — it rides the
+    // optimized stamp path and feeds the wet-sim pipeline. Non-solid
+    // paint forces the masked-source CPU coverage path which can't
+    // run the K-M wet pipeline, so the engine rejects up front.
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'wc',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
-      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+      paint: {
+        kind: 'linear-gradient',
+        from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+        stops: [
+          { offset: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+          { offset: 1, color: { r: 0, g: 0, b: 1, a: 1 } },
+        ],
+      },
     }, beginEvent(10, 10, 0))
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.code).toBe('unsupported_feature')
@@ -127,7 +140,6 @@ describe('PaintSource stroke API validation', () => {
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'cs',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
@@ -143,7 +155,6 @@ describe('PaintSource stroke API validation', () => {
     const { engine, renderer, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'tx',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
@@ -159,7 +170,6 @@ describe('PaintSource stroke API validation', () => {
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'b1',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
@@ -174,12 +184,12 @@ describe('PaintSource stroke API validation', () => {
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'b1',
-      color: { r: 0, g: 0, b: 0, a: 1 },
       toolMode: 'draw',
       layerId,
       paintSamplingSpace: 'document',
-    }, beginEvent(10, 10, 0))
+    } as unknown as Parameters<typeof engine.beginStroke>[0], beginEvent(10, 10, 0))
     expect(r.ok).toBe(false)
+    // Only assert the code; the message may differ between legacy/new contract.
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
 
@@ -196,7 +206,7 @@ describe('PaintSource stroke API validation', () => {
     expect(r.ok).toBe(true)
   })
 
-  it('omitted color without paint keeps existing solid-color behavior', () => {
+  it('omitted color without paint rejects invalid_argument under new contract', () => {
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'b1',
@@ -204,15 +214,16 @@ describe('PaintSource stroke API validation', () => {
       layerId,
     } as unknown as Parameters<typeof engine.beginStroke>[0],
       beginEvent(10, 10, 0))
-    expect(r.ok).toBe(true)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
 
-  it('malformed color object returns invalid_argument (does not throw)', () => {
+  it('malformed paint solid color returns invalid_argument (does not throw)', () => {
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'b1',
       // Non-finite channel — must be rejected cleanly.
-      color: { r: NaN, g: 0, b: 0, a: 1 } as unknown as { r: number; g: number; b: number; a: number },
+      paint: { kind: 'solid', color: { r: NaN, g: 0, b: 0, a: 1 } as unknown as { r: number; g: number; b: number; a: number } },
       toolMode: 'draw',
       layerId,
     } as unknown as Parameters<typeof engine.beginStroke>[0],
@@ -221,28 +232,15 @@ describe('PaintSource stroke API validation', () => {
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
 
-  it('color of wrong type returns invalid_argument (does not throw)', () => {
+  it('paint solid color of wrong type returns invalid_argument (does not throw)', () => {
     const { engine, layerId } = makeEngine()
     const r = engine.beginStroke({
       brushId: 'b1',
-      color: 'red' as unknown as { r: number; g: number; b: number; a: number },
+      paint: { kind: 'solid', color: 'red' as unknown as { r: number; g: number; b: number; a: number } },
       toolMode: 'draw',
       layerId,
     } as unknown as Parameters<typeof engine.beginStroke>[0],
       beginEvent(10, 10, 0))
-    expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.error.code).toBe('invalid_argument')
-  })
-
-  it('paint + non-transparent color still rejects invalid_argument', () => {
-    const { engine, layerId } = makeEngine()
-    const r = engine.beginStroke({
-      brushId: 'b1',
-      color: { r: 1, g: 0, b: 0, a: 1 },
-      toolMode: 'draw',
-      layerId,
-      paint: { kind: 'solid', color: { r: 0, g: 1, b: 0, a: 1 } },
-    }, beginEvent(10, 10, 0))
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
@@ -252,7 +250,6 @@ describe('PaintSource stroke API validation', () => {
       const { engine, layerId } = makeEngine()
       const r = engine.beginStroke({
         brushId: 'b1',
-        color: { r: 0, g: 0, b: 0, a: 0 },
         toolMode: 'draw',
         layerId,
         paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },

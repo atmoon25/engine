@@ -161,7 +161,7 @@ describe('engine.fillAtPoint — primitive integration', () => {
     }
     engine.registerBrush(brush)
     const stroke = engine.beginStroke(
-      { brushId: 'b', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: id },
+      { brushId: 'b', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: id },
       beginEvent(0, 0, 0),
     )
     if (!stroke.ok) throw new Error('beginStroke failed')

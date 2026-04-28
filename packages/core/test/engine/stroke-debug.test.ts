@@ -31,7 +31,7 @@ describe('stroke_debug event', () => {
     engine.on('stroke_debug', payload => { events.push(payload as StrokeDebugEvent) })
 
     const begin = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
       beginEvent(10, 10, 0),
     )
     if (!begin.ok) throw new Error(begin.error.message)

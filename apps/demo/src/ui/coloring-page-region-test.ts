@@ -1099,7 +1099,7 @@ export const wireColoringPageRegionTestPanel = (
     const r = loaded.engineState.engine.beginStroke(
       {
         brushId: PENCIL_BRUSH_ID,
-        color: hexToRGBA(deps.colorPicker.value),
+        paint: { kind: 'solid', color: hexToRGBA(deps.colorPicker.value) },
         toolMode: 'draw',
         layerId: loaded.engineState.layerId,
         constraint: { kind: 'mask-ref', maskId },

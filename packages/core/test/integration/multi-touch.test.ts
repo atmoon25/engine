@@ -44,11 +44,11 @@ describe('engine multi-pointer semantics', () => {
   it('accepts rapid alternation between two pointer ids', () => {
     const { engine, layerId } = makeEngine()
     const a = engine.beginStroke(
-      { brushId: 'mt', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'mt', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       begin(10, 1, 1, 0),
     )
     const b = engine.beginStroke(
-      { brushId: 'mt', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'mt', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       begin(20, 50, 50, 0),
     )
     expect(a.ok && b.ok).toBe(true)
@@ -64,7 +64,7 @@ describe('engine multi-pointer semantics', () => {
   it('handles an end event for a stroke that is not active by returning an error, not crashing', () => {
     const { engine, layerId } = makeEngine()
     const a = engine.beginStroke(
-      { brushId: 'mt', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'mt', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       begin(10, 1, 1, 0),
     )
     if (!a.ok) throw new Error('begin failed')
@@ -85,7 +85,7 @@ describe('engine multi-pointer semantics', () => {
   it('append on unknown stroke id is rejected without affecting other strokes', () => {
     const { engine, layerId } = makeEngine()
     const a = engine.beginStroke(
-      { brushId: 'mt', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'mt', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       begin(10, 1, 1, 0),
     )
     if (!a.ok) throw new Error('begin failed')

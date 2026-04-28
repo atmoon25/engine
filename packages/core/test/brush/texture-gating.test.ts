@@ -34,16 +34,17 @@ describe('brush texture registration and tier gating', () => {
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
 
-  it('keeps brush.texture on PaintSource strokes even at low tier', () => {
+  it('keeps brush.texture on masked-source path strokes even at low tier', () => {
     // Regression: low-tier devices set features.allowTextures = false to
     // skip the GPU brush-texture upload on the renderer-side stamp
-    // path. PaintSource strokes don't use that upload (their texture
-    // coverage runs on the CPU coverage rasterizer), so silently
-    // dropping `brush.texture` here turned a textured/scratch-off
-    // PaintSource brush into a flat round one mid-session — exactly
-    // the "preview = final" violation the rest of the path is built
-    // to prevent. The fix gates texture stripping on
-    // !isPaintSourceStroke.
+    // path. Strokes that route through the masked-source CPU coverage
+    // path (non-solid PaintSource, custom-tip masks) sample the
+    // texture themselves, so silently dropping `brush.texture` here
+    // would turn a textured/scratch-off brush into a flat round one
+    // mid-session — exactly the "preview = final" violation the rest
+    // of the path is built to prevent. Tier-gating preserves the
+    // texture for any stroke whose paint forces the masked-source
+    // path before tier strips run.
     const renderer = new MockRenderer()
     const engine = createDrawingEngine({
       renderer,
@@ -63,10 +64,17 @@ describe('brush texture registration and tier gating', () => {
     const begin = engine.beginStroke(
       {
         brushId: 'tex',
-        color: { r: 0, g: 0, b: 0, a: 0 },
         toolMode: 'draw',
         layerId: lr.value.layerId,
-        paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+        // Non-solid paint forces the masked-source CPU coverage path.
+        paint: {
+          kind: 'linear-gradient',
+          from: { x: 0, y: 0 }, to: { x: 200, y: 0 },
+          stops: [
+            { offset: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+            { offset: 1, color: { r: 0, g: 0, b: 1, a: 1 } },
+          ],
+        },
       },
       beginEvent(50, 50, 0),
     )
@@ -108,7 +116,7 @@ describe('brush texture registration and tier gating', () => {
     const begin = engine.beginStroke(
       {
         brushId: 'tex',
-        color: { r: 1, g: 0, b: 0, a: 1 },
+        paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
         toolMode: 'draw',
         layerId: lr.value.layerId,
       },
@@ -138,7 +146,7 @@ describe('brush texture registration and tier gating', () => {
       kind: 'rgba', width: 2, height: 2, pixels: new Uint8Array(2 * 2 * 4).fill(255),
     })
     const begin = engine.beginStroke(
-      { brushId: 'tex', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId },
+      { brushId: 'tex', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lr.value.layerId },
       beginEvent(10, 10, 0),
     )
     expect(begin.ok).toBe(true)

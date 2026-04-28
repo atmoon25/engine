@@ -25,7 +25,7 @@ describe('eraser shares the paint pipeline', () => {
   it('produces destination-out blend mode in the locked config when erasing', () => {
     const { renderer, engine, layerId } = setup()
     const r = engine.beginStroke(
-      { brushId: eraserPreset.id, color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'erase', layerId },
+      { brushId: eraserPreset.id, toolMode: 'erase', layerId },
       beginEvent(0, 0, 0),
     )
     if (!r.ok) throw new Error('beginStroke failed')
@@ -41,7 +41,7 @@ describe('eraser shares the paint pipeline', () => {
     const { engine, layerId } = setup()
     // Paint stroke
     const a = engine.beginStroke(
-      { brushId: pencilPreset.id, color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: pencilPreset.id, paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       beginEvent(0, 0, 0),
     )
     if (!a.ok) throw new Error('beginStroke (paint) failed')
@@ -49,7 +49,7 @@ describe('eraser shares the paint pipeline', () => {
     engine.finalizeStroke(a.value.strokeId, endEvent(5, 0, 10))
     // Erase stroke
     const b = engine.beginStroke(
-      { brushId: eraserPreset.id, color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'erase', layerId },
+      { brushId: eraserPreset.id, toolMode: 'erase', layerId },
       beginEvent(2, 0, 100),
     )
     if (!b.ok) throw new Error('beginStroke (erase) failed')
@@ -70,7 +70,7 @@ describe('eraser shares the paint pipeline', () => {
   it('erase stroke registers as a single undo + redo unit', () => {
     const { engine, layerId } = setup()
     const r = engine.beginStroke(
-      { brushId: eraserPreset.id, color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'erase', layerId },
+      { brushId: eraserPreset.id, toolMode: 'erase', layerId },
       beginEvent(0, 0, 0),
     )
     if (!r.ok) throw new Error('beginStroke failed')

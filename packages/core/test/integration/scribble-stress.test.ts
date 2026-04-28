@@ -36,7 +36,7 @@ describe('scribble stress', () => {
 
     // One long stroke: 10k move events in a zigzag covering the whole canvas.
     const begin = engine.beginStroke(
-      { brushId: 'stress', color: { r: 0.2, g: 0.4, b: 0.6, a: 1 }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'stress', paint: { kind: 'solid', color: { r: 0.2, g: 0.4, b: 0.6, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
       beginEvent(10, 10, 0),
     )
     if (!begin.ok) throw new Error(begin.error.message)
@@ -64,7 +64,7 @@ describe('scribble stress', () => {
     // And a second stroke on the same engine should still begin successfully
     // — confirming no retained state blocks new sessions.
     const second = engine.beginStroke(
-      { brushId: 'stress', color: { r: 0.2, g: 0.4, b: 0.6, a: 1 }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'stress', paint: { kind: 'solid', color: { r: 0.2, g: 0.4, b: 0.6, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
       beginEvent(1, 1, tStamp),
     )
     expect(second.ok).toBe(true)
@@ -100,7 +100,7 @@ describe('scribble stress', () => {
 
     // Strokes initiated under degradation get the degraded feature set.
     const begin = engine.beginStroke(
-      { brushId: 'stress', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'stress', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
       beginEvent(10, 10, 0),
     )
     expect(begin.ok).toBe(true)

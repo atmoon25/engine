@@ -40,7 +40,7 @@ describe('engine diagnostics integration', () => {
     // use a real-clock-aligned base so the calculation stays in the sane range.
     const t0 = performance.now()
     const begin = engine.beginStroke(
-      { brushId: 'diag', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'diag', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
       beginEvent(10, 10, t0),
     )
     if (!begin.ok) throw new Error(begin.error.message)
@@ -64,7 +64,7 @@ describe('engine diagnostics integration', () => {
     if (!layer.ok) throw new Error('layer')
 
     const begin = engine.beginStroke(
-      { brushId: 'diag', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'diag', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
       beginEvent(10, 10, 0),
     )
     if (!begin.ok) throw new Error(begin.error.message)
@@ -111,7 +111,7 @@ describe('engine diagnostics integration', () => {
     expect(engine.getPerformanceManager().isDegraded()).toBe(true)
 
     const begin = engine.beginStroke(
-      { brushId: 'textured', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'textured', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
       beginEvent(10, 10, 0),
     )
     if (!begin.ok) throw new Error(begin.error.message)

@@ -1,7 +1,7 @@
 import type { LayerId, StrokeId } from './ids.js'
 import type { BrushDefinition } from './brush.js'
 import type { BlendMode } from './layer.js'
-import type { ColorRGBA, DocumentPoint } from './primitives.js'
+import type { DocumentPoint } from './primitives.js'
 import type { PerformanceTier } from '../performance/tier.js'
 import type { RasterConstraint, ResolvedRasterConstraint } from './constraint.js'
 import type { PaintSource } from './fill.js'
@@ -33,22 +33,20 @@ export type PaintSourceStrokeSamplingSpace =
   | 'stroke'
   | 'stamp'
 
+/**
+ * One paint operation: brush coverage × PaintSource × constraint ×
+ * composite × history. PaintSource is the canonical visible-paint
+ * model — solid color is just `paint: { kind: 'solid', color }`.
+ *
+ * Rules enforced at lock time:
+ *   - `toolMode: 'draw'` requires `paint`.
+ *   - `toolMode: 'erase'` MUST omit `paint` (erase strokes are
+ *     coverage-only by definition).
+ *   - `paintSamplingSpace` is meaningful only when `paint` is set;
+ *     erase strokes must omit it.
+ */
 export type StrokeInvocation = {
   readonly brushId: string
-  /**
-   * Solid stroke color. Optional so plain JS / JSON callers can omit
-   * it for PaintSource strokes (where `paint` is the true color
-   * source). When omitted:
-   *   - PaintSource strokes (`paint` set) treat it as fully
-   *     transparent — coverage is colored only via the PaintSource.
-   *   - Normal solid strokes (`paint` omitted) treat it as opaque
-   *     black, matching the existing renderer-path default.
-   *
-   * Setting both `color` and `paint` is rejected unless `color`
-   * equals the conventional transparent default — see
-   * `docs/paint-source-strokes.md`.
-   */
-  readonly color?: ColorRGBA
   readonly toolMode: ToolMode
   readonly eraserMode?: 'hard' | 'soft'
   readonly layerId: LayerId
@@ -61,27 +59,20 @@ export type StrokeInvocation = {
    */
   readonly constraint?: RasterConstraint
   /**
-   * Optional PaintSource. When set, the stroke is rendered as a brush
-   * coverage mask × PaintSource compositing operation rather than as
-   * colored stamps. The brush only contributes coverage (where + how
-   * strongly the brush touched); the PaintSource contributes color
-   * (gradient / pattern / image / solid). Preview and final share the
-   * same colored tile data, so previews never differ from the final
-   * commit.
+   * Visible paint content. Required for `toolMode: 'draw'`; rejected
+   * for `toolMode: 'erase'`. A plain picked color is just
+   * `{ kind: 'solid', color }`. The engine may internally fast-path
+   * solid paint onto its optimized stamp renderer, but the public
+   * input shape is the same for every stroke.
    *
-   * When set, the legacy {@link StrokeInvocation.color} field MUST be
-   * the conventional default — `r=0,g=0,b=0,a=0` (transparent) is
-   * accepted as "no caller-provided color"; any other value is an
-   * `invalid_argument` error. See `docs/paint-source-strokes.md`.
-   *
-   * Existing callers that only pass `color` continue to work unchanged
-   * and stay on the optimized stamp renderer path.
+   * Optional in TypeScript only because the same invocation type
+   * covers both draw and erase — runtime validation enforces the
+   * draw-vs-erase rules. See `docs/paint-source-strokes.md`.
    */
   readonly paint?: PaintSource
   /**
    * How {@link StrokeInvocation.paint} is sampled along the stroke.
-   * Defaults to `'document'`. Ignored (and required-absent) when
-   * `paint` is omitted.
+   * Defaults to `'document'`. Required-absent for erase strokes.
    */
   readonly paintSamplingSpace?: PaintSourceStrokeSamplingSpace
 }
@@ -90,7 +81,6 @@ export type LockedStrokeConfig = {
   readonly strokeId: StrokeId
   readonly brush: BrushDefinition
   readonly invocation: StrokeInvocation
-  readonly resolvedColor: ColorRGBA
   readonly resolvedToolMode: ToolMode
   readonly targetLayerId: LayerId
   readonly startedAt: number
@@ -111,28 +101,28 @@ export type LockedStrokeConfig = {
    */
   readonly resolvedConstraint: ResolvedRasterConstraint
   /**
-   * Resolved PaintSource for stroke compositing. Present when the
-   * invocation supplied a `paint` — null/undefined for normal solid
-   * color strokes, which take the existing optimized stamp path.
-   * Image-pattern paints hold a zero-copy reference to the registry
-   * asset registered at `beginStroke` so a host releasing the asset
-   * mid-stroke never affects the in-flight stroke.
+   * Resolved PaintSource for stroke compositing. Always present for
+   * draw strokes (PaintSource is the canonical model — solid is just
+   * `kind: 'solid'`); `undefined` only for erase strokes, which are
+   * coverage-only. Image-pattern paints hold a zero-copy reference
+   * to the registry asset registered at `beginStroke` so a host
+   * releasing the asset mid-stroke never affects the in-flight stroke.
    */
   readonly resolvedPaint?: ResolvedPaintSource
   /**
    * Locked sampling space for the resolved PaintSource. Defaults to
-   * `'document'` when `paint` is supplied. `undefined` when the stroke
-   * is a normal solid-color stroke.
+   * `'document'` for draw strokes. `undefined` for erase strokes.
    */
   readonly resolvedPaintSamplingSpace?: PaintSourceStrokeSamplingSpace
   /**
-   * Resolved brush-coverage asset bundle for PaintSource strokes.
-   * Populated when a PaintSource stroke uses a custom shape/tip mask
-   * or a brush texture/grain — the CPU rasterizer multiplies these
-   * alpha sources into the per-pixel coverage so preview and final
-   * see byte-identical pixels. `undefined` for normal solid-color
-   * strokes (which take the existing renderer-side stamp path) and
-   * for PaintSource strokes that ride a plain analytic brush.
+   * Resolved brush-coverage asset bundle for PaintSource strokes that
+   * route through the masked-source renderer path (i.e. anything more
+   * advanced than the optimized solid fast path). Populated when the
+   * brush uses a custom shape/tip mask or a brush texture/grain — the
+   * CPU rasterizer multiplies these alpha sources into the per-pixel
+   * coverage so preview and final see byte-identical pixels.
+   * `undefined` for draw strokes that take the renderer-side stamp
+   * path (solid PaintSource on a plain analytic brush).
    */
   readonly resolvedBrushCoverage?: ResolvedBrushCoverage
 }

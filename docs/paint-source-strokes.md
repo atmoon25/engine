@@ -1,68 +1,113 @@
 # PaintSource strokes
 
-PaintSource strokes are the engine's stroke counterpart to PaintSource
-fills. They share one model:
+> **Migration from `color` to `PaintSource`.** The legacy
+> `StrokeInvocation.color` field has been removed. Hosts that
+> previously called `engine.beginStroke({ color, ... })` now call
+> `engine.beginStroke({ paint: { kind: 'solid', color }, ... })`.
+> There is no compatibility crutch — UIs may keep their "color
+> picker" surface, but the host must wrap the selected color into a
+> solid `PaintSource` before invoking the engine. See *Migration
+> notes* at the bottom of this file.
+
+`PaintSource` is the canonical model for **all** visible paint that
+the engine applies. Every paint operation — strokes, fills, region
+fills, bucket — takes a `PaintSource` for its color content. A plain
+picked color is just the simplest case: `paint: { kind: 'solid', color }`.
+
+The full operation model is:
 
 ```
-area mask × PaintSource → pixels
+Paint Operation = Coverage × PaintSource × Constraint × Composite × History
 ```
 
-Fills already use this model: a region of selected pixels (the *area
-mask*) is filled with samples from a PaintSource (solid, gradient,
-pattern, image). Strokes that ship with `paint` set follow the same
-rule, with the area mask supplied by the brush rather than a fill
-algorithm:
+For strokes specifically:
 
 ```
-BrushCoverageMask × PaintSource × Composite
+BrushCoverageMask × PaintSource × Constraint × Composite
 ```
 
 * **BrushCoverageMask** — *where* and *how strongly* the brush touched
-  the canvas. Coverage carries no color.
+  the canvas. Coverage carries no color. Brush textures, custom tip
+  masks, and procedural grain all live here.
 * **PaintSource** — *what* color, gradient, pattern, or image appears
-  through that coverage.
+  through that coverage. Solid is just `{ kind: 'solid', color }`.
+* **Constraint** — *where* the result is allowed to land (raster
+  mask, region map, etc.). See `docs/constraints.md`.
 * **Composite** — how the masked source is previewed and committed.
 
 The same colored tile data is shown in preview and committed at
 finalize, so what the user sees mid-stroke is byte-for-byte what
 lands in the layer at pen-up.
 
-## When does this path activate?
-
-Set `StrokeInvocation.paint`. Strokes with no `paint` continue to use
-the existing optimized stamp renderer path:
+## API shape
 
 ```ts
-// Existing solid-color stroke — unchanged.
+type StrokeInvocation = {
+  brushId: BrushId
+  toolMode: 'draw' | 'erase'
+  layerId: LayerId
+  paint?: PaintSource                          // required for draw, omitted for erase
+  paintSamplingSpace?: PaintSourceStrokeSamplingSpace
+  constraint?: RasterConstraint
+}
+```
+
+Rules enforced at lock time:
+
+* `toolMode: 'draw'` **requires** `paint`. Missing → `invalid_argument`.
+* `toolMode: 'erase'` **rejects** `paint` (and `paintSamplingSpace`).
+  Erase strokes are coverage-only by definition.
+
+```ts
+// Solid red brush.
 engine.beginStroke({
-  brushId, color: { r: 1, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+  brushId, toolMode: 'draw', layerId,
+  paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
 }, beginEvent)
 
-// PaintSource stroke — new path.
+// Image-pattern stroke.
 engine.beginStroke({
-  brushId,
-  // `color` MUST be the conventional default (transparent) when `paint` is set.
-  color: { r: 0, g: 0, b: 0, a: 0 },
-  toolMode: 'draw',
-  layerId,
+  brushId, toolMode: 'draw', layerId,
   paint: { kind: 'image-pattern', imageId: '...' },
   paintSamplingSpace: 'document',
+}, beginEvent)
+
+// Eraser — no paint.
+engine.beginStroke({
+  brushId, toolMode: 'erase', layerId,
 }, beginEvent)
 ```
 
 ## Solid color is just the simplest PaintSource
 
-Conceptually a normal solid-color stroke is the special case
-`paint: { kind: 'solid', color }`. The engine accepts that explicitly:
+A plain picked color is `{ kind: 'solid', color }`. Hosts may still
+expose a "color picker" UI element — that's fine — but the host
+must wrap the selected color into a solid `PaintSource` before
+calling the engine.
 
 ```ts
-paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } }
+// Host code wrapping the palette into a PaintSource.
+paint: { kind: 'solid', color: palette.getColor() }
 ```
 
-But the existing stamp renderer remains the default path for plain
-`color` strokes — it has tier-aware brush textures, custom shape
-masks, watercolor wet-sim, and shader-only effects the new
-masked-source path does not support.
+## Renderer paths
+
+Internally the engine routes the work to the cheapest path that gives
+byte-identical preview and final pixels:
+
+* **Optimized stamp path.** Solid `PaintSource` on a brush that uses
+  only the analytic shape primitives (no custom-tip mask, no brush
+  texture) takes the existing GPU stamp shader. The single stamp
+  color is derived from `paint.color`.
+* **Masked-source CPU path.** Anything else — gradient / pattern /
+  image paint, custom-tip masks, brush textures, procedural grain —
+  rasterizes coverage on the CPU and colors each pixel through the
+  resolved PaintSource. The colored tiles are pushed to the renderer
+  via `previewPaintSourceStrokeTiles` and committed verbatim at
+  finalize.
+
+The path choice is an internal optimization. The public input is
+always a `PaintSource`.
 
 ## Sampling spaces
 
@@ -356,9 +401,12 @@ the "preview = final" contract:
 * `texture.kind === 'custom'` with `assetRef` not registered (`missing_target`)
 * `texture.kind === 'custom'` with `image-bitmap` / `image-data` payload (`unsupported_feature`)
 
-These constraints apply *only* to PaintSource strokes. Solid-color
-strokes (no `paint`) continue to use the renderer-side stamp path
-with full feature support.
+These constraints apply only to strokes the engine routes through
+the masked-source CPU coverage path (gradient/pattern/image paint,
+custom-tip masks, brush textures). Solid `PaintSource` strokes on
+plain analytic brushes take the optimized stamp path and retain full
+feature support — including watercolor / wet brushes, which run via
+the wet-sim pipeline.
 
 ## Brush-asset ownership and snapshot safety
 
@@ -399,26 +447,29 @@ without affecting the registry.
 
 | Combination                              | Result                |
 | ---------------------------------------- | --------------------- |
-| `color` + `paint`                        | `invalid_argument`    |
+| `toolMode: 'draw'` without `paint`       | `invalid_argument`    |
 | `paint` + `toolMode: 'erase'`            | `invalid_argument`    |
-| `paint` + watercolor / wet brush         | `unsupported_feature` |
-| `paint` + custom shape (no `assetRef`)   | `invalid_argument`    |
-| `paint` + custom shape (asset missing)   | `missing_target`      |
-| `paint` + custom shape (image-bitmap)    | `unsupported_feature` |
-| `paint` + custom shape (rgba asset)      | accepted              |
-| `paint` + grain / weave / dots texture   | accepted (procedural) |
-| `paint` + custom texture (rgba asset)    | accepted              |
-| `paint` + texture mapping `document`     | accepted              |
-| `paint` + texture mapping `per-stroke`   | accepted              |
-| `paint` + texture mapping `per-stamp`    | accepted              |
-| `paint` + texture mapping `rolling`      | `unsupported_feature` |
-| `paint` + non-`normal` stampBlendMode    | `unsupported_feature` |
+| `paintSamplingSpace` + `toolMode: 'erase'` | `invalid_argument`  |
+| Non-solid `paint` + watercolor brush     | `unsupported_feature` |
+| Non-solid `paint` + custom shape (no `assetRef`)   | `invalid_argument`    |
+| Non-solid `paint` + custom shape (asset missing)   | `missing_target`      |
+| Non-solid `paint` + custom shape (image-bitmap)    | `unsupported_feature` |
+| Non-solid `paint` + custom shape (rgba asset)      | accepted              |
+| Non-solid `paint` + grain / weave / dots texture   | accepted (procedural) |
+| Non-solid `paint` + custom texture (rgba asset)    | accepted              |
+| Non-solid `paint` + texture mapping `document`     | accepted              |
+| Non-solid `paint` + texture mapping `per-stroke`   | accepted              |
+| Non-solid `paint` + texture mapping `per-stamp`    | accepted              |
+| Non-solid `paint` + texture mapping `rolling`      | `unsupported_feature` |
+| Non-solid `paint` + non-`normal` stampBlendMode    | `unsupported_feature` |
 | invalid `paintSamplingSpace`             | `invalid_argument`    |
-| `paintSamplingSpace` without `paint`     | `invalid_argument`    |
 | `image-pattern` with unknown imageId     | `missing_target`      |
 | `image-pattern` after `releasePaintImage`| `missing_target` (begin only) |
 
-Existing solid-color callers (no `paint` field) keep working unchanged.
+Solid `paint` on a brush whose advanced features (custom tip,
+texture, watercolor, etc.) are renderer-handled keeps the simpler
+fast-path validations only. The stricter table above applies once
+the engine routes the stroke through the masked-source CPU path.
 
 ## Selected-region brush lock (coloring-page integration)
 
@@ -556,10 +607,43 @@ To exercise the feature manually:
   does not know about "the line art." Hosts that bake outlines into
   the paint layer will not get the under-line tuck behaviour.
 
+## Migration notes
+
+Before:
+
+```ts
+engine.beginStroke({ brushId, color: red, toolMode: 'draw', layerId }, beginEvent)
+engine.fillAtPoint({ point, color: blue, layerId })
+```
+
+After:
+
+```ts
+engine.beginStroke({
+  brushId, toolMode: 'draw', layerId,
+  paint: { kind: 'solid', color: red },
+}, beginEvent)
+engine.fillAtPoint({
+  point, layerId,
+  paint: { kind: 'solid', color: blue },
+})
+```
+
+* `StrokeInvocation.color` and `LockedStrokeConfig.resolvedColor` are
+  gone.
+* `StrokeInvocation.paint` is required for `toolMode: 'draw'` and
+  rejected for `toolMode: 'erase'`.
+* Fill operations (`fillAtPoint`, `fillRegion`, `fillRegionAtPoint`,
+  bucket tool) take `paint: PaintSource` only.
+* `FxStrokeEvent.color` is still emitted, derived from the resolved
+  `PaintSource` (solid → its color; gradient → first stop;
+  procedural → foreground; image → tint or white).
+
 ## Limitations
 
 Acceptable in v1:
-* No wet/watercolor PaintSource strokes.
+* No wet/watercolor PaintSource strokes outside the optimized
+  solid path. Solid `paint` on a watercolor brush still works.
 * No new blend modes.
 * No pressure / speed / tilt-driven PaintSource transform animation
   (the resolved paint locks at `beginStroke`).

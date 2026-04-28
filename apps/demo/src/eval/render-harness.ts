@@ -120,7 +120,7 @@ export const drawStrokeInCell = (args: {
   const begin = engine.beginStroke(
     {
       brushId: def.id,
-      color,
+      paint: { kind: 'solid', color },
       toolMode: 'draw',
       layerId,
     },
