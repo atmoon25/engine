@@ -462,11 +462,21 @@ export class StrokeCoverageCache {
 
   /**
    * Sample the resolved PaintSource for a single pixel using the
-   * stamp that just won this pixel's coverage, and write straight
-   * RGBA8 into the tile's colored buffer. Constraint-disallowed
-   * pixels stay at zero — preview and finalize both gate on the
-   * colored alpha byte, so a forbidden pixel never reaches the user
-   * even if its coverage byte is non-zero.
+   * stamp that just won this pixel's coverage, and write
+   * **premultiplied** RGBA8 into the tile's colored buffer.
+   *
+   * Why premultiplied: the engine's layer textures and the
+   * active-stroke surface both store premultiplied bytes (see
+   * `composite-program.ts` — the composite blender uses
+   * `(ONE, ONE_MINUS_SRC_ALPHA)` and depends on src.rgb already
+   * being color×alpha). Writing straight RGB here would make the
+   * preview render brighter than the same pixel after it lands in
+   * the layer at finalize.
+   *
+   * Constraint-disallowed pixels stay at zero — preview and
+   * finalize both gate on the colored alpha byte, so a forbidden
+   * pixel never reaches the user even if its coverage byte is
+   * non-zero.
    */
   private colorPixelInline(
     pixels: Uint8Array, localIdx: number,
@@ -496,9 +506,10 @@ export class StrokeCoverageCache {
       return
     }
     const a = clamp01Local((coverage255 / 255) * sa)
-    pixels[out4]     = toByteLocal(sampled.r)
-    pixels[out4 + 1] = toByteLocal(sampled.g)
-    pixels[out4 + 2] = toByteLocal(sampled.b)
+    // Premultiply RGB by alpha — see colorPixelInline doc for why.
+    pixels[out4]     = toByteLocal(sampled.r * a)
+    pixels[out4 + 1] = toByteLocal(sampled.g * a)
+    pixels[out4 + 2] = toByteLocal(sampled.b * a)
     pixels[out4 + 3] = toByteLocal(a)
   }
 }

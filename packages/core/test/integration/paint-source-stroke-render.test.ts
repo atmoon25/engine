@@ -154,6 +154,44 @@ describe('PaintSource stroke preview / final parity', () => {
     expect(afterRedo).toEqual(afterFinalize)
   })
 
+  it('preview tiles are premultiplied — RGB never exceeds alpha (preview/final brightness parity)', () => {
+    // Regression: an earlier impl wrote straight-alpha RGB into the
+    // active stroke surface, which the WebGL composite shader (premul
+    // blender) then rendered brighter than the same pixel after
+    // finalize. Locking it down: every previewed pixel must satisfy
+    // R ≤ A, G ≤ A, B ≤ A — that's the byte signature of premul
+    // RGBA8, and it's what the engine convention requires for layer
+    // textures + the active stroke surface.
+    const { engine, renderer, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'b1', toolMode: 'draw', layerId,
+      // Half-opaque red — straight-alpha would be (255, 0, 0, 128)
+      // for fully-covered pixels; premul is (128, 0, 0, 128).
+      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 0.5 } },
+    }, beginEvent(50, 50, 0))
+    if (!r.ok) throw new Error('begin')
+    engine.appendInput(r.value.strokeId, moveEvent([{ x: 60, y: 50, t: 5 }]))
+    const preview = renderer.getPreviewTile(r.value.strokeId, 0, 0)
+    expect(preview).not.toBeNull()
+    let checked = 0
+    let violations = 0
+    for (let i = 0; i < preview!.pixels.length; i += 4) {
+      const a = preview!.pixels[i + 3] ?? 0
+      if (a === 0) continue
+      checked++
+      const rByte = preview!.pixels[i] ?? 0
+      const gByte = preview!.pixels[i + 1] ?? 0
+      const bByte = preview!.pixels[i + 2] ?? 0
+      // Allow a 1-byte rounding slack — toByte applies Math.round
+      // on rgb*a separately from a, so 128 * (128/255) = 64.5 →
+      // round → 65, while 128 * 0.5 = 64. Either is acceptable
+      // premul; reject anything more than 1 byte over alpha.
+      if (rByte > a + 1 || gByte > a + 1 || bByte > a + 1) violations++
+    }
+    expect(checked).toBeGreaterThan(50)
+    expect(violations).toBe(0)
+  })
+
   it('finalize commits pixels in the correct y position (no per-tile flip)', () => {
     // Regression: an earlier impl emitted colored tiles in doc-y-down
     // bytes while writeLayerTile expects y-up. The result was a per-tile

@@ -216,9 +216,13 @@ export const colorCoverageWithPaintSource = (
         const a = clamp01((cov / 255) * sampledA)
         if (a <= 0) continue
         const out4 = localIdx * 4
-        pixels[out4]     = toByte(sampled.r)
-        pixels[out4 + 1] = toByte(sampled.g)
-        pixels[out4 + 2] = toByte(sampled.b)
+        // Premultiplied bytes — matches the engine's tile byte
+        // convention so this output flows through writeLayerTile and
+        // the WebGL composite shader (which expects premul) without
+        // brightening the preview relative to the final commit.
+        pixels[out4]     = toByte(sampled.r * a)
+        pixels[out4 + 1] = toByte(sampled.g * a)
+        pixels[out4 + 2] = toByte(sampled.b * a)
         pixels[out4 + 3] = toByte(a)
       }
     }
@@ -312,19 +316,24 @@ export const commitPaintSourceStrokeTiles = (
         const dg = after[idx + 1] ?? 0
         const db = after[idx + 2] ?? 0
         const da = after[idx + 3] ?? 0
-        // Source-over in straight RGBA. Channels are 0..255 bytes.
-        const sa01 = sa / 255
-        const da01 = da / 255
-        const outA01 = sa01 + da01 * (1 - sa01)
-        if (outA01 <= 0) continue
-        const outA255 = Math.round(outA01 * 255)
-        const outR = Math.round((sr * sa01 + dr * da01 * (1 - sa01)) / Math.max(outA01, 1e-6))
-        const outG = Math.round((sg * sa01 + dg * da01 * (1 - sa01)) / Math.max(outA01, 1e-6))
-        const outB = Math.round((sb * sa01 + db * da01 * (1 - sa01)) / Math.max(outA01, 1e-6))
-        after[idx]     = outR < 0 ? 0 : outR > 255 ? 255 : outR
-        after[idx + 1] = outG < 0 ? 0 : outG > 255 ? 255 : outG
-        after[idx + 2] = outB < 0 ? 0 : outB > 255 ? 255 : outB
-        after[idx + 3] = outA255 < 0 ? 0 : outA255 > 255 ? 255 : outA255
+        // Premultiplied source-over: both `ct.pixels` and `after`
+        // are already (color·alpha, alpha). Layer textures carry
+        // premul bytes per the engine convention, and the colorize
+        // step writes premul too — so the blend below matches what
+        // the WebGL composite shader does on screen, and preview is
+        // byte-identical to the final commit.
+        //
+        //   out.rgb = src.rgb + dst.rgb * (1 - src.a)
+        //   out.a   = src.a + dst.a * (1 - src.a)
+        const inv = (255 - sa) / 255
+        const outR = sr + dr * inv
+        const outG = sg + dg * inv
+        const outB = sb + db * inv
+        const outA = sa + da * inv
+        after[idx]     = outR < 0 ? 0 : outR > 255 ? 255 : Math.round(outR)
+        after[idx + 1] = outG < 0 ? 0 : outG > 255 ? 255 : Math.round(outG)
+        after[idx + 2] = outB < 0 ? 0 : outB > 255 ? 255 : Math.round(outB)
+        after[idx + 3] = outA < 0 ? 0 : outA > 255 ? 255 : Math.round(outA)
       }
     }
     if (!tilesEqualBytes(before, after)) {
