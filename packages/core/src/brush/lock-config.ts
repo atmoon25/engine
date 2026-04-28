@@ -67,14 +67,30 @@ export type LockStrokeConfigInput = {
   readonly assetRegistry?: AssetRegistry
 }
 
+/**
+ * Tier-gating for the renderer-side stamp shader path.
+ *
+ * `allowTextures` controls whether the GPU brush-texture upload is
+ * worth keeping at this tier — historically, low-tier devices drop
+ * the brush texture so the stamp shader runs without the extra
+ * texture sample. PaintSource strokes do not use the GPU brush-
+ * texture upload (their texture coverage runs on the CPU coverage
+ * rasterizer alongside the rest of the per-pixel work), so silently
+ * stripping `brush.texture` for them would just turn a textured/
+ * scratch-off brush into a flat round one mid-session — a "preview =
+ * final" violation the user has no way to debug. Caller passes
+ * `isPaintSourceStroke` so we only strip texture for the renderer-
+ * side path.
+ */
 const applyTierGating = (
   brush: BrushDefinition,
   tier: PerformanceTier,
   features: TierFeatureSet,
+  isPaintSourceStroke: boolean,
 ): BrushDefinition => {
   const out: BrushDefinition = { ...brush }
 
-  if (!features.allowTextures && brush.texture) {
+  if (!isPaintSourceStroke && !features.allowTextures && brush.texture) {
     const { texture: _omit, ...rest } = out
     void _omit
     return applyPathClamp(rest as BrushDefinition, features.minSpacingFactor, tier, features)
@@ -216,8 +232,8 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
   const tier: PerformanceTier = input.performanceTier ?? 'high'
   const features: TierFeatureSet = input.features ?? featuresForTier(tier)
   const cloned: BrushDefinition = JSON.parse(JSON.stringify(input.brush))
-  const tiered = applyTierGating(cloned, tier, features)
   const inv = input.invocation
+  const tiered = applyTierGating(cloned, tier, features, inv.paint !== undefined)
 
   // Reject paintSamplingSpace on non-PaintSource strokes up front so the
   // surface stays self-consistent; sampling space without a source is
