@@ -154,12 +154,26 @@ strokes. There is no separate shader. There is no second compute path.
 
 ## Brush texture / custom tip alpha
 
-PaintSource stroke coverage now supports the two brush features that
-shape *where* and *how strongly* the brush touches the canvas. Both
+PaintSource and brush texture are intentionally separate concerns.
+PaintSource controls **what color, gradient, pattern, or image
+appears**. Brush texture controls **coverage only** — roughness,
+holes, grain, weave, or custom tip alpha. A PaintSource stroke is:
+
+```
+BrushCoverageMask × PaintSource × Composite
+```
+
+The brush features that shape *where* and *how strongly* the brush
+touches the canvas (custom shape/tip alpha and brush texture alpha)
 fold into the per-pixel coverage byte before the PaintSource is
 sampled, so the same colored tile data flows to the preview API and
-the layer at finalize. The PaintSource still owns color — texture/tip
-alpha never recolors anything.
+the layer at finalize. Brush texture/tip alpha never recolors
+anything; PaintSource is the only color source.
+
+> Host applications may combine PaintSource and brush texture into
+> product-facing presets like "Chalky Rainbow", "Galaxy Sponge", or
+> "Crayon Stripes." The engine keeps the two concerns separate so
+> hosts can build either simple presets or fine-grained controls.
 
 The full coverage formula evaluated per pixel is:
 
@@ -238,9 +252,27 @@ the same span.
 
 #### Document mapping (scratch-off feel)
 
-`texture.mapping = 'document'` samples the brush texture's alpha at
-`(docX, docY) / period`. This coordinate space is independent of
-stamp pose and stroke direction, so:
+`texture.mapping = 'document'` follows a "scratch-off" mental model:
+**a texture/alpha field is fixed to the document, and the brush
+reveals that fixed texture through its coverage.** Separate strokes
+line up to the same underlying texture field.
+
+Implementation note: this is a *semantic* model, not a physical
+buffer. v1 does **not** precompute a full-document texture buffer or
+cache. The engine samples lazily — for each stroke pixel:
+
+```
+textureAlpha = sampleBrushTexture(docX, docY, textureSettings)
+coverage = geometricCoverage × shapeAlpha × textureAlpha × opacity
+```
+
+UV is computed at sample time as `(docX, docY) / period` (no
+precompute, no allocation outside the touched coverage tiles). A
+future implementation may add an on-demand tile cache or GPU
+acceleration without changing visible behavior.
+
+This coordinate space is independent of stamp pose and stroke
+direction, so:
 
 * the same doc pixel always reads the same texture cell, no matter
   which stroke or stamp painted it;
@@ -273,21 +305,24 @@ space × brush texture also fixed to doc space) or used independently.
 
 #### Rolling is iceboxed for PaintSource strokes
 
-`rolling` exists in `BrushTextureMapping` as a legacy mapping name
-from the renderer-side stamp shader. In practice the existing WebGL
-stamp shader's `rolling` enum *already* samples in document space
-(`v_docPos × scale / ROLLING_PITCH_PX`), which is exactly the
-"scratch-off / canvas-fixed" feel `'document'` describes. Both the
-renderer-side `textureMappingToInt` and the CPU coverage path treat
-`'document'` as the canonical name; renderer-side keeps `'rolling'`
-working as an alias so existing brushes don't break.
+`rolling` mapping is **future work** for PaintSource strokes. It is
+**not approximated** because rolling requires true
+stroke-distance / roller semantics and the v1 PaintSource stroke
+contract demands preview/final parity. PaintSource strokes reject
+`rolling` with `unsupported_feature` and an error message that lists
+`document`, `per-stroke`, and `per-stamp` as alternatives.
 
-PaintSource strokes still reject `'rolling'` with
-`unsupported_feature` to push callers toward the canonical
-`'document'` name (the error message lists `document`, `per-stroke`,
-and `per-stamp` as alternatives). The rejection is purely about
-naming/migration — the underlying shader behavior is identical to
-`'document'`.
+The renderer-side stamp shader continues to honor `rolling` for
+non-PaintSource strokes (its existing enum 2 path samples in
+document space, which today happens to look the same as the
+PaintSource `'document'` mapping). When a future CPU rolling sampler
+lands with proper roller semantics, the PaintSource path can lift
+the rejection without reshuffling the existing renderer-side code.
+
+The demo's brush-settings panel labels Rolling as
+"`Rolling (PaintSource: unsupported)`"; if the user picks Rolling
+while PaintSource Stroke is on, `onStrokeRejected` surfaces a clear
+status-bar message rather than silently dropping the stroke.
 
 ### Supported asset payloads
 
@@ -324,6 +359,28 @@ the "preview = final" contract:
 These constraints apply *only* to PaintSource strokes. Solid-color
 strokes (no `paint`) continue to use the renderer-side stamp path
 with full feature support.
+
+## Brush-asset ownership and snapshot safety
+
+`engine.registerBrushAsset({ ref, kind, source })` is an **upsert**.
+Re-registering the same `ref` updates both the GPU side and the
+engine-side asset registry, so the CPU PaintSource coverage path
+never silently drifts away from the GPU upload.
+
+For RGBA pixel buffers (`source.kind === 'rgba'`) the engine takes a
+defensive copy at register time — host mutation of the original
+`Uint8Array` after the call does not change what later strokes
+sample.
+
+Each PaintSource stroke is a **snapshot** of the asset registry at
+`beginStroke`. `lockStrokeConfig` resolves `brush.shape.assetRef` /
+`brush.texture.assetRef` once and stores the resulting
+`ResolvedBrushCoverage` on the locked config. A re-register that
+happens mid-stroke does not change the active stroke; the next
+stroke gets the new bytes. Active strokes hold their resolved bytes
+by reference, and `AssetRegistry.fulfill` swaps in a new
+`Uint8Array` rather than mutating the existing one, so the prior
+reference stays intact for the duration of the in-flight stroke.
 
 ## Image-pattern lifecycle
 

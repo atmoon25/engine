@@ -58,15 +58,6 @@ export const COVERAGE_TILE_SIZE = 128
 export const PROCEDURAL_TEXTURE_NATURAL_PERIOD = 64
 
 /**
- * @deprecated Retained for the existing public export. New code reads
- * the texture's natural period via `tex.alpha?.width` (or the
- * procedural fallback above). The `'document'` mapping picked 32 by
- * default before that scaling was wired up, which made the pattern
- * collapse to per-pixel noise once `tex.scale` was small.
- */
-export const DOCUMENT_TEXTURE_BASE_PERIOD = PROCEDURAL_TEXTURE_NATURAL_PERIOD
-
-/**
  * Single coverage tile. `alpha[i]` is the brush coverage at the doc
  * pixel `(tileX * tileSize + (i % tileSize), tileY * tileSize + (tileSize - 1 - Math.floor(i / tileSize)))`,
  * scaled to [0, 255]. 0 means untouched; 255 means fully covered.
@@ -539,10 +530,12 @@ export class StrokeCoverageCache {
    *   - procedural textures (`grain` / `weave` / `dots`) use
    *     {@link PROCEDURAL_TEXTURE_NATURAL_PERIOD} (64 doc pixels).
    *
-   * Architecturally all three mappings act as if a single texture
-   * field were *precomputed across the document* and the brush
-   * stroke just sampled it as it draws — there is no stroke-direction
-   * UV transform on the hot path, only a constant offset:
+   * Architecturally all three mappings sample lazily — only pixels
+   * touched by the stroke compute a UV. There is no full-document
+   * texture buffer; the math here is a closed-form sample of the
+   * texture asset (or the procedural function) at a UV derived from
+   * the pixel's coordinates. No stroke-direction transform on the
+   * hot path; the only mode-dependent term is a constant offset:
    *
    *   - `document`   — UV in raw document pixels. Same `(docX, docY)`
    *     ⇒ same alpha, regardless of which stroke or stamp painted it.

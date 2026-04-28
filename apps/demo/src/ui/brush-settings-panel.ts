@@ -395,7 +395,12 @@ export const wireBrushSettingsPanel = (deps: {
           ...d,
           texture: {
             kind: 'custom',
-            mapping: d.texture?.mapping ?? 'rolling',
+            // Default to 'document' so freshly-textured brushes
+            // produce visible scratch-off output under PaintSource
+            // Stroke immediately. 'rolling' remains selectable in
+            // the dropdown for renderer-side strokes but explicitly
+            // rejects under PaintSource (see onStrokeRejected).
+            mapping: d.texture?.mapping ?? 'document',
             scale: d.texture?.scale ?? 1,
             assetRef: ref,
           },
@@ -830,7 +835,7 @@ export const wireBrushSettingsPanel = (deps: {
             ...d,
             texture: d.texture && d.texture.kind !== 'none'
               ? d.texture
-              : { kind: 'grain', mapping: 'rolling', scale: 1 },
+              : { kind: 'grain', mapping: 'document', scale: 1 },
           }))
         } else {
           mutate(d => {
@@ -852,9 +857,9 @@ export const wireBrushSettingsPanel = (deps: {
         v => mutate(d => ({
           ...d,
           texture: {
-            ...(d.texture ?? { mapping: 'rolling' }),
+            ...(d.texture ?? { mapping: 'document' }),
             kind: v as Exclude<BrushTextureKind, 'none'>,
-            mapping: d.texture?.mapping ?? 'rolling',
+            mapping: d.texture?.mapping ?? 'document',
             ...(v === 'custom' ? { assetRef: 'demo-noise' } : {}),
           },
         })),
@@ -879,7 +884,7 @@ export const wireBrushSettingsPanel = (deps: {
         v => mutate(d => ({
           ...d,
           texture: {
-            ...(d.texture ?? { kind: 'grain', mapping: 'rolling' }),
+            ...(d.texture ?? { kind: 'grain', mapping: 'document' }),
             scale: v,
           },
         })),

@@ -38,10 +38,15 @@ import type { AssetRegistry, AssetRecord } from '../../registry/asset-registry.j
  * The asset's RGBA8 pixels are kept as-is; the alpha channel byte is
  * the only field the coverage rasterizer reads.
  *
- * `pixels` is held by reference — the asset registry already owns the
- * buffer and the lock-config path does not re-copy it. The hot path
- * never mutates these bytes; `BrushCoverageAlphaSource` is read-only
- * by contract.
+ * `pixels` is held by reference to the engine-owned asset registry
+ * buffer (the registry defensive-copies host bytes on
+ * `registerBrushAsset`). When the host re-registers the same ref, the
+ * registry swaps in a *new* `Uint8Array`; references already pulled
+ * by a `lockStrokeConfig` snapshot keep pointing at the prior buffer,
+ * so an in-flight PaintSource stroke is unaffected by a mid-stroke
+ * re-register and only the next stroke sees the new bytes. The hot
+ * path never mutates these bytes; `BrushCoverageAlphaSource` is
+ * read-only by contract.
  */
 export type BrushCoverageAlphaSource = {
   readonly width: number
