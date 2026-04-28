@@ -19,7 +19,9 @@ import { createAssertionBuilder } from '../paint-source-qa-assertion-builder.js'
 import {
   beginEvent, createQAHarness, endEvent, horizontalMoves, moveEvent, QA_BRUSH_ID,
 } from '../paint-source-qa-harness.js'
-import { buildTwoRegionFixture } from '../paint-source-qa-fixtures.js'
+import {
+  buildCheckerTextureRGBA8, buildTwoRegionFixture,
+} from '../paint-source-qa-fixtures.js'
 import { buildLayerThumbnail } from '../paint-source-qa-thumbnail.js'
 import {
   forEachLayerTile, snapshotAllTiles, tileMapsEqual, totalNonTransparentPixels,
@@ -32,7 +34,12 @@ type RegionScenarioConfig = {
   readonly id: string
   readonly name: string
   readonly description: string
-  buildPaint(): PaintSource
+  /**
+   * Build the PaintSource. Receives the harness so image-pattern
+   * variants can register a paint image. Returning `null` fails the
+   * scenario with a clear assertion message.
+   */
+  buildPaint(harness: ReturnType<typeof createQAHarness>): PaintSource | null
 }
 
 const runSelectedRegionScenario = (
@@ -51,7 +58,14 @@ const runSelectedRegionScenario = (
     const baseline = snapshotAllTiles(
       harness.renderer, harness.layerId, harness.docWidth, harness.docHeight, harness.tileSize,
     )
-    const paint = config.buildPaint()
+    const paint = config.buildPaint(harness)
+    if (!paint) {
+      ab.expect('PaintSource built', false, 'buildPaint returned null')
+      return {
+        ...meta, passed: false, assertions: ab.build(),
+        durationMs: performance.now() - startedAt,
+      }
+    }
     // Stroke starts safely inside the left region and sweeps across
     // the divider into the right region.
     const begin = harness.engine.beginStroke(
@@ -225,11 +239,23 @@ export const scenario_coloringPageImageRegionBrush = (): PaintSourceQAScenarioRe
   runSelectedRegionScenario({
     id: 'coloring-page-image-region-brush',
     name: 'Coloring page: image region brush',
-    description: 'Solid blue stroke clipped to LEFT region; sweep crosses the divider. Same constraint plumbing as the image-pattern variant.',
-    // Use a solid PaintSource here — the image-pattern code path is
-    // already covered by the image-texture group; this scenario is
-    // about constraint enforcement, not pattern sampling.
-    buildPaint: () => ({ kind: 'solid', color: { r: 0.1, g: 0.4, b: 0.95, a: 1 } }),
+    description:
+      'Image-pattern PaintSource (16×16 RGBA8 checker) clipped to the LEFT region — covers the combined image-pattern × selected-region path.',
+    buildPaint: harness => {
+      const fixture = buildCheckerTextureRGBA8(16, 4)
+      const reg = harness.engine.registerPaintImage({
+        source: { kind: 'rgba8', width: fixture.width, height: fixture.height, data: fixture.data },
+        name: 'qa-region-checker',
+      })
+      if (!reg.ok) return null
+      return {
+        kind: 'image-pattern',
+        imageId: reg.value.imageId,
+        opacity: 1,
+        repeat: 'repeat',
+        transform: { scaleX: 1, scaleY: 1, rotation: 0 },
+      }
+    },
   })
 
 export const scenario_coloringPageRegionBoundaryCross = (): PaintSourceQAScenarioResult =>

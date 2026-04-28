@@ -146,7 +146,7 @@ const REGISTRY: readonly RegistryEntry[] = [
     id: 'coloring-page-image-region-brush',
     name: 'Coloring page: image region brush',
     category: 'selected-region',
-    description: 'Solid blue stroke clipped to LEFT region; sweep crosses the divider. Same constraint plumbing as the image-pattern variant.',
+    description: 'Image-pattern PaintSource (16×16 RGBA8 checker) clipped to the LEFT region — covers the combined image-pattern × selected-region path.',
     run: scenario_coloringPageImageRegionBrush,
   },
   {
@@ -161,21 +161,21 @@ const REGISTRY: readonly RegistryEntry[] = [
     id: 'bucket-fill-region-lock-on',
     name: 'Bucket fill: region lock ON',
     category: 'bucket-fill',
-    description: 'Bucket fill in LEFT region with the engine constraint set. Fill must stay inside.',
+    description: 'Lock ON + region found. Wiring resolves both stroke + fill to region-paint; the engine fill stays inside the picked region.',
     run: scenario_bucketFillRegionLockOn,
   },
   {
     id: 'bucket-fill-region-lock-off',
     name: 'Bucket fill: brush-lock OFF (still constrained)',
     category: 'bucket-fill',
-    description: 'Reproduces the PR-#51 regression: brush-lock toggle off must NOT relax bucket constraint — the engine clips regardless.',
+    description: 'Lock OFF + region found. Wiring split: stroke→free, fill→region-paint. The bucket path must NOT receive undefined when a coloring page is loaded.',
     run: scenario_bucketFillRegionLockOff,
   },
   {
     id: 'bucket-fill-outside-region-blocks',
     name: 'Bucket fill: outside region blocks',
     category: 'bucket-fill',
-    description: 'Pressing on the line between regions does not flood the page. Constraint blocks the fill.',
+    description: 'Lock OFF, press on the dividing line. Wiring fill constraint = region-block; bucket cannot flood the page.',
     run: scenario_bucketFillOutsideRegionBlocks,
   },
   // 6. Cancel behavior

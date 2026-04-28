@@ -113,6 +113,31 @@ through this list manually after a refactor of the PaintSource path:
 8. **Undo / redo** — round-trips one stroke, then a second stroke,
    without crashing. The committed pixels are byte-stable.
 
+## How the bucket lock-off regression is caught
+
+The PR-#51 regression was **wiring**, not engine-side: the demo
+shared one `getConstraint()` between strokes and bucket fills, so
+toggling the brush-lock off let bucket fills receive `undefined` and
+flood the whole page. The harness guards against this in two layers:
+
+1. `resolveColoringPageWiring` (`apps/demo/src/coloring-page/region-brush-lock.ts`)
+   is a pure helper that, given a press point + lock toggle state,
+   returns `{ strokeConstraint, fillConstraint }`. Its unit tests
+   cover the four-case truth table:
+   - lock OFF + region found → `stroke=free`, `fill=region-paint`
+   - lock OFF + no region    → `stroke=free`, `fill=region-block`
+   - lock ON  + region found → both `region-paint`
+   - lock ON  + no region    → both `region-block`
+2. The QA scenarios `bucket-fill-region-lock-on` /
+   `bucket-fill-region-lock-off` /
+   `bucket-fill-outside-region-blocks` all derive their engine
+   constraint from `resolveColoringPageWiring` rather than handing
+   the engine a pre-built constraint. If a future refactor merges
+   the two paths back into a unified `getConstraint()`, the
+   `region-paint` expectation flips to `free` for the lock-off
+   variant and the scenario fails — same regression class, two
+   independent test surfaces.
+
 ## Determinism notes
 
 * The harness's mock renderer is in
