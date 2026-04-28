@@ -22,6 +22,10 @@ const REQUIRED_SCENARIO_IDS: readonly PaintSourceQAScenarioId[] = [
   'bucket-fill-outside-region-blocks',
   'paint-source-stroke-cancel',
   'region-brush-cancel',
+  'textured-rainbow-stroke',
+  'custom-tip-solid-stroke',
+  'custom-tip-image-texture-stroke',
+  'textured-region-brush',
 ]
 
 describe('paint-source QA scenario registry', () => {

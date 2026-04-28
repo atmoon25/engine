@@ -31,6 +31,7 @@ import type { WetSimulationModule } from '../../modules/wet-simulation-module.js
 import type { MaskAssetRegistry } from '../../constraints/mask-asset-registry.js'
 import type { RegionMapRegistry } from '../../regions/region-map-registry.js'
 import type { PaintImageRegistry } from '../../paint/paint-image-registry.js'
+import type { AssetRegistry } from '../../registry/asset-registry.js'
 import { resolveRasterConstraint } from '../../constraints/constraint-resolver.js'
 import { isPointAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
 import { applyConstraintToTiles } from './constraint-composite.js'
@@ -54,6 +55,7 @@ export type StrokeOpsContext = {
   maskAssets: MaskAssetRegistry
   regionMaps: RegionMapRegistry
   paintImages: PaintImageRegistry
+  assets: AssetRegistry
   emitChanged: () => void
   emitFinalized: (id: StrokeId) => void
   emitDebug: (payload: StrokeDebugEvent) => void
@@ -348,6 +350,7 @@ export const beginStrokeOp = (
     features: ctx.performance.getFeatures(),
     resolvedConstraint: resolvedConstraint.value,
     paintContext: { paintImages: ctx.paintImages },
+    assetRegistry: ctx.assets,
   })
   if (!locked.ok) return locked
   const managed = ctx.sessions.begin({

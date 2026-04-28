@@ -44,6 +44,14 @@ export {
 export type {
   ColoredStrokeTile, ColorCoverageWithPaintSourceInput,
 } from './engine/operations/paint-source-stroke.js'
+export {
+  decodeBrushTextureSource, resolveBrushCoverage,
+  emptyBrushCoverage, sampleAlphaSourceClamped, sampleAlphaSourceWrapped,
+  sampleProceduralTextureAlpha, isSupportedTextureMapping,
+} from './engine/operations/brush-coverage-assets.js'
+export type {
+  BrushCoverageAlphaSource, ResolvedBrushCoverage, ResolvedBrushTextureCoverage,
+} from './engine/operations/brush-coverage-assets.js'
 export type {
   Layer, LayerKind, PaintRasterLayer, MaterialRasterLayer, GroupLayer,
   LiveFxLayer, BlendMode, LayerCommonProps, MaterialFamily,

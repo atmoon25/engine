@@ -34,6 +34,11 @@ import {
   type ResolvedPaintSource,
 } from './paint-source.js'
 import { isPixelAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
+import {
+  emptyBrushCoverage, sampleAlphaSourceClamped, sampleAlphaSourceWrapped,
+  sampleProceduralTextureAlpha,
+  type ResolvedBrushCoverage, type ResolvedBrushTextureCoverage,
+} from './brush-coverage-assets.js'
 
 /**
  * Default coverage tile size. Matches the engine's history tile-delta
@@ -200,6 +205,15 @@ export class StrokeCoverageCache {
     private readonly paint: ResolvedPaintSource | null = null,
     private readonly samplingSpace: PaintSourceStrokeSamplingSpace = 'document',
     private readonly constraint: ResolvedRasterConstraint = { kind: 'none' },
+    /**
+     * Resolved brush-asset coverage (custom shape/tip alpha, brush
+     * texture/grain alpha). Folded into the per-pixel coverage byte
+     * before the PaintSource is sampled, so a textured / custom-tip
+     * brush masks the source the same way preview and final see it.
+     * Defaults to the no-op bundle so existing analytic-only strokes
+     * keep their byte-stable behavior.
+     */
+    private readonly brushCoverage: ResolvedBrushCoverage = emptyBrushCoverage(),
   ) {}
 
   getTileSize(): number { return this.tileSize }
@@ -394,6 +408,14 @@ export class StrokeCoverageCache {
     const cx = stamp.position.x
     const cy = stamp.position.y
 
+    const shapeAlpha = this.brushCoverage.shapeAlpha
+    const tex = this.brushCoverage.texture
+
+    // Pre-compute texture rotation cos/sin so the sampler doesn't call
+    // Math.cos/sin per pixel. Identity when no rotation is set.
+    const texRotCos = tex && tex.rotation !== 0 ? Math.cos(tex.rotation) : 1
+    const texRotSin = tex && tex.rotation !== 0 ? Math.sin(tex.rotation) : 0
+
     for (let y = minY; y <= maxY; y++) {
       const ty = Math.floor(y / ts)
       // Tile bytes follow the engine's y-up convention: row 0 is the
@@ -414,7 +436,23 @@ export class StrokeCoverageCache {
         if (dist >= 1) continue
         const fall = hardnessFalloff(dist, this.hardness)
         if (fall <= 0) continue
-        const alpha = fall * stampAlpha255
+        let coverage = fall
+        if (shapeAlpha) {
+          // Stamp-local UV in [0,1]. nx/ny live in [-1, 1] inside the
+          // unit ellipse; map linearly to UV. Outside the ellipse is
+          // already gated by `dist >= 1` above.
+          const u = (nx + 1) * 0.5
+          const v = (ny + 1) * 0.5
+          coverage *= sampleAlphaSourceClamped(shapeAlpha, u, v)
+          if (coverage <= 0) continue
+        }
+        if (tex) {
+          coverage *= this.sampleTextureAlpha(
+            tex, texRotCos, texRotSin, lx, ly, meta,
+          )
+          if (coverage <= 0) continue
+        }
+        const alpha = coverage * stampAlpha255
         if (alpha <= 0) continue
         const k = tileKey(tx, ty)
         let tile = this.tiles.get(k)
@@ -458,6 +496,77 @@ export class StrokeCoverageCache {
         }
       }
     }
+  }
+
+  /**
+   * Sample the brush texture's alpha at this pixel's stamp-local
+   * `(lx, ly)` according to the texture's mapping mode. Returns
+   * `[0, 1]`.
+   *
+   *   - `per-stamp` — UV is stamp-local, so the texture re-anchors
+   *     on every dab. Stretches with stamp size; rotates with texture
+   *     rotation (relative to the stamp's already-inverse-rotated
+   *     local frame).
+   *   - `per-stroke` — UV runs along the stroke axis (cumulative path
+   *     distance + projection along the stamp's tangent for U,
+   *     perpendicular for V). The pattern stays continuous across
+   *     overlapping stamps and resets phase per stroke, which is
+   *     visually distinct from per-stamp re-anchoring.
+   *
+   * `'rolling'` is rejected at lock time so it never reaches here.
+   */
+  private sampleTextureAlpha(
+    tex: ResolvedBrushTextureCoverage,
+    texRotCos: number, texRotSin: number,
+    lx: number, ly: number,
+    stamp: StrokeStampMetadata,
+  ): number {
+    let u: number
+    let v: number
+    if (tex.mapping === 'per-stroke') {
+      // Project the pixel-from-stamp-center offset (already in stamp-
+      // local frame) back through the stamp's rotation to recover the
+      // doc-space delta, then onto the stroke tangent for U and the
+      // perpendicular for V. Add the stamp's cumulative path distance
+      // so the pattern progresses along the stroke.
+      const cosS = Math.cos(stamp.rotation)
+      const sinS = Math.sin(stamp.rotation)
+      const dx = lx * cosS - ly * sinS
+      const dy = lx * sinS + ly * cosS
+      const tdx = stamp.tangent.dx
+      const tdy = stamp.tangent.dy
+      const pu = stamp.cumulativeStrokeDistance + (dx * tdx + dy * tdy)
+      const pv = -dx * tdy + dy * tdx
+      // Texture scale is in stamp radii — divide by `stamp.size` so a
+      // larger brush still tiles the texture once per `size`-pixels.
+      const period = Math.max(1e-6, tex.scale * Math.max(1, stamp.size))
+      u = pu / period
+      v = pv / period
+    } else {
+      // per-stamp: stamp-local lx, ly. Period = scale * stamp radius
+      // so `scale = 1` tiles roughly once across the stamp footprint.
+      const period = Math.max(1e-6, tex.scale * Math.max(0.5, stamp.size * 0.5))
+      u = lx / period
+      v = ly / period
+    }
+    if (texRotSin !== 0) {
+      const ru = u * texRotCos + v * texRotSin
+      const rv = -u * texRotSin + v * texRotCos
+      u = ru
+      v = rv
+    }
+    let a: number
+    if (tex.alpha) {
+      a = sampleAlphaSourceWrapped(tex.alpha, u, v)
+    } else {
+      a = sampleProceduralTextureAlpha(tex.kind, u, v)
+    }
+    if (tex.opacity >= 1) return a
+    // Lerp toward 1 by (1 - opacity): a fully-opaque texture mask the
+    // coverage at `a`; a transparent-strength texture leaves coverage
+    // unchanged. Keeps the math closed-form on the hot path.
+    const inv = 1 - tex.opacity
+    return inv + tex.opacity * a
   }
 
   /**
@@ -533,5 +642,6 @@ export const createStrokeCoverageCacheFromConfig = (
     config.resolvedPaint ?? null,
     config.resolvedPaintSamplingSpace ?? 'document',
     config.resolvedConstraint,
+    config.resolvedBrushCoverage ?? emptyBrushCoverage(),
   )
 }

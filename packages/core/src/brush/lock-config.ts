@@ -15,6 +15,10 @@ import {
   resolvePaintSource, type ResolvedPaintSource,
   type ResolvePaintSourceContext,
 } from '../engine/operations/paint-source.js'
+import {
+  resolveBrushCoverage, type ResolvedBrushCoverage,
+} from '../engine/operations/brush-coverage-assets.js'
+import type { AssetRegistry } from '../registry/asset-registry.js'
 
 const VALID_BLEND_MODES = new Set<BlendMode>([
   'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'destination-out',
@@ -54,6 +58,13 @@ export type LockStrokeConfigInput = {
    * mid-stroke never affects the in-flight stroke.
    */
   readonly paintContext?: ResolvePaintSourceContext
+  /**
+   * Optional brush-asset registry. Resolved once at lock time so
+   * PaintSource strokes that reference `brush.shape.assetRef` or
+   * `brush.texture.assetRef` see CPU-readable bytes for the entire
+   * stroke even if the host releases the asset mid-stroke.
+   */
+  readonly assetRegistry?: AssetRegistry
 }
 
 const applyTierGating = (
@@ -141,17 +152,35 @@ const colorMatches = (a: ColorRGBA, b: ColorRGBA): boolean =>
 
 /**
  * PaintSource strokes are masked-source compositing rather than colored
- * stamps. Several brush features that the existing stamp renderer
- * supports (custom shape masks, custom textures, non-`normal`
- * stamp/shape-blend modes, watercolor/wet material) cannot be honored
- * by the CPU coverage rasterizer in v1. Returning `unsupported_feature`
- * makes the rejection explicit so callers do not get a silently
- * approximated soft-circle preview that would diverge from the
- * underlying brush.
+ * stamps. The CPU coverage rasterizer can honor:
+ *
+ *   - analytic shapes (`circle`, `soft-circle`, `ring`, `rectangle`),
+ *   - custom shape/tip masks via `brush.shape.assetRef` when the
+ *     asset is registered as `kind: 'rgba'`,
+ *   - procedural textures (`grain`, `weave`, `dots`),
+ *   - custom textures via `brush.texture.assetRef` (also `'rgba'`),
+ *   - texture mappings `'per-stamp'` and `'per-stroke'`.
+ *
+ * Variants the rasterizer does not yet honor are rejected explicitly
+ * so callers do not get a silently approximated soft-circle preview
+ * that would diverge from the underlying brush:
+ *
+ *   - non-`'none'` `material.family` (watercolor / wet pipeline),
+ *   - non-`'normal'` `composite.stampBlendMode`,
+ *   - `texture.mapping === 'rolling'`,
+ *   - non-CPU-decodable brush asset variants (`image-bitmap`, `image-data`),
+ *   - missing `assetRef` for a `'custom'` shape/texture,
+ *   - `assetRef` that is not registered with the engine.
+ *
+ * The shape / texture resolution is delegated to
+ * {@link resolveBrushCoverage}; the returned {@link ResolvedBrushCoverage}
+ * is stored on the {@link LockedStrokeConfig} so the rasterizer can
+ * read it on the hot path with no further branching on brush shape.
  */
-const validatePaintSourceBrushFeatures = (
+const validateAndResolvePaintSourceBrushFeatures = (
   brush: BrushDefinition,
-): EngineResult<void> => {
+  registry: AssetRegistry | undefined,
+): EngineResult<ResolvedBrushCoverage> => {
   if (brush.material?.family && brush.material.family !== 'none') {
     if (brush.material.family === 'watercolor') {
       return err('unsupported_feature',
@@ -161,20 +190,12 @@ const validatePaintSourceBrushFeatures = (
     return err('unsupported_feature',
       `PaintSource strokes do not support material family '${brush.material.family}'`)
   }
-  if (brush.shape.kind === 'custom') {
-    return err('unsupported_feature',
-      'PaintSource strokes do not support custom shape masks (brush.shape.kind === "custom")')
-  }
-  if (brush.texture && brush.texture.kind !== 'none') {
-    return err('unsupported_feature',
-      `PaintSource strokes do not support brush texture (brush.texture.kind === '${brush.texture.kind}')`)
-  }
   const stampBlend = brush.composite?.stampBlendMode
   if (typeof stampBlend === 'string' && stampBlend.length > 0 && stampBlend !== 'normal') {
     return err('unsupported_feature',
       `PaintSource strokes do not support brush composite.stampBlendMode === '${stampBlend}'`)
   }
-  return ok(undefined)
+  return resolveBrushCoverage(brush, registry)
 }
 
 const validatePaintSamplingSpace = (
@@ -218,6 +239,7 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
   // skip every check below and stay on the optimized stamp renderer path.
   let resolvedPaint: ResolvedPaintSource | undefined
   let resolvedSamplingSpace: PaintSourceStrokeSamplingSpace | undefined
+  let resolvedBrushCoverage: ResolvedBrushCoverage | undefined
   if (inv.paint !== undefined) {
     // color + paint is rejected — `color` must be either omitted or
     // equal to the conventional transparent default so existing
@@ -236,8 +258,9 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
         'StrokeInvocation cannot combine `paint` with toolMode "erase" — ' +
         'erase strokes are coverage-only by definition')
     }
-    const featureCheck = validatePaintSourceBrushFeatures(tiered)
+    const featureCheck = validateAndResolvePaintSourceBrushFeatures(tiered, input.assetRegistry)
     if (!featureCheck.ok) return featureCheck
+    resolvedBrushCoverage = featureCheck.value
     const sampling = validatePaintSamplingSpace(inv.paintSamplingSpace)
     if (!sampling.ok) return sampling
     resolvedSamplingSpace = sampling.value
@@ -266,5 +289,6 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
     resolvedConstraint: input.resolvedConstraint ?? { kind: 'none' },
     ...(resolvedPaint !== undefined ? { resolvedPaint } : {}),
     ...(resolvedSamplingSpace !== undefined ? { resolvedPaintSamplingSpace: resolvedSamplingSpace } : {}),
+    ...(resolvedBrushCoverage !== undefined ? { resolvedBrushCoverage } : {}),
   })
 }

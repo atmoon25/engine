@@ -40,6 +40,10 @@ import {
 import {
   scenario_paintSourceStrokeCancel, scenario_regionBrushCancel,
 } from './scenarios/paint-source-cancel.js'
+import {
+  scenario_customTipImageTextureStroke, scenario_customTipSolidStroke,
+  scenario_texturedRainbowStroke, scenario_texturedRegionBrush,
+} from './scenarios/paint-source-brush-assets.js'
 
 export type PaintSourceQAScenarioFn = () => PaintSourceQAScenarioResult
 
@@ -192,6 +196,35 @@ const REGISTRY: readonly RegistryEntry[] = [
     category: 'cancel',
     description: 'Begin a constrained PaintSource stroke (left-region mask), cancel — no preview tiles remain.',
     run: scenario_regionBrushCancel,
+  },
+  // 7. Brush asset coverage (textured / custom-tip strokes)
+  {
+    id: 'textured-rainbow-stroke',
+    name: 'Textured rainbow stroke (grain)',
+    category: 'brush-assets',
+    description: 'Procedural grain texture punches transparent holes through a rainbow PaintSource stroke.',
+    run: scenario_texturedRainbowStroke,
+  },
+  {
+    id: 'custom-tip-solid-stroke',
+    name: 'Custom tip + solid red stroke',
+    category: 'brush-assets',
+    description: 'Custom tip alpha (left-half mask) leaves only the masked half painted; no fringe on the masked half.',
+    run: scenario_customTipSolidStroke,
+  },
+  {
+    id: 'custom-tip-image-texture-stroke',
+    name: 'Custom tip + image texture stroke',
+    category: 'brush-assets',
+    description: 'Custom tip combined with an image-pattern PaintSource. Preview matches final commit byte-for-byte.',
+    run: scenario_customTipImageTextureStroke,
+  },
+  {
+    id: 'textured-region-brush',
+    name: 'Textured region brush',
+    category: 'brush-assets',
+    description: 'Procedural grain texture inside a selected-region constraint. No paint outside the region; undo/redo stable.',
+    run: scenario_texturedRegionBrush,
   },
 ]
 

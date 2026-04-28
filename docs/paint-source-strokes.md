@@ -136,19 +136,108 @@ strokes. There is no separate shader. There is no second compute path.
 * jitter / scatter (already baked into stamp positions)
 * raster constraints (`mask-inline`, `mask-ref`, `region-ref`,
   `inside`/`outside` mode)
+* **custom shape / tip alpha** via `shape.kind: 'custom'` +
+  `shape.assetRef` — see "Brush texture / custom tip alpha" below.
+* **brush texture / grain alpha** via `texture.kind` and
+  `texture.assetRef` — see "Brush texture / custom tip alpha" below.
 
-## Unsupported brush settings (explicit rejection)
+## Brush texture / custom tip alpha
 
-The CPU coverage rasterizer in v1 cannot honor every brush feature
-the existing stamp renderer supports. The engine rejects PaintSource
-strokes that combine `paint` with any of these — silently
-approximating them as a soft circle would defeat the whole point of
-"preview = final":
+PaintSource stroke coverage now supports the two brush features that
+shape *where* and *how strongly* the brush touches the canvas. Both
+fold into the per-pixel coverage byte before the PaintSource is
+sampled, so the same colored tile data flows to the preview API and
+the layer at finalize. The PaintSource still owns color — texture/tip
+alpha never recolors anything.
+
+The full coverage formula evaluated per pixel is:
+
+```
+coverage = geometricCoverage   // hardness × aspect × rotation
+         × shapeAlpha          // custom tip / shape mask, if any
+         × textureAlpha        // brush grain / texture, if any
+         × stampOpacity
+         × strokeOpacity
+sampledColor = sample(PaintSource, samplePoint)
+finalPreviewPixel = sampledColor × coverage
+```
+
+### Supported shape kinds
+
+| `shape.kind`   | CPU coverage source                            |
+| -------------- | ---------------------------------------------- |
+| `circle`       | analytic disk + hardness falloff               |
+| `soft-circle`  | analytic disk + hardness falloff               |
+| `ring`         | analytic disk + hardness falloff               |
+| `rectangle`    | analytic disk + hardness falloff               |
+| `custom`       | sampled from `shape.assetRef` registered as `kind: 'rgba'` |
+
+Custom shape sampling:
+
+* the shape asset's alpha channel is sampled in stamp-local UV
+  (after rotation/aspect), nearest-neighbor;
+* RGB channels are ignored — color always comes from the PaintSource;
+* out-of-range UV is clamped to the texture edge.
+
+### Supported texture kinds
+
+| `texture.kind` | CPU coverage source                                |
+| -------------- | -------------------------------------------------- |
+| `none`         | no texture                                         |
+| `grain`        | deterministic procedural lattice noise             |
+| `weave`        | deterministic procedural cosine cross-hatch        |
+| `dots`         | deterministic procedural radial disks              |
+| `custom`       | sampled from `texture.assetRef` registered as `kind: 'rgba'` |
+
+A procedural kind that *also* names a CPU-decodable `assetRef` uses
+the asset bytes (matching the renderer convention). RGB is ignored;
+only alpha modulates coverage.
+
+### Supported texture mappings
+
+| `texture.mapping` | CPU coverage UV                                    |
+| ----------------- | -------------------------------------------------- |
+| `per-stamp`       | stamp-local — pattern re-anchors on every dab      |
+| `per-stroke`      | stroke-local — U along tangent + cumulative path, V perpendicular; phase resets per stroke |
+| `rolling`         | **rejected** with `unsupported_feature` in v1      |
+
+`rolling` is the renderer-side shader's stamp-rolling pattern. The
+CPU coverage path doesn't honor it end-to-end yet; silently
+approximating it as `per-stroke` would diverge from the visible
+brush behavior, so the engine rejects until a real CPU rolling
+sampler lands.
+
+### Supported asset payloads
+
+The brush asset registry accepts three `BrushTextureSource` variants
+for GPU upload. The CPU coverage path can only read one of them:
+
+| Payload kind   | CPU coverage  | GPU renderer  |
+| -------------- | ------------- | ------------- |
+| `rgba`         | supported     | supported     |
+| `image-bitmap` | `unsupported_feature` | supported |
+| `image-data`   | `unsupported_feature` | supported |
+
+Hosts that need a textured/custom-tip PaintSource stroke must
+register the asset as `{ kind: 'rgba', width, height, pixels }`.
+Image bitmaps and ImageData are renderer-only — the core package has
+no DOM bindings to decode them deterministically.
+
+### Unsupported brush settings (explicit rejection)
+
+The engine rejects PaintSource strokes that combine `paint` with any
+of these — silently approximating them as a soft circle would defeat
+the "preview = final" contract:
 
 * `material.family !== 'none'` — watercolor / wet brushes (`unsupported_feature`)
-* `shape.kind === 'custom'` — custom shape masks (`unsupported_feature`)
-* `texture.kind !== 'none'` — brush texture (`unsupported_feature`)
 * `composite.stampBlendMode` other than `'normal'` (`unsupported_feature`)
+* `texture.mapping === 'rolling'` (`unsupported_feature`)
+* `shape.kind === 'custom'` without `assetRef` (`invalid_argument`)
+* `shape.kind === 'custom'` with `assetRef` not registered (`missing_target`)
+* `shape.kind === 'custom'` with `image-bitmap` / `image-data` payload (`unsupported_feature`)
+* `texture.kind === 'custom'` without `assetRef` (`invalid_argument`)
+* `texture.kind === 'custom'` with `assetRef` not registered (`missing_target`)
+* `texture.kind === 'custom'` with `image-bitmap` / `image-data` payload (`unsupported_feature`)
 
 These constraints apply *only* to PaintSource strokes. Solid-color
 strokes (no `paint`) continue to use the renderer-side stamp path
@@ -174,8 +263,13 @@ without affecting the registry.
 | `color` + `paint`                        | `invalid_argument`    |
 | `paint` + `toolMode: 'erase'`            | `invalid_argument`    |
 | `paint` + watercolor / wet brush         | `unsupported_feature` |
-| `paint` + custom shape brush             | `unsupported_feature` |
-| `paint` + textured brush                 | `unsupported_feature` |
+| `paint` + custom shape (no `assetRef`)   | `invalid_argument`    |
+| `paint` + custom shape (asset missing)   | `missing_target`      |
+| `paint` + custom shape (image-bitmap)    | `unsupported_feature` |
+| `paint` + custom shape (rgba asset)      | accepted              |
+| `paint` + grain / weave / dots texture   | accepted (procedural) |
+| `paint` + custom texture (rgba asset)    | accepted              |
+| `paint` + texture mapping `rolling`      | `unsupported_feature` |
 | `paint` + non-`normal` stampBlendMode    | `unsupported_feature` |
 | invalid `paintSamplingSpace`             | `invalid_argument`    |
 | `paintSamplingSpace` without `paint`     | `invalid_argument`    |
@@ -347,6 +441,8 @@ Never acceptable, by design:
 * Coverage rasterizer: `packages/core/src/engine/operations/stroke-coverage.ts`.
 * PaintSource sampling through coverage and tile-local finalize:
   `packages/core/src/engine/operations/paint-source-stroke.ts`.
+* Brush coverage asset resolution + procedural texture samplers:
+  `packages/core/src/engine/operations/brush-coverage-assets.ts`.
 * Renderer preview API: `DrawingRenderer.previewPaintSourceStrokeTiles`
   in `packages/core/src/types/renderer.ts`.
 * See also: `docs/fill-operations.md` for PaintSource fills, which
