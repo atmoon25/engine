@@ -681,9 +681,13 @@ export const scenario_texturePerStrokeDivergence = (): PaintSourceQAScenarioResu
   const strokeHarness = createQAHarness()
   try {
     // Same brush profile, only the mapping differs. Each harness
-    // paints two non-overlapping strokes in the same band; we then
-    // ask: does the texture alpha at any single doc pixel agree
-    // BETWEEN the two strokes?
+    // paints two overlapping strokes that share a doc band. Document
+    // mapping is canvas-fixed, so the same doc pixel reads the same
+    // texture cell from both strokes. Per-stroke mapping is
+    // stroke-local — each stroke carries its own continuous
+    // stroke-axis pattern, so the two strokes' U origins disagree
+    // and the resulting alpha bytes differ from the canvas-fixed
+    // doc-mapped equivalent.
     const docBrush = buildTextureBrush('weave', 'document', 1)
     const strokeBrush = buildTextureBrush('weave', 'per-stroke', 1)
     docHarness.engine.registerBrush(docBrush)
@@ -766,5 +770,210 @@ export const scenario_texturePerStrokeDivergence = (): PaintSourceQAScenarioResu
   } finally {
     docHarness.dispose()
     strokeHarness.dispose()
+  }
+}
+
+const META_PER_STROKE_DIRECTION: PaintSourceQAScenarioMeta = {
+  id: 'texture-per-stroke-direction',
+  name: 'Per-stroke mapping: follows stroke direction',
+  category: 'texture-library',
+  description: 'Two per-stroke-mapped strokes traversing the same doc range in opposite directions paint different alpha bytes — per-stroke U follows the stamp tangent, so reversing the path reverses the pattern. Document mapping in the same setup paints byte-identical bytes (canvas-fixed).',
+}
+
+export const scenario_texturePerStrokeDirection = (): PaintSourceQAScenarioResult => {
+  const startedAt = performance.now()
+  const ab = createAssertionBuilder()
+  const fwdStroke = createQAHarness()
+  const revStroke = createQAHarness()
+  const fwdDoc = createQAHarness()
+  const revDoc = createQAHarness()
+  try {
+    const strokeBrush = buildTextureBrush('hatch', 'per-stroke', 1)
+    const docBrush = buildTextureBrush('hatch', 'document', 1)
+    fwdStroke.engine.registerBrush(strokeBrush)
+    revStroke.engine.registerBrush(strokeBrush)
+    fwdDoc.engine.registerBrush(docBrush)
+    revDoc.engine.registerBrush(docBrush)
+
+    const driveLR = (h: ReturnType<typeof createQAHarness>, brush: BrushDefinition) => {
+      const r = h.engine.beginStroke({
+        brushId: brush.id, toolMode: 'draw', layerId: h.layerId,
+        paint: SOLID_RED, paintSamplingSpace: 'document',
+      }, beginEvent(60, 80, 0))
+      if (!r.ok) throw new Error(`begin: ${r.error.message}`)
+      const m = h.engine.appendInput(r.value.strokeId, moveEvent(horizontalMoves(60, 200, 80, 8)))
+      if (!m.ok) throw new Error(`append: ${m.error.message}`)
+      const f = h.engine.finalizeStroke(r.value.strokeId, endEvent(200, 80, 80))
+      if (!f.ok) throw new Error(`finalize: ${f.error.message}`)
+    }
+    const driveRL = (h: ReturnType<typeof createQAHarness>, brush: BrushDefinition) => {
+      const r = h.engine.beginStroke({
+        brushId: brush.id, toolMode: 'draw', layerId: h.layerId,
+        paint: SOLID_RED, paintSamplingSpace: 'document',
+      }, beginEvent(200, 80, 0))
+      if (!r.ok) throw new Error(`begin: ${r.error.message}`)
+      const m = h.engine.appendInput(r.value.strokeId, moveEvent(horizontalMoves(200, 60, 80, 8)))
+      if (!m.ok) throw new Error(`append: ${m.error.message}`)
+      const f = h.engine.finalizeStroke(r.value.strokeId, endEvent(60, 80, 80))
+      if (!f.ok) throw new Error(`finalize: ${f.error.message}`)
+    }
+    driveLR(fwdStroke, strokeBrush)
+    driveRL(revStroke, strokeBrush)
+    driveLR(fwdDoc, docBrush)
+    driveRL(revDoc, docBrush)
+
+    const yMin = 75, yMax = 85, xMin = 70, xMax = 190
+    const fwdStrokeBytes = collectAlphaBytes(fwdStroke, yMin, yMax, xMin, xMax)
+    const revStrokeBytes = collectAlphaBytes(revStroke, yMin, yMax, xMin, xMax)
+    const fwdDocBytes = collectAlphaBytes(fwdDoc, yMin, yMax, xMin, xMax)
+    const revDocBytes = collectAlphaBytes(revDoc, yMin, yMax, xMin, xMax)
+
+    const countDifferingPainted = (a: Uint8Array, b: Uint8Array): { compared: number; differing: number } => {
+      let compared = 0, differing = 0
+      for (let i = 0; i < a.length; i++) {
+        const av = a[i] ?? 0, bv = b[i] ?? 0
+        if (av === 0 && bv === 0) continue
+        compared++
+        if (av !== bv) differing++
+      }
+      return { compared, differing }
+    }
+
+    const strokeDelta = countDifferingPainted(fwdStrokeBytes, revStrokeBytes)
+    ab.expect(
+      'per-stroke: forward and reverse strokes paint different bytes',
+      strokeDelta.compared > 100 && strokeDelta.differing > strokeDelta.compared * 0.1,
+      `compared=${strokeDelta.compared}, differing=${strokeDelta.differing} — per-stroke must respond to stamp tangent`,
+    )
+
+    const docDelta = countDifferingPainted(fwdDocBytes, revDocBytes)
+    ab.expect(
+      'document: forward and reverse strokes paint identical bytes',
+      docDelta.compared > 100 && docDelta.differing === 0,
+      `document mapping must be direction-independent (compared=${docDelta.compared}, differing=${docDelta.differing})`,
+    )
+
+    return {
+      ...META_PER_STROKE_DIRECTION,
+      passed: ab.allPassed(),
+      assertions: ab.build(),
+      metrics: { changedPixelCount: strokeDelta.compared + docDelta.compared },
+      durationMs: performance.now() - startedAt,
+    }
+  } catch (e) {
+    return {
+      ...META_PER_STROKE_DIRECTION, passed: false,
+      assertions: [
+        { name: 'scenario completed without throwing', passed: false, message: (e as Error).message },
+      ],
+      durationMs: performance.now() - startedAt,
+      errorMessage: (e as Error).message,
+    }
+  } finally {
+    fwdStroke.dispose()
+    revStroke.dispose()
+    fwdDoc.dispose()
+    revDoc.dispose()
+  }
+}
+
+const META_PER_STAMP_REPEAT: PaintSourceQAScenarioMeta = {
+  id: 'texture-per-stamp-repeat',
+  name: 'Per-stamp mapping: re-anchors per dab',
+  category: 'texture-library',
+  description: 'Per-stamp mapping repeats the dab-local pattern across stamps. A widely-spaced sponge brush shows visibly distinct dab cells (each stamp carries its own copy of the pattern). Per-stamp differs from document for the same stroke.',
+}
+
+export const scenario_texturePerStampRepeat = (): PaintSourceQAScenarioResult => {
+  const startedAt = performance.now()
+  const ab = createAssertionBuilder()
+  const stampHarness = createQAHarness()
+  const docHarness = createQAHarness()
+  try {
+    // Sponge with a long spacing so each dab leaves a recognisable
+    // local cell. Use the same brush definition under per-stamp and
+    // document mappings; only the mapping differs.
+    const buildSpongeBrush = (mapping: BrushTextureMapping): BrushDefinition => ({
+      id: `qa-tex-perstamp-sponge-${mapping}`,
+      name: `QA sponge ${mapping}`,
+      stamp: { size: 18, opacity: 1 },
+      // Larger spacing makes the dab structure visible — per-stamp
+      // re-anchoring is most legible when stamps don't overlap
+      // heavily.
+      path: { spacing: { base: 1.4, minDistance: 0 }, smoothing: { mode: 'none' } },
+      shape: { kind: 'circle', hardness: 0.7 },
+      texture: { kind: 'sponge', mapping, scale: 1 },
+    })
+    const stampBrush = buildSpongeBrush('per-stamp')
+    const docBrush = buildSpongeBrush('document')
+    stampHarness.engine.registerBrush(stampBrush)
+    docHarness.engine.registerBrush(docBrush)
+
+    const drive = (h: ReturnType<typeof createQAHarness>, brush: BrushDefinition) => {
+      const r = h.engine.beginStroke({
+        brushId: brush.id, toolMode: 'draw', layerId: h.layerId,
+        paint: SOLID_RED, paintSamplingSpace: 'document',
+      }, beginEvent(60, 80, 0))
+      if (!r.ok) throw new Error(`begin: ${r.error.message}`)
+      const m = h.engine.appendInput(r.value.strokeId, moveEvent(horizontalMoves(60, 220, 80, 12)))
+      if (!m.ok) throw new Error(`append: ${m.error.message}`)
+      const f = h.engine.finalizeStroke(r.value.strokeId, endEvent(220, 80, 80))
+      if (!f.ok) throw new Error(`finalize: ${f.error.message}`)
+    }
+    drive(stampHarness, stampBrush)
+    drive(docHarness, docBrush)
+
+    const yMin = 70, yMax = 90, xMin = 65, xMax = 215
+    const stampBytes = collectAlphaBytes(stampHarness, yMin, yMax, xMin, xMax)
+    const docBytes = collectAlphaBytes(docHarness, yMin, yMax, xMin, xMax)
+
+    let stampPainted = 0, stampHoles = 0, compared = 0, differing = 0
+    for (let i = 0; i < stampBytes.length; i++) {
+      const sv = stampBytes[i] ?? 0
+      const dv = docBytes[i] ?? 0
+      if (sv > 0) stampPainted++
+      else stampHoles++
+      if (sv === 0 && dv === 0) continue
+      compared++
+      if (sv !== dv) differing++
+    }
+    ab.expect(
+      'per-stamp: paints visible pixels',
+      stampPainted > 100,
+      `painted=${stampPainted}`,
+    )
+    ab.expect(
+      'per-stamp: leaves visible holes (texture variation)',
+      stampHoles > 100,
+      `holes=${stampHoles}`,
+    )
+    ab.expect(
+      'per-stamp differs from document for the same stroke',
+      compared > 100 && differing > compared * 0.1,
+      `compared=${compared}, differing=${differing}`,
+    )
+
+    return {
+      ...META_PER_STAMP_REPEAT,
+      passed: ab.allPassed(),
+      assertions: ab.build(),
+      metrics: { changedPixelCount: stampPainted },
+      thumbnail: buildLayerThumbnail(
+        stampHarness.renderer, stampHarness.layerId, stampHarness.docWidth, stampHarness.docHeight, stampHarness.tileSize,
+      ),
+      durationMs: performance.now() - startedAt,
+    }
+  } catch (e) {
+    return {
+      ...META_PER_STAMP_REPEAT, passed: false,
+      assertions: [
+        { name: 'scenario completed without throwing', passed: false, message: (e as Error).message },
+      ],
+      durationMs: performance.now() - startedAt,
+      errorMessage: (e as Error).message,
+    }
+  } finally {
+    stampHarness.dispose()
+    docHarness.dispose()
   }
 }

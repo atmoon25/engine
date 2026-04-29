@@ -229,7 +229,7 @@ export const resolveBrushCoverage = (
       return err('unsupported_feature',
         `PaintSource strokes do not support brush.texture.mapping ` +
         `'${brush.texture.mapping}' yet. Use 'document', 'per-stroke', ` +
-        `or 'per-stamp' (or drop the texture).`)
+        `or 'per-stamp'.`)
     }
     let alpha: BrushCoverageAlphaSource | null = null
     if (brush.texture.kind === 'custom') {
