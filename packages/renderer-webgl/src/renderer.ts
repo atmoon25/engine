@@ -78,6 +78,7 @@ const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilitie
     gpuRenderer?: string;
     maxTextureSize?: number;
     supportsConstrainedWetStrokes?: boolean;
+    supportsTexturedWetSplatDeposit?: boolean;
   } = {}
   try {
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE)
@@ -98,6 +99,13 @@ const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilitie
   // have no source to spread across the boundary. The engine is safe
   // to begin a constrained watercolor stroke against this renderer.
   caps.supportsConstrainedWetStrokes = true
+  // Phase 2: the wet-deposit fragment shader honours brush coverage
+  // alpha (custom tip silhouette + procedural / custom RGBA texture)
+  // as a per-pixel mass modulation across the splat footprint, with
+  // the same mapping math the masked-source CPU rasterizer uses.
+  // The engine is safe to begin a textured / custom-tip watercolor
+  // stroke against this renderer.
+  caps.supportsTexturedWetSplatDeposit = true
   return caps
 }
 
@@ -546,6 +554,39 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       const layerEntry = layers?.get(layerId)
       const substrate = params.rewetting > 0.001 && layerEntry ? layerEntry.texture : null
 
+      // Phase 2 brush coverage. Procedural texture kinds need no
+      // asset; custom shape / texture kinds require a registered
+      // asset and the engine resolves both at lock time, so anything
+      // that reaches here has either been validated or fall-through
+      // analytic (built-in shape + 'none' texture).
+      const brushTex = activeConfig?.brush.texture
+      const brushTexAssetRef = brushTex?.assetRef
+      const brushTextureAsset = brushTexAssetRef && brushTextures
+        ? brushTextures.get(brushTexAssetRef)
+        : null
+      const shapeKind = activeConfig?.brush.shape.kind
+      const shapeAssetRef = activeConfig?.brush.shape.assetRef
+      const shapeAsset = shapeKind === 'custom' && shapeAssetRef && brushTextures
+        ? brushTextures.get(shapeAssetRef)
+        : null
+      const brushCoverage = (brushTex && brushTex.kind !== 'none') || shapeKind === 'custom'
+        ? {
+            ...(shapeKind !== undefined ? {
+              shape: { kind: shapeKind, asset: shapeAsset ?? null },
+            } : {}),
+            ...(brushTex && brushTex.kind !== 'none' ? {
+              texture: {
+                kind: brushTex.kind,
+                mapping: brushTex.mapping,
+                scale: brushTex.scale ?? 1,
+                rotation: brushTex.rotation ?? 0,
+                opacity: 1,
+                asset: brushTextureAsset ?? null,
+              },
+            } : {}),
+          }
+        : null
+
       entry.pigmentAFbo.bind()
       gl.viewport(0, 0, entry.size.width, entry.size.height)
       wetDeposit.draw(splats, {
@@ -567,6 +608,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         // zero outside, which keeps diffusion + capillary from
         // spreading across the boundary in subsequent ticks.
         mask: activeMaskTexture,
+        brushCoverage,
       })
       // Seed wetMap from the mass DELTA (pigmentA - pigmentB snapshot)
       // so only texels this batch actually painted receive the current

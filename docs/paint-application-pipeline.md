@@ -350,11 +350,42 @@ finalPreviewPixel = sampledColor × coverage
 
 ## 4a. Watercolor as a Material
 
-> **Phase 1 of making watercolor first-class.** This section
-> documents the contract that landed when watercolor began consuming
-> PaintSource as the initial pigment deposit. Brush texture and
-> paper / document texture phases are explicitly deferred — see
-> *Phase 2 / Phase 3* below.
+> **Phase 1 + Phase 2 of making watercolor first-class.** This
+> section documents the contract that landed when watercolor began
+> consuming PaintSource as the initial pigment deposit (Phase 1) and
+> when brush texture / custom-tip began modulating wet deposit mass
+> (Phase 2). Paper / document texture absorbency stays explicitly
+> deferred — see *Phase 3* below.
+
+**Phase 2 in one sentence.** Watercolor lets brush texture / custom-
+tip modulate deposition. PaintSource defines the initial pigment
+color. Brush texture / custom-tip defines deposit coverage / mass.
+Watercolor material defines bleed / diffusion / mixing / drying
+behavior.
+
+**Phase 2 support matrix:**
+
+| Feature                                | Watercolor Phase 2 support |
+| -------------------------------------- | -------------------------- |
+| solid PaintSource                      | yes                         |
+| document PaintSource sampling          | yes                         |
+| stroke PaintSource sampling            | yes                         |
+| stamp PaintSource sampling             | no — gated on Phase 2B / Phase 3 (per-pixel K inside the wet deposit shader). Rejection now spells the limitation out instead of pointing at Phase 2. |
+| procedural brush texture (`grain` / `chalk` / `weave` / `canvas` / `dots` / …) | yes — per-pixel mass modulation across the splat footprint |
+| custom RGBA tip mask (`shape.kind === 'custom'`) | yes — alpha sampled into stamp-local UV |
+| custom RGBA texture asset (`texture.kind === 'custom'`) | yes — alpha sampled with the texture's mapping |
+| rolling texture mapping                | no — the renderer's rolling sampler is bound to classic stamps and would diverge from the wet deposit's UV space |
+| paper / document absorbency texture    | no — Phase 3                |
+
+Phase 3 will let paper / document texture affect absorbency / spread.
+Phase 2 only affects deposit coverage / mass.
+
+The renderer advertises Phase 2 support via
+`RendererCapabilities.supportsTexturedWetSplatDeposit`. The engine
+refuses to begin a watercolor stroke that uses a texture / custom-tip
+when this is not advertised — silently dropping the texture would
+downgrade a watercolor brush into a flat soft-circle without the host
+being able to see or veto it.
 
 Watercolor is a material behavior, not a PaintSource.
 
@@ -430,7 +461,7 @@ each `StampCommand` into a `WetSplatCommand` and:
 | -------------------- | ------------------ | ---------------------------------------------------------------------------- |
 | `document`           | ✓                  | Sample the resolved paint at the stamp's document-space position.             |
 | `stroke`             | ✓                  | Sample at `(cumulativeStrokeDistance, 0)` so the pattern walks along the path. |
-| `stamp`              | ✗ (rejects)        | Each wet splat deposits a single K per footprint; stamp-local sampling would always read at `(0,0)` and collapse to a constant K — Phase 2 (brush texture deposition) will support per-pixel variation across the footprint. |
+| `stamp`              | ✗ (rejects)        | Phase 2 lets brush texture / custom-tip modulate deposit mass per pixel across the footprint, but the renderer's wet-deposit shader still samples PaintSource at one K per stamp. Stamp-local PaintSource pigment sampling — per-pixel K, two-tone / rainbow / edge-highlight inside one footprint — needs per-pixel K in the shader and is gated on Phase 2B / Phase 3. |
 
 Solid PaintSource accepts every sampling space (the result is
 spatially constant — sampling space is moot).
@@ -505,13 +536,52 @@ engine.beginStroke({
 }, beginEvent)
 ```
 
-### What Phase 1 explicitly does NOT change
+### Phase 2 — brush texture / custom-tip deposit
 
-* **Brush texture does not yet modulate watercolor deposit.**
-  Coverage shape (custom tips, brush textures) feeds the wet pipeline
-  unchanged — the per-stamp deposit shape comes from the brush's
-  analytic shape and softness, not from a brush-texture mask.
-  Per-pixel pigment variation across a stamp footprint is Phase 2.
+Phase 2 lets the brush's coverage shape modulate watercolor deposit
+mass per pixel inside each splat footprint. Procedural textures
+(`grain`, `paper-grain`, `chalk`, `crayon`, `weave`, `canvas`,
+`dots`, `speckle`, `sponge`, `hatch`, `crosshatch`) and custom RGBA
+tip / texture assets are honored by the renderer's wet-deposit
+shader using the same mapping math the masked-source CPU rasterizer
+applies for paint_raster strokes — so a brush feels the same on a
+watercolor layer as on a paint_raster layer.
+
+Coverage-only contract: brush texture / custom tip affects deposit
+**mass**, not RGB. PaintSource is still the canonical color model.
+
+The effective per-pixel deposit mass is, conceptually:
+
+```
+mass = stampOpacity
+     × analyticFalloff (hardness)
+     × paperHeight (paper grain)
+     × brushShapeAlpha (custom tip silhouette, if any)
+     × brushTextureAlpha (procedural / custom texture, if any)
+     × PaintSourceAlpha
+     × flow
+     × pigmentLoad
+     × depositRate
+     × maskAmount (raster constraint, if any)
+```
+
+`brushShapeAlpha` and `brushTextureAlpha` are gated on
+`RendererCapabilities.supportsTexturedWetSplatDeposit`. Mappings
+`'document'`, `'per-stroke'`, and `'per-stamp'` are accepted;
+`'rolling'` rejects at lock time, same as the masked-source PaintSource
+path. Each `WetSplatCommand` now carries a `cumulativeStrokeDistance`
+and unit `tangent` so `'per-stroke'` UVs flow continuously along the
+path even across `appendInput` batches.
+
+### What Phase 2 explicitly does NOT change
+
+* **Per-pixel pigment K across a stamp footprint is still gated on
+  Phase 2B / Phase 3.** The wet-deposit shader samples PaintSource at
+  one K per stamp; per-footprint variation in pigment color (two-tone
+  / rainbow / edge-highlight) requires per-pixel K and stays the
+  reason `paintSamplingSpace: 'stamp'` rejects for non-solid
+  PaintSource. The rejection message has been updated to spell that
+  out instead of pointing at Phase 2.
 * **Paper / document texture does not yet drive absorbency or
   spread.** Existing `paperGrainStrength` / `paperTooth` knobs are
   unchanged; they don't read from a host-supplied paper asset yet.
@@ -522,13 +592,10 @@ engine.beginStroke({
 
 ### Roadmap
 
-* **Phase 2** — brush texture deposition: per-pixel coverage
-  variation inside each stamp footprint feeds the wet deposit
-  (per-pixel K, not just per-stamp). Unlocks `paintSamplingSpace:
-  'stamp'` for watercolor.
 * **Phase 3** — paper / document texture absorbency: a host-supplied
   paper asset drives wet flow geometry and absorbency at deposit
-  time.
+  time. Unlocks `paintSamplingSpace: 'stamp'` for non-solid watercolor
+  PaintSource (or a dedicated Phase 2B if per-pixel K lands sooner).
 * **Phase 4** — watercolor polish: bleed / edge bloom / granulation
   / drying refinements that build on Phases 1–3.
 

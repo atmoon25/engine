@@ -34,6 +34,18 @@ export type MockRendererOptions = {
    * watercolor strokes against a default mock.
    */
   readonly supportsConstrainedWetStrokes?: boolean
+  /**
+   * When true, the mock advertises `supportsTexturedWetSplatDeposit`
+   * via {@link DrawingRenderer.getCapabilities} — needed for engine
+   * tests that exercise watercolor strokes with brush texture or
+   * custom-tip coverage. Without this flag the engine refuses
+   * textured / custom-tip watercolor strokes at `beginStroke` so
+   * the host can't accidentally ship a watercolor brush whose
+   * texture quietly disappears on a renderer that doesn't honour it.
+   * Defaults to false so the existing test that asserts the engine
+   * rejects textured wet deposit against a default mock keeps working.
+   */
+  readonly supportsTexturedWetSplatDeposit?: boolean
 }
 
 export type MockWetSplatLog = {
@@ -70,6 +82,9 @@ export class MockRenderer implements DrawingRenderer {
     return {
       ...(this.options.supportsConstrainedWetStrokes !== undefined
         ? { supportsConstrainedWetStrokes: this.options.supportsConstrainedWetStrokes }
+        : {}),
+      ...(this.options.supportsTexturedWetSplatDeposit !== undefined
+        ? { supportsTexturedWetSplatDeposit: this.options.supportsTexturedWetSplatDeposit }
         : {}),
     }
   }
@@ -215,6 +230,8 @@ export class MockRenderer implements DrawingRenderer {
         pigmentLoad: s.pigmentLoad,
         kmColor: { ...s.kmColor },
         texStrokeSeed: s.texStrokeSeed,
+        cumulativeStrokeDistance: s.cumulativeStrokeDistance,
+        tangent: { ...s.tangent },
       })),
       params,
     })

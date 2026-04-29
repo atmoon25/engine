@@ -141,6 +141,21 @@ export type ResolvedWatercolorParams = Required<WatercolorParams> & {
  * A single wet deposit — the watercolor analogue of a `StampCommand`. Issued
  * by the engine stroke pipeline when the target layer's family is `watercolor`
  * and consumed by the renderer's `depositWetSplat` entry point.
+ *
+ * Brush coverage shape (`brush.texture.kind`, `brush.shape.kind === 'custom'`)
+ * is NOT carried per splat — it's stroke-scope and lives on the
+ * `LockedStrokeConfig` the renderer already received via
+ * `beginActiveStroke`. The Phase 2 wet-deposit shader multiplies brush
+ * coverage alpha into mass per pixel across the footprint by reading
+ * those stroke-scope assets (procedural samplers + registered custom
+ * tip / texture). PaintSource still owns RGB; this affects deposit
+ * mass only.
+ *
+ * `cumulativeStrokeDistance` and `tangent` mirror what the masked-
+ * source CPU rasterizer carries on `StrokeStampMetadata`, so the
+ * renderer's per-stroke and per-stamp texture mappings see the same
+ * UV phase the masked-source path produces — preview / final / wet
+ * stay coherent under any brush texture mapping the resolver accepts.
  */
 export type WetSplatCommand = {
   readonly position: DocumentPoint
@@ -156,6 +171,22 @@ export type WetSplatCommand = {
   /** K-M linear-light pigment channels (R,G,B) and alpha (coverage). */
   readonly kmColor: { readonly r: number; readonly g: number; readonly b: number; readonly a: number }
   readonly texStrokeSeed: number
+  /**
+   * Cumulative path length (document pixels) walked from the stroke's
+   * first stamp up to and including this one. Used by the wet-deposit
+   * shader's `'per-stroke'` brush-texture mapping to drive a stroke-
+   * local UV that flows continuously along the path. Resets to 0 each
+   * `beginActiveStroke` so separate strokes carry independent U origins.
+   */
+  readonly cumulativeStrokeDistance: number
+  /**
+   * Unit tangent at this stamp — the direction the stroke is moving.
+   * The `'per-stroke'` texture mapping projects (pixel - stamp.position)
+   * onto this tangent for U, perpendicular for V, so reversing stroke
+   * direction reverses the pattern. Falls back to (1, 0) for the very
+   * first stamp of a stroke (no previous reference to derive a tangent).
+   */
+  readonly tangent: { readonly dx: number; readonly dy: number }
 }
 
 /**

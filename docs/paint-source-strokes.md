@@ -706,18 +706,39 @@ and never enter the masked-source CPU path. Every resolved
 PaintSource kind — solid, linear / radial / rainbow gradient,
 procedural / image pattern — feeds the wet pipeline as the initial
 pigment deposit; per-stamp K is back-solved from the sampled color
-via single-constant Kubelka–Munk when the paint is non-solid. The
-only watercolor-specific rejections are:
+via single-constant Kubelka–Munk when the paint is non-solid.
+
+Phase 2 also lets brush texture / custom-tip modulate the wet
+deposit. The watercolor pipeline now resolves
+`brush.shape.assetRef` / `brush.texture.assetRef` at lock time
+(same `ResolvedBrushCoverage` bundle the masked-source path sees)
+and the wet-deposit shader multiplies that coverage alpha into mass
+per pixel across the footprint. Coverage-only contract: the brush
+only changes deposit mass, never RGB. The watercolor-specific
+rejections are:
 
 * `paintSamplingSpace: 'stamp'` with non-solid paint
-  (`unsupported_feature`) — each wet splat deposits a single K per
-  footprint; per-pixel variation across the footprint is gated on
-  Phase 2 (brush texture deposition).
+  (`unsupported_feature`) — Phase 2 brush-texture deposition is
+  supported, but stamp-local PaintSource pigment sampling still
+  needs per-pixel K inside the wet deposit shader (Phase 2B / Phase
+  3).
 * watercolor brush + non-solid paint on a layer that is **not** a
   watercolor `material_raster` (`unsupported_feature`) — without
   the wet pipeline the non-solid PaintSource would silently
   collapse to a single-color stamp, which the engine refuses to
   do.
+* watercolor brush with a coverage-affecting feature (procedural
+  texture, custom tip, custom RGBA texture) when the renderer does
+  not advertise `supportsTexturedWetSplatDeposit`
+  (`unsupported_feature`) — silently dropping the texture would
+  downgrade a watercolor brush into a flat soft-circle without the
+  host being able to see or veto it.
+* watercolor brush + `texture.mapping === 'rolling'`
+  (`unsupported_feature`) — same icebox as the masked-source path.
+* watercolor brush + `shape.kind === 'custom'` with a missing /
+  non-CPU-decodable asset — same rejection rules as the masked-
+  source path (`invalid_argument` for missing `assetRef`,
+  `missing_target` for unregistered or unfulfilled assets).
 
 See *Watercolor as a Material* in
 [`paint-application-pipeline.md`](./paint-application-pipeline.md)
@@ -768,7 +789,10 @@ without affecting the registry.
 | `paintSamplingSpace` + `toolMode: 'erase'` | `invalid_argument`  |
 | Non-solid `paint` + watercolor brush + non-watercolor layer  | `unsupported_feature` |
 | Non-solid `paint` + watercolor brush + watercolor layer      | accepted (per-stamp K from sampled color) |
-| Non-solid `paint` + watercolor brush + `paintSamplingSpace: 'stamp'` | `unsupported_feature` (Phase 2) |
+| Non-solid `paint` + watercolor brush + `paintSamplingSpace: 'stamp'` | `unsupported_feature` (per-pixel K is Phase 2B / Phase 3) |
+| Watercolor brush + procedural / custom texture or custom tip + `supportsTexturedWetSplatDeposit: false` | `unsupported_feature` |
+| Watercolor brush + procedural / custom texture or custom tip + `supportsTexturedWetSplatDeposit: true` | accepted (deposit mass modulated per pixel across the footprint) |
+| Watercolor brush + `texture.mapping === 'rolling'` | `unsupported_feature` |
 | Non-solid `paint` + custom shape (no `assetRef`)   | `invalid_argument`    |
 | Non-solid `paint` + custom shape (asset missing)   | `missing_target`      |
 | Non-solid `paint` + custom shape (image-bitmap)    | `unsupported_feature` |

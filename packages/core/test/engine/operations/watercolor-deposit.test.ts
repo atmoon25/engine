@@ -216,3 +216,87 @@ describe('stampsToWetSplats — non-solid PaintSource (per-stamp K)', () => {
     expect(state.cumulativeDistance).toBeCloseTo(60, 5)
   })
 })
+
+describe('stampsToWetSplats — Phase 2 stamp path metadata', () => {
+  it('emits cumulativeStrokeDistance and tangent on every splat', () => {
+    const stamps = [
+      makeStamp(10, 10),
+      makeStamp(30, 10),
+      makeStamp(30, 40),
+    ]
+    const splats = stampsToWetSplats({
+      stamps,
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+    })
+    expect(splats).toHaveLength(3)
+    // First stamp falls back to (1, 0) tangent and zero distance —
+    // there's no previous stamp to derive a tangent from.
+    expect(splats[0]!.cumulativeStrokeDistance).toBeCloseTo(0, 5)
+    expect(splats[0]!.tangent.dx).toBeCloseTo(1, 5)
+    expect(splats[0]!.tangent.dy).toBeCloseTo(0, 5)
+    // Second stamp moved 20px along +x — tangent is (1, 0), distance 20.
+    expect(splats[1]!.cumulativeStrokeDistance).toBeCloseTo(20, 5)
+    expect(splats[1]!.tangent.dx).toBeCloseTo(1, 5)
+    expect(splats[1]!.tangent.dy).toBeCloseTo(0, 5)
+    // Third stamp turned 90° to +y, walked 30px more — tangent (0, 1),
+    // distance 50.
+    expect(splats[2]!.cumulativeStrokeDistance).toBeCloseTo(50, 5)
+    expect(splats[2]!.tangent.dx).toBeCloseTo(0, 5)
+    expect(splats[2]!.tangent.dy).toBeCloseTo(1, 5)
+  })
+
+  it('cumulativeStrokeDistance carries across batches via stampPathState', () => {
+    const state = { prevPosition: null, cumulativeDistance: 0 }
+    const splatsA = stampsToWetSplats({
+      stamps: [makeStamp(0, 0), makeStamp(40, 0)],
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      stampPathState: state,
+    })
+    expect(splatsA[1]!.cumulativeStrokeDistance).toBeCloseTo(40, 5)
+    expect(state.cumulativeDistance).toBeCloseTo(40, 5)
+    // Batch 2 — distance keeps advancing; tangent matches the segment
+    // from the prior batch's last stamp.
+    const splatsB = stampsToWetSplats({
+      stamps: [makeStamp(40, 30)],
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      stampPathState: state,
+    })
+    expect(splatsB[0]!.cumulativeStrokeDistance).toBeCloseTo(70, 5)
+    expect(splatsB[0]!.tangent.dx).toBeCloseTo(0, 5)
+    expect(splatsB[0]!.tangent.dy).toBeCloseTo(1, 5)
+    expect(state.cumulativeDistance).toBeCloseTo(70, 5)
+  })
+
+  it('non-solid PaintSource still emits stamp path metadata for brush-texture mapping', () => {
+    // Phase 2: every wet splat carries cumulativeStrokeDistance and
+    // tangent regardless of paint kind, so the renderer's brush-
+    // texture 'per-stroke' UV math has the data it needs even when
+    // PaintSource sampling is also active.
+    const paintInput: PaintSource = {
+      kind: 'rainbow-gradient',
+      from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+      alpha: 1,
+    }
+    const r = resolvePaintSource(paintInput)
+    if (!r.ok) throw new Error('resolve failed')
+    const stamps = [makeStamp(0, 0), makeStamp(50, 0)]
+    const splats = stampsToWetSplats({
+      stamps,
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      paintSourceState: {
+        paint: r.value,
+        samplingSpace: 'stroke',
+        prevPosition: null,
+        cumulativeDistance: 0,
+      },
+    })
+    expect(splats[0]!.cumulativeStrokeDistance).toBeCloseTo(0, 5)
+    expect(splats[1]!.cumulativeStrokeDistance).toBeCloseTo(50, 5)
+    expect(splats[1]!.tangent.dx).toBeCloseTo(1, 5)
+    expect(splats[1]!.tangent.dy).toBeCloseTo(0, 5)
+  })
+})

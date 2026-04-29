@@ -41,6 +41,28 @@ export type RendererCapabilities = {
    * outside the mask).
    */
   readonly supportsConstrainedWetStrokes?: boolean
+  /**
+   * Whether the renderer's wet-deposit pass honours brush
+   * texture / custom-tip alpha as a per-pixel mass modulation across
+   * each splat footprint. Phase 2 watercolor: when true, a watercolor
+   * stroke that carries `brush.texture.kind !== 'none'` or
+   * `brush.shape.kind === 'custom'` lands with the brush's coverage
+   * shape baked into the deposit mass — dry-grain breakup, custom
+   * tip silhouettes, paper / canvas tooth — instead of a flat
+   * soft-circle. The engine refuses to begin a watercolor stroke
+   * with brush texture / custom-tip features when this flag is not
+   * advertised, because silently dropping the texture would
+   * downgrade the visible result without the host being able to
+   * see or veto it.
+   *
+   * Coverage-only contract: this flag governs deposit MASS
+   * modulation, not pigment color. PaintSource still owns RGB; the
+   * brush texture / custom tip just decides how much of that pigment
+   * lands at each pixel inside the footprint. Per-pixel PaintSource
+   * sampling across the footprint (Phase 2B / Phase 3) is gated on
+   * a separate capability and is not implied by this flag.
+   */
+  readonly supportsTexturedWetSplatDeposit?: boolean
 }
 
 export type RendererMemoryStats = {

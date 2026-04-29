@@ -1,5 +1,5 @@
 /**
- * Watercolor brush × PaintSource — Phase 1 integration tests.
+ * Watercolor brush × PaintSource — Phase 1 + Phase 2 integration tests.
  *
  * Covers:
  *  - Solid PaintSource still feeds the wet pipeline (regression).
@@ -13,6 +13,10 @@
  *    succeeds and deposits splats (the renderer is responsible for
  *    masking pigment mass; the engine's role is to emit the splats).
  *  - Cancel cleans up wet state.
+ *  - Phase 2: brush texture / custom-tip watercolor strokes accept on
+ *    a renderer that advertises supportsTexturedWetSplatDeposit;
+ *    reject otherwise. Constrained textured watercolor still works.
+ *    Stamp path metadata reaches the renderer.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -34,10 +38,25 @@ const WATERCOLOR_BRUSH: BrushDefinition = {
   material: { family: 'watercolor', params: { pigmentKS: 'custom-rgb' } },
 }
 
-const setup = (opts?: { supportsConstrainedWetStrokes?: boolean }) => {
+type SetupOpts = {
+  readonly supportsConstrainedWetStrokes?: boolean
+  readonly supportsTexturedWetSplatDeposit?: boolean
+  /**
+   * When true, the setup also advertises the textured wet-deposit
+   * capability — the default for tests that exercise brush texture
+   * / custom-tip behaviour. Defaults to true on the simple `setup()`
+   * since most callers want tessellation to succeed; set false to
+   * explicitly exercise the rejection path.
+   */
+}
+
+const setup = (opts?: SetupOpts) => {
   const renderer = new MockRenderer({
     ...(opts?.supportsConstrainedWetStrokes !== undefined
       ? { supportsConstrainedWetStrokes: opts.supportsConstrainedWetStrokes }
+      : {}),
+    ...(opts?.supportsTexturedWetSplatDeposit !== undefined
+      ? { supportsTexturedWetSplatDeposit: opts.supportsTexturedWetSplatDeposit }
       : {}),
   })
   const wetSim = createWetSimulationModule()
@@ -53,6 +72,52 @@ const setup = (opts?: { supportsConstrainedWetStrokes?: boolean }) => {
   })
   if (!lr.ok) throw new Error('addLayer failed')
   return { engine, renderer, wetSim, layerId: lr.value.layerId }
+}
+
+const grainTexturedBrush = (id = 'wc-grain'): BrushDefinition => ({
+  id, name: 'Watercolor Grain Test',
+  stamp: { size: 8, opacity: 1 },
+  path: { spacing: { base: 0.4, minDistance: 0 }, smoothing: { mode: 'none' } },
+  shape: { kind: 'circle' },
+  texture: { kind: 'grain', mapping: 'per-stamp', scale: 1 },
+  material: { family: 'watercolor', params: { pigmentKS: 'custom-rgb' } },
+})
+
+const customTipBrush = (id: string, assetRef: string): BrushDefinition => ({
+  id, name: 'Watercolor Custom Tip',
+  stamp: { size: 12, opacity: 1 },
+  path: { spacing: { base: 0.5, minDistance: 0 }, smoothing: { mode: 'none' } },
+  shape: { kind: 'custom', assetRef },
+  material: { family: 'watercolor', params: { pigmentKS: 'custom-rgb' } },
+})
+
+const customTextureBrush = (id: string, assetRef: string): BrushDefinition => ({
+  id, name: 'Watercolor Custom Texture',
+  stamp: { size: 8, opacity: 1 },
+  path: { spacing: { base: 0.4, minDistance: 0 }, smoothing: { mode: 'none' } },
+  shape: { kind: 'circle' },
+  texture: { kind: 'custom', assetRef, mapping: 'per-stamp', scale: 1 },
+  material: { family: 'watercolor', params: { pigmentKS: 'custom-rgb' } },
+})
+
+const rollingTextureBrush: BrushDefinition = {
+  id: 'wc-rolling', name: 'Rolling Watercolor',
+  stamp: { size: 8, opacity: 1 },
+  path: { spacing: { base: 0.4, minDistance: 0 }, smoothing: { mode: 'none' } },
+  shape: { kind: 'circle' },
+  texture: { kind: 'grain', mapping: 'rolling', scale: 1 },
+  material: { family: 'watercolor', params: { pigmentKS: 'custom-rgb' } },
+}
+
+const makeRgbaAsset = (size = 4): { kind: 'rgba'; width: number; height: number; pixels: Uint8Array } => {
+  const pixels = new Uint8Array(size * size * 4)
+  for (let i = 0; i < size * size; i++) {
+    pixels[i * 4] = 255
+    pixels[i * 4 + 1] = 255
+    pixels[i * 4 + 2] = 255
+    pixels[i * 4 + 3] = 200 + (i % 56)
+  }
+  return { kind: 'rgba', width: size, height: size, pixels }
 }
 
 const drawShortStroke = (
@@ -326,6 +391,305 @@ describe('watercolor brush × PaintSource × constraint', () => {
     // pigment mass), and the engine's contract is fulfilled by
     // simply forwarding the splats.
     expect(renderer.getWetSplatLog().length).toBeGreaterThan(0)
+  })
+})
+
+describe('watercolor brush × brush texture — Phase 2', () => {
+  it('accepts watercolor + procedural grain texture when renderer advertises support', () => {
+    const renderer = new MockRenderer({
+      supportsTexturedWetSplatDeposit: true,
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    engine.registerBrush(grainTexturedBrush())
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: 'wc-grain', toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0.2, g: 0.3, b: 0.6, a: 1 } },
+    }, beginEvent(10, 32, 0))
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    expect(engine.appendInput(begin.value.strokeId,
+      moveEvent([{ x: 30, y: 32, t: 5 }, { x: 50, y: 32, t: 10 }])).ok).toBe(true)
+    expect(engine.finalizeStroke(begin.value.strokeId, endEvent(50, 32, 15)).ok).toBe(true)
+    const splats = renderer.getWetSplatLog().flatMap(b => b.splats)
+    expect(splats.length).toBeGreaterThan(0)
+    // Stamp path metadata is on every splat. The first stamp falls
+    // back to (1, 0) tangent and zero distance; later stamps walk
+    // along +x so cumulativeStrokeDistance is monotonically
+    // non-decreasing and tangent.dx ≈ 1 once a segment has been
+    // traversed.
+    expect(splats[0]!.cumulativeStrokeDistance).toBeCloseTo(0, 5)
+    expect(splats[0]!.tangent.dx).toBeCloseTo(1, 5)
+    let prev = 0
+    for (const s of splats) {
+      expect(s.cumulativeStrokeDistance).toBeGreaterThanOrEqual(prev - 1e-6)
+      prev = s.cumulativeStrokeDistance
+    }
+    expect(splats[splats.length - 1]!.cumulativeStrokeDistance).toBeGreaterThan(0)
+  })
+
+  it('rejects watercolor + brush texture when renderer lacks textured wet deposit', () => {
+    const renderer = new MockRenderer({
+      // supportsTexturedWetSplatDeposit defaults to undefined → false.
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    engine.registerBrush(grainTexturedBrush())
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: 'wc-grain', toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } },
+    }, beginEvent(10, 32, 0))
+    expect(begin.ok).toBe(false)
+    if (begin.ok) return
+    expect(begin.error.code).toBe('unsupported_feature')
+    expect(begin.error.message).toMatch(/textured wet|supportsTexturedWetSplatDeposit/i)
+  })
+
+  it('rejects watercolor + custom-tip when renderer lacks textured wet deposit', () => {
+    const renderer = new MockRenderer({})
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    engine.registerBrushAsset({ ref: 'tip-asset', kind: 'shape', source: makeRgbaAsset() })
+    engine.registerBrush(customTipBrush('wc-tip', 'tip-asset'))
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: 'wc-tip', toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } },
+    }, beginEvent(10, 32, 0))
+    expect(begin.ok).toBe(false)
+    if (begin.ok) return
+    expect(begin.error.code).toBe('unsupported_feature')
+    expect(begin.error.message).toMatch(/custom-tip|textured wet/i)
+  })
+
+  it('rejects watercolor + rolling texture mapping at lock time', () => {
+    const renderer = new MockRenderer({
+      supportsTexturedWetSplatDeposit: true,
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    engine.registerBrush(rollingTextureBrush)
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: 'wc-rolling', toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } },
+    }, beginEvent(10, 32, 0))
+    expect(begin.ok).toBe(false)
+    if (begin.ok) return
+    expect(begin.error.code).toBe('unsupported_feature')
+    expect(begin.error.message).toMatch(/rolling/i)
+  })
+
+  it('rejects watercolor + custom shape with missing asset', () => {
+    const renderer = new MockRenderer({
+      supportsTexturedWetSplatDeposit: true,
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    engine.registerBrush(customTipBrush('wc-tip-missing', 'unregistered'))
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: 'wc-tip-missing', toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } },
+    }, beginEvent(10, 32, 0))
+    expect(begin.ok).toBe(false)
+    if (begin.ok) return
+    expect(begin.error.code).toBe('missing_target')
+  })
+
+  it('accepts registered custom RGBA tip + watercolor + non-solid PaintSource', () => {
+    const renderer = new MockRenderer({
+      supportsTexturedWetSplatDeposit: true,
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    engine.registerBrushAsset({ ref: 'tip-asset', kind: 'shape', source: makeRgbaAsset() })
+    engine.registerBrush(customTipBrush('wc-tip', 'tip-asset'))
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: 'wc-tip', toolMode: 'draw', layerId: lr.value.layerId,
+      paint: {
+        kind: 'linear-gradient',
+        from: { x: 0, y: 0 }, to: { x: SIZE, y: 0 },
+        stops: [
+          { offset: 0, color: { r: 0, g: 0, b: 1, a: 1 } },
+          { offset: 1, color: { r: 1, g: 0, b: 0, a: 1 } },
+        ],
+      },
+      paintSamplingSpace: 'document',
+    }, beginEvent(8, 32, 0))
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    expect(engine.appendInput(begin.value.strokeId,
+      moveEvent([{ x: 30, y: 32, t: 5 }, { x: 56, y: 32, t: 10 }])).ok).toBe(true)
+    expect(engine.finalizeStroke(begin.value.strokeId, endEvent(56, 32, 15)).ok).toBe(true)
+    const splats = renderer.getWetSplatLog().flatMap(b => b.splats)
+    expect(splats.length).toBeGreaterThan(0)
+    // Per-stamp K varies along the gradient — coverage shape didn't
+    // collapse the non-solid PaintSource to a single representative
+    // colour.
+    const rs = splats.map(s => s.kmColor.r)
+    const bs = splats.map(s => s.kmColor.b)
+    const range = Math.max(
+      Math.max(...rs) - Math.min(...rs),
+      Math.max(...bs) - Math.min(...bs),
+    )
+    expect(range).toBeGreaterThan(0.05)
+  })
+
+  it('accepts registered custom RGBA texture asset for watercolor', () => {
+    const renderer = new MockRenderer({
+      supportsTexturedWetSplatDeposit: true,
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    engine.registerBrushAsset({ ref: 'texture-asset', kind: 'texture', source: makeRgbaAsset(8) })
+    engine.registerBrush(customTextureBrush('wc-tex-custom', 'texture-asset'))
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: 'wc-tex-custom', toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0.2, g: 0.4, b: 0.7, a: 1 } },
+    }, beginEvent(10, 32, 0))
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    expect(engine.appendInput(begin.value.strokeId,
+      moveEvent([{ x: 30, y: 32, t: 5 }, { x: 50, y: 32, t: 10 }])).ok).toBe(true)
+    expect(engine.finalizeStroke(begin.value.strokeId, endEvent(50, 32, 15)).ok).toBe(true)
+    expect(renderer.getWetSplatLog().length).toBeGreaterThan(0)
+  })
+
+  it('constrained watercolor + brush texture still emits splats when both caps advertised', () => {
+    const renderer = new MockRenderer({
+      supportsConstrainedWetStrokes: true,
+      supportsTexturedWetSplatDeposit: true,
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    engine.registerBrush(grainTexturedBrush('wc-grain-constrained'))
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const mask = new Uint8Array(SIZE * SIZE)
+    for (let y = 16; y <= 47; y++) {
+      for (let x = 16; x <= 47; x++) mask[y * SIZE + x] = 1
+    }
+    const begin = engine.beginStroke({
+      brushId: 'wc-grain-constrained', toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0.2, g: 0.3, b: 0.6, a: 1 } },
+      constraint: {
+        kind: 'mask-inline',
+        source: { kind: 'binary-mask', width: SIZE, height: SIZE, data: mask },
+      },
+    }, beginEvent(20, 20, 0))
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    expect(engine.appendInput(begin.value.strokeId,
+      moveEvent([{ x: 30, y: 30, t: 5 }, { x: 40, y: 40, t: 10 }])).ok).toBe(true)
+    expect(engine.finalizeStroke(begin.value.strokeId, endEvent(40, 40, 15)).ok).toBe(true)
+    // Engine emitted splats — the renderer's wet-deposit shader is
+    // responsible for both the brush-coverage modulation and the
+    // mask multiplication.
+    expect(renderer.getWetSplatLog().length).toBeGreaterThan(0)
+  })
+
+  it("Phase 2 stamp-sampling rejection message names brush-texture deposition", () => {
+    const renderer = new MockRenderer({
+      supportsTexturedWetSplatDeposit: true,
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    engine.registerBrush(WATERCOLOR_BRUSH)
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: WATERCOLOR_BRUSH.id, toolMode: 'draw', layerId: lr.value.layerId,
+      paint: {
+        kind: 'rainbow-gradient',
+        from: { x: 0, y: 0 }, to: { x: SIZE, y: 0 },
+        alpha: 1,
+      },
+      paintSamplingSpace: 'stamp',
+    }, beginEvent(2, 32, 0))
+    expect(begin.ok).toBe(false)
+    if (begin.ok) return
+    expect(begin.error.code).toBe('unsupported_feature')
+    // The Phase 2 message must call out that the brush-texture
+    // deposit is supported but stamp-local PaintSource pigment
+    // sampling still isn't — host should not interpret this as a
+    // permanent rejection of brush textures.
+    expect(begin.error.message).toMatch(/brush texture|Phase 2/i)
+    expect(begin.error.message).toMatch(/per-pixel|stamp-local/i)
   })
 })
 

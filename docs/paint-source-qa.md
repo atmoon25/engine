@@ -228,15 +228,39 @@ flood the whole page. The harness guards against this in two layers:
   any given mode.
 * Wet / watercolor strokes are deliberately out of scope of this
   PaintSource QA harness, which targets the masked-source CPU
-  coverage path. The watercolor + PaintSource Phase 1 contract
-  (per-stamp K from sampled color, sampling-space rejections,
-  brush+layer mismatch rejection) is covered by
+  coverage path. The watercolor + PaintSource Phase 1 + Phase 2
+  contract (per-stamp K from sampled color, brush texture / custom-
+  tip modulating wet deposit mass, sampling-space and capability
+  rejections, brush+layer mismatch rejection) is covered by
   `packages/core/test/integration/watercolor-paint-source.test.ts`
   and the unit tests in
   `packages/core/test/engine/operations/watercolor-deposit.test.ts`.
+  Phase 2 specifically asserts:
+
+    - `watercolor-textured-solid-grain` — solid PaintSource through a
+      procedural grain texture is accepted when the renderer
+      advertises `supportsTexturedWetSplatDeposit`, splats carry
+      stroke-axis metadata.
+    - `watercolor-textured-rainbow-grain` — non-solid PaintSource
+      reaches the wet pipeline as varying K alongside the brush
+      texture; brush texture does NOT collapse the gradient.
+    - `watercolor-custom-tip-solid` / `-gradient` — registered RGBA
+      tip mask is honored; gradient pigment still varies per stamp.
+    - `watercolor-textured-region-constraint` — constrained textured
+      watercolor still emits splats when both
+      `supportsConstrainedWetStrokes` and
+      `supportsTexturedWetSplatDeposit` are advertised.
+    - `watercolor-stamp-two-tone-pigment` — `paintSamplingSpace:
+      'stamp'` rejection still applies to non-solid PaintSource, with
+      the updated message that calls out per-pixel K (Phase 2B / 3).
+    - rejection paths: missing capability, missing custom-tip asset,
+      `texture.mapping === 'rolling'` all return
+      `unsupported_feature` / `missing_target` clearly.
+
   See *Watercolor as a Material* in
   [`paint-application-pipeline.md`](./paint-application-pipeline.md)
-  for the deposit-time semantics.
+  for the deposit-time semantics, the support matrix, and the
+  Phase 3 / Phase 4 roadmap.
 * Brush texture / custom shape coverage is exercised through the
   `brush-assets` category — `textured-rainbow-stroke` (procedural
   grain), `custom-tip-solid-stroke` (custom shape mask),
