@@ -2,7 +2,9 @@
 
 > For the canonical paint operation model, see
 > [Paint Application Pipeline](./paint-application-pipeline.md). The
-> scenarios in this harness exist to validate that pipeline.
+> scenarios in this harness exist to validate that pipeline. The
+> [Engine Tuning Wizard](./engine-tuning-wizard.md) reuses this
+> harness as one of the runners behind its scenario cards.
 
 A confidence pass for the BrushCoverageMask × PaintSource × Composite
 stroke pivot. This is **not** a new drawing feature — it is a

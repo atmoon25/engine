@@ -42,34 +42,47 @@
       body > section#visual-tests,
       body > section#eval,
       body > section#coloring-page,
-      body > section#paint-source-qa { grid-area: content; }
+      body > section#paint-source-qa,
+      body > section#tuning-wizard { grid-area: content; overflow: hidden; }
+      body > section#tuning-wizard > #tuning-wizard-root { width: 100%; height: 100%; }
       body > footer.statusbar { grid-area: footer; }
 
-      /* Hide toolbar + canvas stage while on the tests / eval / coloring-page / paint-source-qa tabs, and vice versa. */
+      /* Hide toolbar + canvas stage while on the tests / eval / coloring-page / paint-source-qa / tuning-wizard tabs, and vice versa. */
       body.view-tests > header.toolbar { display: none; }
       body.view-tests > main { display: none; }
       body.view-tests > section#eval { display: none; }
       body.view-tests > section#coloring-page { display: none; }
       body.view-tests > section#paint-source-qa { display: none; }
+      body.view-tests > section#tuning-wizard { display: none; }
       body.view-canvas > section#visual-tests { display: none; }
       body.view-canvas > section#eval { display: none; }
       body.view-canvas > section#coloring-page { display: none; }
       body.view-canvas > section#paint-source-qa { display: none; }
+      body.view-canvas > section#tuning-wizard { display: none; }
       body.view-eval > header.toolbar { display: none; }
       body.view-eval > main { display: none; }
       body.view-eval > section#visual-tests { display: none; }
       body.view-eval > section#coloring-page { display: none; }
       body.view-eval > section#paint-source-qa { display: none; }
+      body.view-eval > section#tuning-wizard { display: none; }
       body.view-coloring-page > header.toolbar { display: none; }
       body.view-coloring-page > main { display: none; }
       body.view-coloring-page > section#visual-tests { display: none; }
       body.view-coloring-page > section#eval { display: none; }
       body.view-coloring-page > section#paint-source-qa { display: none; }
+      body.view-coloring-page > section#tuning-wizard { display: none; }
       body.view-paint-source-qa > header.toolbar { display: none; }
       body.view-paint-source-qa > main { display: none; }
       body.view-paint-source-qa > section#visual-tests { display: none; }
       body.view-paint-source-qa > section#eval { display: none; }
       body.view-paint-source-qa > section#coloring-page { display: none; }
+      body.view-paint-source-qa > section#tuning-wizard { display: none; }
+      body.view-tuning-wizard > header.toolbar { display: none; }
+      body.view-tuning-wizard > main { display: none; }
+      body.view-tuning-wizard > section#visual-tests { display: none; }
+      body.view-tuning-wizard > section#eval { display: none; }
+      body.view-tuning-wizard > section#coloring-page { display: none; }
+      body.view-tuning-wizard > section#paint-source-qa { display: none; }
 
       /* Brush Eval panel layout */
       section#eval {
@@ -932,6 +945,7 @@
       <button class="tab" id="tab-eval" role="tab" aria-selected="false" data-view="eval">Brush Eval</button>
       <button class="tab" id="tab-coloring-page" role="tab" aria-selected="false" data-view="coloring-page">Coloring Page</button>
       <button class="tab" id="tab-paint-source-qa" role="tab" aria-selected="false" data-view="paint-source-qa">PaintSource QA</button>
+      <button class="tab" id="tab-tuning-wizard" role="tab" aria-selected="false" data-view="tuning-wizard">Engine Tuning Wizard</button>
     </nav>
 
     <header class="toolbar">
@@ -1345,6 +1359,10 @@
           <canvas id="coloring-page-line-art" width="240" height="180"></canvas>
         </div>
       </div>
+    </section>
+
+    <section id="tuning-wizard" role="tabpanel" aria-labelledby="tab-tuning-wizard">
+      <div id="tuning-wizard-root"></div>
     </section>
 
     <section id="paint-source-qa" role="tabpanel" aria-labelledby="tab-paint-source-qa">
