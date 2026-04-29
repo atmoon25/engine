@@ -93,21 +93,47 @@ paint: { kind: 'solid', color: palette.getColor() }
 ## Renderer paths
 
 Internally the engine routes the work to the cheapest path that gives
-byte-identical preview and final pixels:
+byte-identical preview and final pixels. Routing is driven by the
+brush's coverage shape and the paint kind:
 
 * **Optimized stamp path.** Solid `PaintSource` on a brush that uses
   only the analytic shape primitives (no custom-tip mask, no brush
   texture) takes the existing GPU stamp shader. The single stamp
   color is derived from `paint.color`.
 * **Masked-source CPU path.** Anything else — gradient / pattern /
-  image paint, custom-tip masks, brush textures, procedural grain —
-  rasterizes coverage on the CPU and colors each pixel through the
-  resolved PaintSource. The colored tiles are pushed to the renderer
-  via `previewPaintSourceStrokeTiles` and committed verbatim at
-  finalize.
+  image paint, custom-tip masks, brush textures (procedural grain /
+  weave / dots, or a custom asset) — rasterizes coverage on the
+  CPU and colors each pixel through the resolved PaintSource. The
+  colored tiles are pushed to the renderer via
+  `previewPaintSourceStrokeTiles` and committed verbatim at finalize.
 
 The path choice is an internal optimization. The public input is
 always a `PaintSource`.
+
+### Brush coverage forces the masked-source path
+
+A brush's coverage features (custom-tip shape, procedural /
+custom texture) are part of the stroke's coverage shape in the
+canonical model. The engine never silently drops them — even at
+performance-degraded tiers — because doing so would downgrade the
+visible result without the host being able to see or veto it.
+Concretely:
+
+| Stroke shape                                    | Path           |
+| ----------------------------------------------- | -------------- |
+| solid paint + plain analytic brush              | optimized stamp |
+| solid paint + brush texture                     | masked-source  |
+| solid paint + custom-tip shape                  | masked-source  |
+| non-solid paint (gradient/pattern/image), any brush | masked-source  |
+| erase (no paint), any brush                     | erase / stamp path; texture is renderer-only and may be tier-stripped |
+
+Performance-tier gating may strip `brush.texture` for the erase
+path (the renderer's GPU stamp shader is the only consumer there)
+but never for draw strokes whose brush carries a coverage-affecting
+texture or custom-tip shape. If a host needs an explicit
+performance fallback for textured brushes, it must opt into one
+via host-side preset switching, not via an invisible engine
+downgrade.
 
 ## Sampling spaces
 
@@ -656,6 +682,8 @@ Never acceptable, by design:
 * Preview that differs from final.
 * Texture/pattern/image strokes that pop on pen-up.
 * Silently approximating unsupported brush settings.
+* Silently downgrading a textured / custom-tip brush to a flat
+  analytic brush at a performance-degraded tier.
 * Full-document PaintSource stroke buffers.
 * Full-document layer reads on finalize.
 

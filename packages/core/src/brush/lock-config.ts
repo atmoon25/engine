@@ -72,14 +72,16 @@ export type LockStrokeConfigInput = {
  * `allowTextures` controls whether the GPU brush-texture upload is
  * worth keeping at this tier — historically, low-tier devices drop
  * the brush texture so the stamp shader runs without the extra
- * texture sample. Strokes on the masked-source CPU path do not use
- * the GPU brush-texture upload (their texture coverage runs on the
- * CPU coverage rasterizer alongside the rest of the per-pixel work),
- * so silently stripping `brush.texture` for them would just turn a
- * textured/scratch-off brush into a flat round one mid-session — a
- * "preview = final" violation the user has no way to debug. Caller
- * passes `usesMaskedSourcePath` so we only strip texture for the
- * renderer-side path.
+ * texture sample. Strokes routed through the masked-source CPU
+ * coverage path instead sample the texture as part of per-pixel
+ * coverage; silently stripping `brush.texture` for them would
+ * downgrade a textured/scratch-off brush into a flat round one
+ * mid-session — a "preview = final" violation the user has no way
+ * to debug. Caller passes `usesMaskedSourcePath` so we only strip
+ * texture for the renderer-side path. In the canonical PaintSource
+ * model, any brush with a coverage-affecting texture or custom-tip
+ * shape always takes the masked-source path regardless of paint
+ * kind, so the strip never silently fires for textured brushes.
  */
 const applyTierGating = (
   brush: BrushDefinition,
@@ -128,27 +130,29 @@ const VALID_PAINT_SAMPLING_SPACES = new Set<PaintSourceStrokeSamplingSpace>([
 ])
 
 /**
- * Strokes whose {@link StrokeInvocation.paint} can be served by the
- * optimized solid stamp renderer rather than the masked-source CPU
- * coverage path. The fast path is correctness-equivalent for plain
- * solid paint on a brush that doesn't need PaintSource-specific
- * coverage features; everything else (gradient/pattern/image paint,
- * custom-tip masks, brush textures via assetRef, brush-coverage
- * grain/weave/dots) goes through the masked-source path so the
- * preview and final see byte-identical pixels.
+ * True when the brush carries a coverage-affecting feature that the
+ * optimized GPU stamp shader cannot reproduce byte-identically with
+ * the CPU rasterizer — a custom-tip shape mask or a non-`'none'`
+ * texture (procedural grain/weave/dots, or a custom asset). Brushes
+ * like that force the masked-source CPU coverage path even for solid
+ * paint, so the texture/custom-tip is never silently stripped.
+ *
+ * In the canonical PaintSource model:
+ *
+ *   PaintSource = what appears
+ *   Brush texture / custom tip = coverage
+ *
+ * A solid paint on a textured brush means "solid color through
+ * textured coverage" — not "flat solid color." Treating those two
+ * as equivalent (for example by tier-stripping the texture) would
+ * downgrade the visible result without the host being able to see
+ * or veto it.
  */
-const canUseOptimizedSolidPath = (
-  resolvedPaint: ResolvedPaintSource,
-  brush: BrushDefinition,
-): boolean => {
-  if (resolvedPaint.kind !== 'solid') return false
-  // Custom shape masks must run through the CPU rasterizer.
-  if (brush.shape.kind === 'custom') return false
-  // Procedural / custom textures other than 'none' need the masked-
-  // source path to keep preview = final byte-identical.
+const brushHasMaskedSourceCoverage = (brush: BrushDefinition): boolean => {
+  if (brush.shape.kind === 'custom') return true
   const tex = brush.texture?.kind
-  if (tex && tex !== 'none') return false
-  return true
+  if (tex && tex !== 'none') return true
+  return false
 }
 
 /**
@@ -257,27 +261,16 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
   // textures at low tier without changing visible output for the
   // optimized stamp path; the masked-source CPU rasterizer cannot,
   // because its coverage byte multiplies the brush texture's alpha
-  // directly. We therefore preserve textures only when the stroke
-  // unambiguously needs the masked-source path *before* tier gating
-  // — i.e. non-solid paint or a custom-tip shape. Solid paint on a
-  // plain analytic brush stays drop-eligible: at low tier we strip
-  // the texture and route the stroke through the optimized stamp
-  // shader; at higher tiers the texture survives and the stroke
-  // takes the masked-source path so the textured preview matches
-  // the textured final commit.
-  const needsMaskedSourceRegardless =
-    resolvedPaint !== undefined &&
-    (resolvedPaint.kind !== 'solid' || cloned.shape.kind === 'custom')
-  const tiered = applyTierGating(cloned, tier, features, needsMaskedSourceRegardless)
-
-  // Final path decision is made against the tier-gated brush — a
-  // texture stripped above means solid paint can ride the optimized
-  // stamp path even though the un-gated brush named one. Sampling
-  // space is meaningful only for non-solid paint; for solid paint
-  // we accept it for input symmetry and otherwise ignore it.
+  // directly. Under the canonical PaintSource model the brush
+  // texture / custom-tip mask IS the stroke's coverage shape — so
+  // any brush carrying one always takes the masked-source path
+  // (regardless of paint kind), and tier gating preserves the
+  // texture for it. Erase strokes (no `paint`) and draw strokes on
+  // plain analytic brushes remain drop-eligible.
   const usesMaskedSourcePath =
     resolvedPaint !== undefined &&
-    !canUseOptimizedSolidPath(resolvedPaint, tiered)
+    (resolvedPaint.kind !== 'solid' || brushHasMaskedSourceCoverage(cloned))
+  const tiered = applyTierGating(cloned, tier, features, usesMaskedSourcePath)
 
   if (usesMaskedSourcePath) {
     const featureCheck = validateAndResolvePaintSourceBrushFeatures(tiered, input.assetRegistry)

@@ -37,11 +37,12 @@ export const QA_BRUSH_ID = 'paint-source-qa-brush'
  * non-trivial coverage region. Smoothing is off to keep input →
  * output mapping predictable.
  *
- * The procedural grain texture forces every PaintSource stroke
- * through the masked-source CPU coverage path (instead of the
- * optimized stamp shader), so the QA scenarios consistently
- * exercise preview-tile / finalize / mask-clip semantics — even
- * for the canonical `kind: 'solid'` case.
+ * The procedural grain texture is a coverage-affecting alpha
+ * source — the canonical PaintSource model treats it as part of
+ * the stroke's coverage shape. Keeping it on the QA brush guarantees
+ * every scenario takes the masked-source CPU coverage path so
+ * preview-tile / finalize / mask-clip semantics are exercised
+ * uniformly.
  */
 export const QA_BRUSH: BrushDefinition = {
   id: QA_BRUSH_ID,

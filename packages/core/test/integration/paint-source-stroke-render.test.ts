@@ -5,10 +5,11 @@ import { documentId } from '../../src/types/ids.js'
 import type { BrushDefinition } from '../../src/types/brush.js'
 import { beginEvent, endEvent, moveEvent } from '../helpers/input-fixtures.js'
 
-// Procedural grain texture forces the masked-source CPU coverage
-// path even for solid PaintSource. Without it, solid `kind: 'solid'`
-// paint on a plain analytic brush takes the optimized stamp shader
-// path and these preview-tile assertions don't apply.
+// Brush carries a coverage-affecting procedural grain texture, so
+// every stroke (solid or otherwise) takes the masked-source CPU
+// coverage path the preview-tile assertions in this file rely on.
+// Plain analytic brushes ride the optimized stamp shader and don't
+// emit preview tiles for solid paint.
 const brush: BrushDefinition = {
   id: 'b1', name: 'b',
   stamp: { size: 10, opacity: 1 },

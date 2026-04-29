@@ -88,7 +88,14 @@ describe('engine diagnostics integration', () => {
     expect(events.length).toBe(1)
   })
 
-  it('stroke started under degradation has textures disabled at lock', () => {
+  it('erase stroke started under degradation has textures disabled at lock', () => {
+    // Erase strokes carry no `paint` and never reach the masked-
+    // source CPU coverage path, so their brush.texture only feeds
+    // the renderer-side stamp shader's GPU upload — which the
+    // degradation tier rightly drops. Draw strokes whose brush
+    // carries a coverage-affecting texture do NOT take this path:
+    // their texture is part of the stroke's coverage shape and
+    // tier gating preserves it (see `texture-gating.test.ts`).
     const renderer = new MockRenderer()
     const engine = createDrawingEngine({
       renderer,
@@ -96,7 +103,7 @@ describe('engine diagnostics integration', () => {
     })
     const textured: BrushDefinition = {
       ...brush, id: 'textured',
-      texture: { assetRef: 'any', kind: 'grain', mapping: 'rolling', scale: 1 },
+      texture: { assetRef: 'any', kind: 'grain', mapping: 'per-stamp', scale: 1 },
     }
     engine.registerBrush(textured)
     engine.createDocument({
@@ -111,7 +118,7 @@ describe('engine diagnostics integration', () => {
     expect(engine.getPerformanceManager().isDegraded()).toBe(true)
 
     const begin = engine.beginStroke(
-      { brushId: 'textured', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'textured', toolMode: 'erase', layerId: layer.value.layerId },
       beginEvent(10, 10, 0),
     )
     if (!begin.ok) throw new Error(begin.error.message)
