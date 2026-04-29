@@ -46,6 +46,8 @@ const REQUIRED_SCENARIO_IDS: readonly PaintSourceQAScenarioId[] = [
   'texture-scale-small-vs-large',
   'texture-document-alignment',
   'texture-per-stroke-divergence',
+  'texture-per-stroke-direction',
+  'texture-per-stamp-repeat',
   'texture-region-clipping',
   'texture-solid-vs-rainbow',
 ]

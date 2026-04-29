@@ -445,14 +445,13 @@ describe('brush texture mapping produces visually distinct outputs', () => {
   // three modes paint genuinely different alpha bytes for the same
   // stroke.
   //
-  // `per-stroke` shares the canvas-fixed pattern with `document`
-  // shifted by a per-stroke phase derived from `stamp.texStrokeSeed`,
-  // so we run the per-stroke build with a non-zero seed to push it
-  // off-phase and observe the difference (a zero seed degenerates to
-  // `document` by design).
+  // After the texture-mapping cleanup, per-stroke is true stroke-local
+  // (no seed-based phase). The path itself supplies the U origin and
+  // direction, so different stroke geometry — direction, position,
+  // length — drives the pattern.
   const buildOnce = (
     mapping: 'document' | 'per-stroke' | 'per-stamp',
-    texStrokeSeed = 0,
+    stamps?: readonly Partial<StampCommand>[],
   ): Uint8Array => {
     // Use the procedural grain sampler — no asset, period falls back
     // to PROCEDURAL_TEXTURE_NATURAL_PERIOD. Tests stay deterministic
@@ -467,12 +466,13 @@ describe('brush texture mapping produces visually distinct outputs', () => {
       { width: 256, height: 256 }, COVERAGE_TILE_SIZE, 1, 1,
       null, 'document', { kind: 'none' }, coverage,
     )
-    cache.addStamps([
-      stamp({ position: { x: 30, y: 50 }, size: 12, texStrokeSeed }),
-      stamp({ position: { x: 50, y: 50 }, size: 12, texStrokeSeed }),
-      stamp({ position: { x: 70, y: 50 }, size: 12, texStrokeSeed }),
-      stamp({ position: { x: 90, y: 50 }, size: 12, texStrokeSeed }),
-    ])
+    const defaultStamps: Partial<StampCommand>[] = [
+      { position: { x: 30, y: 50 }, size: 12 },
+      { position: { x: 50, y: 50 }, size: 12 },
+      { position: { x: 70, y: 50 }, size: 12 },
+      { position: { x: 90, y: 50 }, size: 12 },
+    ]
+    cache.addStamps((stamps ?? defaultStamps).map(s => stamp(s)))
     const tile = cache.getTile(0, 0)
     if (!tile) throw new Error('no tile')
     return new Uint8Array(tile.alpha)
@@ -488,7 +488,7 @@ describe('brush texture mapping produces visually distinct outputs', () => {
 
   it('document, per-stroke, per-stamp produce different bytes for the same stroke', () => {
     const docBytes = buildOnce('document')
-    const strokeBytes = buildOnce('per-stroke', 0.42)
+    const strokeBytes = buildOnce('per-stroke')
     const stampBytes = buildOnce('per-stamp')
 
     // Each pair must differ on a non-trivial number of pixels — if
@@ -500,43 +500,53 @@ describe('brush texture mapping produces visually distinct outputs', () => {
     expect(countDifferingPixels(strokeBytes, stampBytes)).toBeGreaterThan(50)
   })
 
-  it('per-stroke is stroke-local, not document-aligned (even at seed=0)', () => {
+  it('per-stroke is stroke-local, not document-aligned', () => {
     // Per-stroke samples in stroke-local UV (cumulative stroke
-    // distance + tangent projection) — not in document UV. So even
-    // with seed=0 (no phase offset) per-stroke should differ from
-    // document mapping; a textured stroke lays its own continuous
-    // pattern along its path rather than revealing the canvas-fixed
-    // pattern.
-    expect(countDifferingPixels(buildOnce('per-stroke', 0), buildOnce('document')))
+    // distance + tangent projection) — not in document UV. A textured
+    // stroke lays its own continuous pattern along its path rather
+    // than revealing the canvas-fixed pattern.
+    expect(countDifferingPixels(buildOnce('per-stroke'), buildOnce('document')))
       .toBeGreaterThan(50)
   })
 
-  it('per-stroke shifts pattern by seed', () => {
-    // Different seeds produce different bytes — proves the per-stroke
-    // phase term is wired and that two strokes which would otherwise
-    // share `cumulative=0` at pen-down see different parts of the
-    // pattern.
-    const seedA = buildOnce('per-stroke', 0.31)
-    const seedB = buildOnce('per-stroke', 0.74)
-    expect(countDifferingPixels(seedA, seedB)).toBeGreaterThan(50)
-  })
-
-  it('per-stroke does NOT line up across separate strokes (vs document)', () => {
-    // Cumulative stroke distance restarts at 0 each `addStamps`-as-
-    // stroke build, so two separate "strokes" painted at the same
-    // doc positions diverge under per-stroke. Document mapping must
-    // match exactly across the two strokes (canvas-fixed); per-stroke
-    // must not.
-    const docA = buildOnce('document', 0)
-    const docB = buildOnce('document', 0)
-    // Identical settings, identical inputs → same scratch-off bytes.
+  it('per-stroke does NOT line up across separate strokes painting different paths', () => {
+    // Document mapping is canvas-fixed: identical inputs ⇒ identical
+    // bytes. Per-stroke is stroke-local: a different stroke geometry
+    // (here, a different start position) carries a different U
+    // origin, so two such strokes do not share a canvas-fixed grid.
+    const docA = buildOnce('document')
+    const docB = buildOnce('document')
     expect(countDifferingPixels(docA, docB)).toBe(0)
 
-    const strokeA = buildOnce('per-stroke', 0.31)
-    const strokeB = buildOnce('per-stroke', 0.74)
-    // Two strokes at different seeds carry different stroke-local
-    // pattern phases — they are NOT byte-identical.
+    const strokeA = buildOnce('per-stroke', [
+      { position: { x: 30, y: 50 }, size: 12 },
+      { position: { x: 50, y: 50 }, size: 12 },
+      { position: { x: 70, y: 50 }, size: 12 },
+      { position: { x: 90, y: 50 }, size: 12 },
+    ])
+    // Stroke B starts at (40, 50) so the same doc pixel sees a
+    // different cumulative stroke distance than stroke A — that's
+    // what makes per-stroke "not canvas-fixed" across distinct
+    // strokes.
+    const strokeB = buildOnce('per-stroke', [
+      { position: { x: 40, y: 50 }, size: 12 },
+      { position: { x: 60, y: 50 }, size: 12 },
+      { position: { x: 80, y: 50 }, size: 12 },
+      { position: { x: 100, y: 50 }, size: 12 },
+    ])
     expect(countDifferingPixels(strokeA, strokeB)).toBeGreaterThan(50)
+  })
+
+  it('per-stroke phase resets at the start of each stroke', () => {
+    // Two strokes that traverse the SAME path with the SAME stamp
+    // sequence get the SAME stroke-local UV — phase reset means each
+    // stroke starts at cumulative=0 with the same tangent, so the
+    // per-stroke pattern is purely a function of the path geometry.
+    // (Document mapping has the same property, but for a different
+    // reason: doc pixel ⇒ doc UV.)
+    const a = buildOnce('per-stroke')
+    const b = buildOnce('per-stroke')
+    expect(countDifferingPixels(a, b)).toBe(0)
   })
 })
 
@@ -601,5 +611,122 @@ describe('StrokeCoverageCache per-stroke is direction-aware', () => {
     const fwdDoc = buildStrokeWithStamps(forward, 'document')
     const revDoc = buildStrokeWithStamps(reverse, 'document')
     expect(countDifferingPixels(fwdDoc, revDoc)).toBe(0)
+  })
+
+  it('per-stroke uses cumulative stroke distance (longer prefix shifts pattern)', () => {
+    // Two strokes that visit the SAME terminal pixel but arrive via
+    // different cumulative path lengths must see different
+    // stroke-local U at that pixel — the cumulative term is the
+    // whole reason the texture flows continuously along the stroke.
+    const short = [
+      stamp({ position: { x: 70, y: 50 }, size: 12, texStrokeSeed: 0 }),
+      stamp({ position: { x: 90, y: 50 }, size: 12, texStrokeSeed: 0 }),
+    ]
+    const long = [
+      stamp({ position: { x: 30, y: 50 }, size: 12, texStrokeSeed: 0 }),
+      stamp({ position: { x: 50, y: 50 }, size: 12, texStrokeSeed: 0 }),
+      stamp({ position: { x: 70, y: 50 }, size: 12, texStrokeSeed: 0 }),
+      stamp({ position: { x: 90, y: 50 }, size: 12, texStrokeSeed: 0 }),
+    ]
+    const shortBytes = buildStrokeWithStamps(short, 'per-stroke')
+    const longBytes = buildStrokeWithStamps(long, 'per-stroke')
+    // The terminal-stamp footprint at (90, 50) is reached in both
+    // strokes, but the stamp at (90, 50) carries a different
+    // cumulativeStrokeDistance (20 vs 60), so the byte map there
+    // differs.
+    expect(countDifferingPixels(shortBytes, longBytes)).toBeGreaterThan(50)
+  })
+})
+
+describe('StrokeCoverageCache per-stamp re-anchors per dab', () => {
+  // Per-stamp UV is dab-local: the texture restarts at the stamp's
+  // own center, so two stamps placed at different doc positions read
+  // their own copy of the pattern around their own footprint.
+  const buildPerStamp = (
+    stamps: readonly Partial<StampCommand>[],
+  ): Uint8Array => {
+    const coverage: ResolvedBrushCoverage = {
+      shapeAlpha: null,
+      texture: {
+        kind: 'grain', mapping: 'per-stamp', scale: 1, rotation: 0,
+        opacity: 1, alpha: null,
+      },
+    }
+    const cache = new StrokeCoverageCache(
+      { width: 256, height: 256 }, COVERAGE_TILE_SIZE, 1, 1,
+      null, 'document', { kind: 'none' }, coverage,
+    )
+    cache.addStamps(stamps.map(s => stamp(s)))
+    const tile = cache.getTile(0, 0)
+    if (!tile) throw new Error('no tile')
+    return new Uint8Array(tile.alpha)
+  }
+
+  const localDab = (dabX: number, dabY: number): Uint8Array => {
+    // Sample the per-stamp byte pattern within a 9x9 neighborhood
+    // around the dab center. The texture is dab-local so this
+    // neighborhood should match across stamps placed at different
+    // doc positions.
+    const bytes = buildPerStamp([{ position: { x: dabX, y: dabY }, size: 30 }])
+    const idxLocal = (x: number, y: number) =>
+      (COVERAGE_TILE_SIZE - 1 - y) * COVERAGE_TILE_SIZE + x
+    const out = new Uint8Array(9 * 9)
+    for (let dy = -4; dy <= 4; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        out[(dy + 4) * 9 + (dx + 4)] = bytes[idxLocal(dabX + dx, dabY + dy)] ?? 0
+      }
+    }
+    return out
+  }
+
+  const countDifferingPixels = (a: Uint8Array, b: Uint8Array): number => {
+    let n = 0
+    for (let i = 0; i < a.length; i++) {
+      if ((a[i] ?? 0) !== (b[i] ?? 0)) n++
+    }
+    return n
+  }
+
+  it('two stamps at different doc positions share the same dab-local pattern', () => {
+    // Per-stamp re-anchors at each dab center, so the byte pattern
+    // measured in stamp-local coordinates around two different dab
+    // centers is identical.
+    const a = localDab(50, 50)
+    const b = localDab(80, 60)
+    expect(countDifferingPixels(a, b)).toBe(0)
+  })
+
+  it('per-stamp differs from per-stroke and document for the same stamps', () => {
+    // Per-stamp for the same stamps should differ from per-stroke
+    // (which projects onto a tangent) and document (which is
+    // canvas-fixed).
+    const stamps: readonly Partial<StampCommand>[] = [
+      { position: { x: 30, y: 50 }, size: 12 },
+      { position: { x: 50, y: 50 }, size: 12 },
+      { position: { x: 70, y: 50 }, size: 12 },
+    ]
+    const buildWithMapping = (
+      mapping: 'document' | 'per-stroke' | 'per-stamp',
+    ): Uint8Array => {
+      const coverage: ResolvedBrushCoverage = {
+        shapeAlpha: null,
+        texture: {
+          kind: 'grain', mapping, scale: 1, rotation: 0, opacity: 1, alpha: null,
+        },
+      }
+      const cache = new StrokeCoverageCache(
+        { width: 256, height: 256 }, COVERAGE_TILE_SIZE, 1, 1,
+        null, 'document', { kind: 'none' }, coverage,
+      )
+      cache.addStamps(stamps.map(s => stamp(s)))
+      const tile = cache.getTile(0, 0)
+      if (!tile) throw new Error('no tile')
+      return new Uint8Array(tile.alpha)
+    }
+    const stampBytes = buildWithMapping('per-stamp')
+    const strokeBytes = buildWithMapping('per-stroke')
+    const docBytes = buildWithMapping('document')
+    expect(countDifferingPixels(stampBytes, strokeBytes)).toBeGreaterThan(50)
+    expect(countDifferingPixels(stampBytes, docBytes)).toBeGreaterThan(50)
   })
 })

@@ -39,7 +39,7 @@ one scenario; many have several. Each scenario produces:
 | `bucket-fill`     | `bucket-fill-region-lock-on`, `bucket-fill-region-lock-off`, `bucket-fill-outside-region-blocks` |
 | `cancel`          | `paint-source-stroke-cancel`, `region-brush-cancel`                    |
 | `brush-assets`    | `textured-rainbow-stroke`, `custom-tip-solid-stroke`, `custom-tip-image-texture-stroke`, `textured-region-brush`, `document-texture-rainbow-stroke`, `document-texture-two-stroke-alignment`, `document-texture-region-brush`, `rolling-texture-rejected` |
-| `texture-library` | `texture-library-grain`, `texture-library-paper-grain`, `texture-library-chalk`, `texture-library-crayon`, `texture-library-weave`, `texture-library-canvas`, `texture-library-dots`, `texture-library-speckle`, `texture-library-sponge`, `texture-library-hatch`, `texture-library-crosshatch`, `texture-scale-small-vs-large`, `texture-document-alignment`, `texture-region-clipping`, `texture-solid-vs-rainbow` |
+| `texture-library` | `texture-library-grain`, `texture-library-paper-grain`, `texture-library-chalk`, `texture-library-crayon`, `texture-library-weave`, `texture-library-canvas`, `texture-library-dots`, `texture-library-speckle`, `texture-library-sponge`, `texture-library-hatch`, `texture-library-crosshatch`, `texture-scale-small-vs-large`, `texture-document-alignment`, `texture-per-stroke-divergence`, `texture-per-stroke-direction`, `texture-per-stamp-repeat`, `texture-region-clipping`, `texture-solid-vs-rainbow` |
 
 The full list comes from `listScenarios()` (or look at
 `apps/demo/src/qa/paint-source-scenarios.ts`).
@@ -138,8 +138,12 @@ through this list manually after a refactor of the PaintSource path:
     that overlap, then a third stroke far from them. Confirm the
     grain/weave pattern lines up across all three strokes (same
     canvas pixel ⇒ same texture cell). Switch the mapping to
-    **Per-stroke** and confirm the pattern phase resets at each
-    pen-down — strokes no longer share the same texture grid.
+    **Per-stroke** and confirm the texture follows the stroke path:
+    pattern phase resets at each pen-down, the stripes/streaks
+    rotate with the stroke direction, and adjacent strokes no longer
+    share a canvas-fixed texture grid. Switch to **Per-stamp** and
+    confirm the texture re-anchors at each dab — separate stamps
+    visibly repeat the local pattern.
 11. **Rolling rejection** — switch the texture mapping to **Rolling
     (PaintSource: unsupported)** while PaintSource Stroke is ON.
     Click to start a stroke. Confirm the status bar surfaces

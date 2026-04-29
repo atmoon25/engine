@@ -51,22 +51,30 @@ export type BrushTextureKind =
  * Brush texture coverage mapping. Decides which coordinate space the
  * brush texture's alpha is sampled in:
  *
- *   - `document` — texture alpha is anchored to canvas/document
- *     pixels, so separate strokes line up to the same underlying
- *     texture field ("scratch-off paper" feel).
- *   - `per-stroke` — UV is stroke-local: U is `cumulativeStrokeDistance
- *     + (pixel - stamp.position) · tangent`, V is the pixel's
+ *   - `document` — **canvas-fixed** alpha field. UV is in raw doc
+ *     pixels, so the same `(docX, docY)` always reads the same
+ *     texture cell. Separate strokes line up to one shared canvas
+ *     grid ("scratch-off paper" / canvas tooth feel). Stamp pose
+ *     and stroke direction do not move the pattern.
+ *   - `per-stroke` — **stroke-local** alpha field. The texture
+ *     follows the stroke path: U is `cumulativeStrokeDistance +
+ *     (pixel - stamp.position) · tangent`, V is the pixel's
  *     perpendicular distance from the stamp center along that
- *     tangent. Pattern phase resets per stroke (cumulative distance
- *     starts at 0 each `beginStroke`), so two separate strokes do
- *     NOT line up to the same canvas-fixed pattern — they each carry
- *     their own continuous stroke-axis pattern.
- *   - `per-stamp` — UV is stamp-local, so the texture re-anchors
- *     on every dab.
- *   - `rolling` — texture rolls along the stroke distance like a
- *     stamp roller. PaintSource strokes do not support this in v1;
- *     it is iceboxed pending a CPU rolling sampler that matches the
- *     renderer-side semantics.
+ *     tangent. Phase resets per stroke (cumulative distance starts
+ *     at 0 each `beginStroke`); the U axis rotates with the stamp
+ *     tangent, so reversing stroke direction reverses the pattern.
+ *     Separate strokes do **not** line up to a shared canvas-fixed
+ *     pattern — each stroke carries its own continuous
+ *     stroke-axis pattern. Best for crayon streaks, hatch along
+ *     stroke, continuous brush feels.
+ *   - `per-stamp` — **dab-local** alpha field. Stamp-local UV with
+ *     one full texture revolution per stamp footprint, so the
+ *     texture re-anchors on every dab. Best for sponge / stampy
+ *     dab effects.
+ *   - `rolling` — true roller / brush-wheel behavior. PaintSource
+ *     strokes do not support this in v1; iceboxed pending a CPU
+ *     rolling sampler that matches the renderer-side semantics.
+ *     Use `document`, `per-stroke`, or `per-stamp` instead.
  */
 export type BrushTextureMapping =
   | 'document' | 'rolling' | 'per-stroke' | 'per-stamp'

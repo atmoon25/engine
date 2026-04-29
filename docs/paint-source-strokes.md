@@ -349,12 +349,25 @@ only alpha modulates coverage.
 
 ### Supported texture mappings
 
+The brush texture's alpha is sampled in one of three coordinate
+spaces. Each mode answers a different question about *where* the
+texture lives:
+
+| `texture.mapping` | Meaning                | Best for                                          |
+| ----------------- | ---------------------- | ------------------------------------------------- |
+| `document`        | canvas-fixed           | scratch-off, paper grain, canvas tooth            |
+| `per-stroke`      | follows stroke path    | crayon streaks, hatch along stroke, continuous brush feel |
+| `per-stamp`       | local to each dab      | sponge, stampy texture, dab effects               |
+| `rolling`         | future / iceboxed      | true roller / brush-wheel behavior (not yet implemented) |
+
+CPU coverage UV per mode:
+
 | `texture.mapping` | CPU coverage UV                                    |
 | ----------------- | -------------------------------------------------- |
-| `document`        | doc-pixel-local — texture alpha is anchored to canvas coordinates; separate strokes line up to the same texture field ("scratch-off paper" feel) |
-| `per-stamp`       | stamp-local — pattern re-anchors on every dab      |
-| `per-stroke`      | stroke-local — U along tangent + cumulative path, V perpendicular; phase resets per stroke |
-| `rolling`         | **iceboxed** for PaintSource strokes — `unsupported_feature` |
+| `document`        | doc-pixel-local — `(docX, docY)` ⇒ same texture cell regardless of stroke or stamp pose. Separate strokes line up to the same canvas grid. |
+| `per-stroke`      | stroke-local — U is `cumulativeStrokeDistance + (pixel - stamp.position) · tangent`, V is perpendicular distance from the stamp center along that tangent. Phase resets per stroke; tangent-aligned U axis rotates with the path. |
+| `per-stamp`       | stamp-local — one full texture revolution per stamp footprint; the pattern re-anchors on every dab. |
+| `rolling`         | **iceboxed** for PaintSource strokes — `unsupported_feature` (rejection message lists the supported modes). |
 
 #### Period semantics (texture scale)
 
@@ -413,26 +426,29 @@ direction, so:
 This is the right mode for chalky / weave / paper-grain feels where
 the user expects strokes to align to the underlying canvas.
 
-`per-stroke` samples in **stroke-local UV**:
+`per-stroke` samples in **stroke-local UV** — the texture follows
+the stroke path:
 
 ```
-dx = docX - stamp.position.x
-dy = docY - stamp.position.y
+dx    = docX - stamp.position.x
+dy    = docY - stamp.position.y
 along = stamp.cumulativeStrokeDistance + (dx · tdx + dy · tdy)
 perp  = -dx · tdy + dy · tdx
-u     = (along + phaseU) / period
-v     = (perp  + phaseV) / period
+u     = along / period
+v     = perp  / period
 ```
 
 `stamp.tangent = (tdx, tdy)` is the stamp's own direction along
 the stroke; `cumulativeStrokeDistance` resets to 0 each
-`beginStroke`, so two separate strokes carry independent U origins
-and do **not** line up to the same canvas-fixed pattern (that's
-what `document` is for). The pattern flows continuously along the
-stroke axis: turning the brush rotates the U axis, drawing in
-reverse reverses U. A stable `texStrokeSeed`-derived phase offset
-keeps two strokes that happen to share `cumulative=0` at pen-down
-from accidentally landing on identical bytes.
+`beginStroke`. The pattern flows continuously along the stroke
+axis: turning the brush rotates the U axis, drawing in reverse
+reverses U, and the path itself supplies the phase — there is no
+seed offset. Two separate strokes traversing different paths see
+different stroke-local U origins, so they do **not** line up to
+a shared canvas-fixed pattern (that's what `document` is for).
+Two strokes that follow the same path produce the same stroke-local
+bytes, since the pattern is purely a function of the path
+geometry.
 
 `per-stamp` keeps its stamp-relative period (`tex.scale × stamp.size`
 — one full texture revolution per dab), since the whole point of

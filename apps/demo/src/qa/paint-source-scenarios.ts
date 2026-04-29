@@ -53,6 +53,8 @@ import {
 import {
   TEXTURE_LIBRARY_SCENARIO_META,
   scenario_textureDocumentAlignment,
+  scenario_texturePerStampRepeat,
+  scenario_texturePerStrokeDirection,
   scenario_texturePerStrokeDivergence,
   scenario_textureRegionClipping,
   scenario_textureScaleSmallVsLarge,
@@ -296,6 +298,20 @@ const REGISTRY: readonly RegistryEntry[] = [
     category: 'texture-library',
     description: 'Two separate per-stroke-mapped strokes painting the same doc band do NOT line up to the same canvas-fixed pattern. Pattern phase resets per stroke.',
     run: scenario_texturePerStrokeDivergence,
+  },
+  {
+    id: 'texture-per-stroke-direction',
+    name: 'Per-stroke mapping: follows stroke direction',
+    category: 'texture-library',
+    description: 'Two per-stroke-mapped strokes traversing the same doc range in opposite directions paint different alpha bytes — per-stroke U follows the stamp tangent, so reversing the path reverses the pattern. Document mapping in the same setup paints byte-identical bytes (canvas-fixed).',
+    run: scenario_texturePerStrokeDirection,
+  },
+  {
+    id: 'texture-per-stamp-repeat',
+    name: 'Per-stamp mapping: re-anchors per dab',
+    category: 'texture-library',
+    description: 'Per-stamp mapping repeats the dab-local pattern across stamps. A widely-spaced sponge brush shows visibly distinct dab cells (each stamp carries its own copy of the pattern). Per-stamp differs from document for the same stroke.',
+    run: scenario_texturePerStampRepeat,
   },
   {
     id: 'texture-region-clipping',
