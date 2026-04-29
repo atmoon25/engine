@@ -31,7 +31,7 @@ describe('Phase 13 — diagnostics opt-in is zero-cost when disabled', () => {
     diagnostics.on('stroke_latency', onLatency)
 
     const stroke = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId,
+      brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lr.value.layerId,
     }, beginEvent(0, 0, 0))
     if (!stroke.ok) throw new Error('begin')
     engine.appendInput(stroke.value.strokeId, moveEvent([{ x: 5, y: 0, t: 1 }]))
@@ -58,7 +58,7 @@ describe('Phase 13 — diagnostics opt-in is zero-cost when disabled', () => {
     diagnostics.on('stroke_latency', onLatency)
 
     const stroke = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId,
+      brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lr.value.layerId,
     }, beginEvent(0, 0, 0))
     if (!stroke.ok) throw new Error('begin')
     engine.appendInput(stroke.value.strokeId, moveEvent([{ x: 5, y: 0, t: 1 }]))

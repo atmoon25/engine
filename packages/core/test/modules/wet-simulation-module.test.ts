@@ -41,11 +41,11 @@ const makeSession = (brush: BrushDefinition, lid = layerId('L1')): StrokeSession
     brush,
     invocation: {
       brushId: brush.id,
-      color: { r: 0.1, g: 0.2, b: 0.6, a: 1 },
+      paint: { kind: 'solid', color: { r: 0.1, g: 0.2, b: 0.6, a: 1 } },
       toolMode: 'draw',
       layerId: lid,
     },
-    resolvedColor: { r: 0.1, g: 0.2, b: 0.6, a: 1 },
+    resolvedPaint: { kind: 'solid', color: { r: 0.1, g: 0.2, b: 0.6, a: 1 } },
     resolvedToolMode: 'draw',
     targetLayerId: lid,
     startedAt: 0,

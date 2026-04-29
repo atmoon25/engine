@@ -49,7 +49,7 @@ describe('Phase 10 — materials module contract', () => {
     const lr = engine.addLayer({ kind: 'material_raster', name: 'A', materialFamily: 'acrylic' })
     if (!lr.ok) throw new Error('add')
     const stroke = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw',
+      brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw',
       layerId: lr.value.layerId,
     }, beginEvent(0, 0, 0))
     if (!stroke.ok) throw new Error('begin')
@@ -74,7 +74,7 @@ describe('Phase 10 — materials module contract', () => {
     const lr = engine.addLayer({ kind: 'material_raster', name: 'O', materialFamily: 'oil' })
     if (!lr.ok) throw new Error('add')
     const stroke = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw',
+      brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw',
       layerId: lr.value.layerId,
     }, beginEvent(0, 0, 0))
     if (!stroke.ok) throw new Error('begin')
@@ -113,7 +113,7 @@ describe('Phase 10 — rich import/export carries materials state', () => {
     const lr = engine.addLayer({ kind: 'material_raster', name: 'W', materialFamily: 'watercolor' })
     if (!lr.ok) throw new Error('add')
     const stroke = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw',
+      brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw',
       layerId: lr.value.layerId,
     }, beginEvent(0, 0, 0))
     if (!stroke.ok) throw new Error('begin')

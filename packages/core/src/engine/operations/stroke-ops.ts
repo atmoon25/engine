@@ -42,6 +42,14 @@ import {
 import {
   colorCoverageWithPaintSource, commitPaintSourceStrokeTiles,
 } from './paint-source-stroke.js'
+import { representativeColorFromResolvedPaint } from './paint-source.js'
+
+/**
+ * FX hooks (bubble spawner, etc.) read a single representative color
+ * from each stroke event. Erase strokes carry no paint, so we publish
+ * opaque-black; otherwise we sample the resolved PaintSource.
+ */
+const FX_ERASE_COLOR = { r: 0, g: 0, b: 0, a: 1 } as const
 
 export type StrokeOpsContext = {
   store: SnapshotStore | null
@@ -81,7 +89,9 @@ const emitFxEvent = (
     kind,
     strokeId: managed.session.id,
     brushId: cfg.brush.id,
-    color: cfg.resolvedColor,
+    color: cfg.resolvedPaint
+      ? representativeColorFromResolvedPaint(cfg.resolvedPaint)
+      : FX_ERASE_COLOR,
     points: toFxPoints(points),
     timestamp,
   }
@@ -361,12 +371,17 @@ export const beginStrokeOp = (
   })
   // Both stroke paths still call `beginActiveStroke` so the renderer
   // can size up its active surface, register the resolved constraint
-  // mask, and (for non-PaintSource strokes) prepare to receive
-  // drawStamps. PaintSource strokes additionally allocate a sparse
-  // coverage cache; the renderer's `previewPaintSourceStrokeTiles`
-  // takes over from `drawStamps` for the duration of this stroke.
+  // mask, and (for the optimized stamp path) prepare to receive
+  // drawStamps. Strokes routed through the masked-source CPU path
+  // (non-solid PaintSource, custom tip masks, brush textures) also
+  // allocate a sparse coverage cache; the renderer's
+  // `previewPaintSourceStrokeTiles` takes over from `drawStamps` for
+  // the duration of this stroke. Solid PaintSource strokes on
+  // renderer-friendly brushes stay on the optimized stamp path —
+  // PaintSource is the canonical input model, but the engine derives
+  // a single stamp color and fast-paths through the GPU shader.
   ctx.renderer.beginActiveStroke(id, locked.value)
-  if (locked.value.resolvedPaint) {
+  if (locked.value.resolvedBrushCoverage) {
     paintSourceStrokes.set(managed, createStrokeCoverageCacheFromConfig(
       locked.value, snapshot.size,
     ))

@@ -5,7 +5,17 @@ in the demo, not a coloring-book-only feature in a host app. It produces
 exactly one undoable history entry, runs on the same renderer contracts as
 strokes, and ships with a deterministic, recursion-free algorithm.
 
-This document covers v1: solid bucket fill with optional region constraints.
+Fills follow the canonical engine-wide paint model:
+
+```
+Coverage × PaintSource × Constraint × Composite × History
+```
+
+The fill algorithm contributes the **Coverage** (the set of selected
+pixels). The caller supplies the **PaintSource** — solid, gradient,
+pattern, or image. A plain "fill with this picked color" is just
+`paint: { kind: 'solid', color }`. There is no parallel `color`
+input; PaintSource is the only paint shape the engine accepts.
 
 ## Why an engine operation, not a brush
 
@@ -72,7 +82,7 @@ fields after the spread when they need to.
 type FillAtPointInput = FillTuning & {
   layerId?: LayerId           // defaults to active layer
   point: DocumentPoint        // floored to integer pixel coordinates
-  paint: PaintSource          // v1: { kind: 'solid', color: ColorRGBA }
+  paint: PaintSource          // required — solid, gradient, pattern, or image
   constraint?: FillConstraint // default { kind: 'none' }
   label?: string              // history label; default 'Bucket fill'
 }

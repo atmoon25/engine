@@ -148,7 +148,6 @@ const drawStroke = (
   const r = engine.beginStroke(
     {
       brushId,
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
@@ -255,7 +254,6 @@ describe('PaintSource brush asset active-stroke snapshot', () => {
     const r = engine.beginStroke(
       {
         brushId: 'tip-brush',
-        color: { r: 0, g: 0, b: 0, a: 0 },
         toolMode: 'draw',
         layerId,
         paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },

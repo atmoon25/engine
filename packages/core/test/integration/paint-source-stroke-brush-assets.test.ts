@@ -75,7 +75,6 @@ describe('PaintSource strokes with custom shape / brush texture', () => {
     const { engine, renderer, layerId } = setup()
     const r = engine.beginStroke({
       brushId: 'tip',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
@@ -103,7 +102,6 @@ describe('PaintSource strokes with custom shape / brush texture', () => {
     const { engine, renderer, layerId } = setup()
     const r = engine.beginStroke({
       brushId: 'grain',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: {
@@ -148,7 +146,6 @@ describe('PaintSource strokes with custom shape / brush texture', () => {
 
     const r = engine.beginStroke({
       brushId: 'tip',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: {
@@ -179,7 +176,6 @@ describe('PaintSource strokes with custom shape / brush texture', () => {
     const { engine, renderer, layerId } = setup()
     const r = engine.beginStroke({
       brushId: 'cust-tex',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: { kind: 'solid', color: { r: 0.2, g: 0.4, b: 0.8, a: 1 } },
@@ -210,7 +206,6 @@ describe('PaintSource strokes with custom shape / brush texture', () => {
     const { engine, renderer, layerId } = setup()
     const r = engine.beginStroke({
       brushId: 'grain',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },

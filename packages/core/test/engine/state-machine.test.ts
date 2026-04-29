@@ -180,7 +180,7 @@ describe('engine wires state machine across lifecycle', () => {
     const { engine } = makeEngine()
     const layerId = openDoc(engine)
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       beginEvent(0, 0, 0),
     )
     expect(r.ok).toBe(true)
@@ -194,7 +194,7 @@ describe('engine wires state machine across lifecycle', () => {
     const { engine } = makeEngine()
     const layerId = openDoc(engine)
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       beginEvent(0, 0, 0),
     )
     if (!r.ok) throw new Error('begin')
@@ -206,11 +206,11 @@ describe('engine wires state machine across lifecycle', () => {
     const { engine } = makeEngine()
     const layerId = openDoc(engine)
     const a = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       beginEvent(0, 0, 0),
     )
     const b = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId },
       { kind: 'begin', sample: {
         pointerId: 2, pointerType: 'touch', phase: 'begin', x: 5, y: 5,
         timestamp: 0, pressure: 0.5, tiltX: 0, tiltY: 0, isPrimary: false,

@@ -23,7 +23,7 @@ describe('Phase 12 — teardown safety', () => {
     const lr = engine.addLayer({ kind: 'paint_raster', name: 'P' })
     if (!lr.ok) throw new Error('add')
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId,
+      brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lr.value.layerId,
     }, beginEvent(0, 0, 0))
     if (!r.ok) throw new Error('begin')
     expect(engine.getEngineState()).toBe('live_stroke')
@@ -57,7 +57,7 @@ describe('Phase 12 — undo/redo blocked during live stroke', () => {
     const lr = engine.addLayer({ kind: 'paint_raster', name: 'P' })
     if (!lr.ok) throw new Error('add')
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId,
+      brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lr.value.layerId,
     }, beginEvent(0, 0, 0))
     if (!r.ok) throw new Error('begin')
     const u = engine.undo()

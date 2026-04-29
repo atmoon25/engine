@@ -27,7 +27,7 @@ describe('engine safety', () => {
   it('blocks undo while a stroke is active', () => {
     const { engine, layerId: lid } = setup()
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lid },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lid },
       beginEvent(0, 0, 0),
     )
     expect(r.ok).toBe(true)
@@ -40,7 +40,7 @@ describe('engine safety', () => {
     const { engine, layerId: lid } = setup()
     engine.setLayerLocked(lid, true)
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lid },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lid },
       beginEvent(0, 0, 0),
     )
     expect(r.ok).toBe(false)
@@ -50,7 +50,7 @@ describe('engine safety', () => {
   it('begin on missing layer is missing_target', () => {
     const { engine } = setup()
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('NOPE') },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('NOPE') },
       beginEvent(0, 0, 0),
     )
     expect(r.ok).toBe(false)
@@ -60,7 +60,7 @@ describe('engine safety', () => {
   it('cancel removes active stroke without recording a stroke history entry', () => {
     const { engine, layerId: lid } = setup()
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lid },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lid },
       beginEvent(0, 0, 0),
     )
     if (!r.ok) throw new Error('begin failed')
@@ -75,7 +75,7 @@ describe('engine safety', () => {
   it('finalize creates a stroke history entry and undoes back', () => {
     const { engine, renderer, layerId: lid } = setup()
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lid },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lid },
       beginEvent(0, 0, 0),
     )
     if (!r.ok) throw new Error('begin failed')

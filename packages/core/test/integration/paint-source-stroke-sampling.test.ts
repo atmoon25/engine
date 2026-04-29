@@ -37,7 +37,7 @@ const drawHorizontalStroke = (
   endX = 380,
 ): import('../../src/types/ids.js').StrokeId => {
   const r = engine.beginStroke({
-    brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+    brushId: 'b1', toolMode: 'draw', layerId,
     paint, paintSamplingSpace: samplingSpace,
   }, beginEvent(startX, yPos, 0))
   if (!r.ok) throw new Error(`begin ${samplingSpace}: ${r.error.message}`)

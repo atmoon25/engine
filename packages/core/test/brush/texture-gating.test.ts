@@ -13,6 +13,21 @@ const texturedBrush: BrushDefinition = {
   texture: { kind: 'custom', mapping: 'per-stamp', scale: 2, assetRef: 'grain-1' },
 }
 
+const plainBrush: BrushDefinition = {
+  id: 'plain', name: 'plain',
+  stamp: { size: 20, opacity: 1 },
+  path: { spacing: { base: 0.2, minDistance: 0 }, smoothing: { mode: 'none' } },
+  shape: { kind: 'soft-circle', hardness: 0.5 },
+}
+
+const eraserBrush: BrushDefinition = {
+  id: 'eraser-tex', name: 'eraser-tex',
+  stamp: { size: 20, opacity: 1 },
+  path: { spacing: { base: 0.2, minDistance: 0 }, smoothing: { mode: 'none' } },
+  shape: { kind: 'soft-circle', hardness: 0.5 },
+  texture: { kind: 'custom', mapping: 'per-stamp', scale: 2, assetRef: 'grain-1' },
+}
+
 describe('brush texture registration and tier gating', () => {
   it('registers and releases brush textures through the engine', () => {
     const renderer = new MockRenderer()
@@ -34,61 +49,15 @@ describe('brush texture registration and tier gating', () => {
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
   })
 
-  it('keeps brush.texture on PaintSource strokes even at low tier', () => {
-    // Regression: low-tier devices set features.allowTextures = false to
-    // skip the GPU brush-texture upload on the renderer-side stamp
-    // path. PaintSource strokes don't use that upload (their texture
-    // coverage runs on the CPU coverage rasterizer), so silently
-    // dropping `brush.texture` here turned a textured/scratch-off
-    // PaintSource brush into a flat round one mid-session — exactly
-    // the "preview = final" violation the rest of the path is built
-    // to prevent. The fix gates texture stripping on
-    // !isPaintSourceStroke.
-    const renderer = new MockRenderer()
-    const engine = createDrawingEngine({
-      renderer,
-      performance: { forcedTier: 'low' },
-    })
-    engine.createDocument({
-      id: documentId('d-tex-low'), name: 'D', size: { width: 200, height: 200 },
-      background: 'transparent',
-    })
-    engine.registerBrush(texturedBrush)
-    engine.registerBrushAsset({
-      ref: 'grain-1', kind: 'texture',
-      source: { kind: 'rgba', width: 4, height: 4, pixels: new Uint8Array(4 * 4 * 4).fill(255) },
-    })
-    const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
-    if (!lr.ok) throw new Error('addLayer failed')
-    const begin = engine.beginStroke(
-      {
-        brushId: 'tex',
-        color: { r: 0, g: 0, b: 0, a: 0 },
-        toolMode: 'draw',
-        layerId: lr.value.layerId,
-        paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
-      },
-      beginEvent(50, 50, 0),
-    )
-    expect(begin.ok).toBe(true)
-    if (!begin.ok) return
-    // Locked config preserved the texture — the rasterizer will sample
-    // it even though the GPU tier flag would have stripped it for the
-    // renderer-side path.
-    const log = renderer.getActiveConfigLog()
-    const cfg = log[log.length - 1]?.config
-    expect(cfg).toBeDefined()
-    if (!cfg) return
-    expect(cfg.brush.texture?.kind).toBe('custom')
-    expect(cfg.brush.texture?.mapping).toBe('per-stamp')
-    engine.cancelStroke(begin.value.strokeId)
-  })
-
-  it('still strips brush.texture from non-PaintSource strokes at low tier', () => {
-    // Counterpart: the renderer-side stamp path keeps its existing
-    // tier protection. A solid-color stroke at low tier must lock
-    // without `brush.texture` so the GPU shader doesn't pay the
-    // upload cost on a low-end device.
+  it('preserves brush.texture for solid PaintSource strokes at low tier (canonical model: texture is coverage)', () => {
+    // Canonical PaintSource model: PaintSource describes WHAT
+    // appears, brush.texture / shape describes COVERAGE. A solid
+    // PaintSource on a textured brush means "solid color through
+    // textured coverage" — which is NOT the same picture as a flat
+    // analytic brush. Tier gating must therefore preserve the
+    // texture and route the stroke through the masked-source CPU
+    // coverage path; silently stripping the texture would downgrade
+    // visible output without the host being able to see or veto it.
     const renderer = new MockRenderer()
     const engine = createDrawingEngine({
       renderer,
@@ -108,8 +77,139 @@ describe('brush texture registration and tier gating', () => {
     const begin = engine.beginStroke(
       {
         brushId: 'tex',
-        color: { r: 1, g: 0, b: 0, a: 1 },
         toolMode: 'draw',
+        layerId: lr.value.layerId,
+        paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+      },
+      beginEvent(50, 50, 0),
+    )
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    const log = renderer.getActiveConfigLog()
+    const cfg = log[log.length - 1]?.config
+    expect(cfg).toBeDefined()
+    if (!cfg) return
+    // Texture survived tier gating because the brush carries
+    // coverage-affecting alpha.
+    expect(cfg.brush.texture?.kind).toBe('custom')
+    expect(cfg.brush.texture?.mapping).toBe('per-stamp')
+    // Masked-source CPU coverage was actually resolved (this is
+    // the engine-observable proof of "routed through masked-source
+    // path", and it would be undefined if the optimized stamp path
+    // had taken over).
+    expect(cfg.resolvedBrushCoverage).toBeDefined()
+    engine.cancelStroke(begin.value.strokeId)
+  })
+
+  it('preserves brush.texture for non-solid PaintSource strokes at low tier', () => {
+    // Same rule as the solid case: any brush with a coverage-
+    // affecting texture forces the masked-source path, so the
+    // texture must survive tier gating.
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({
+      renderer,
+      performance: { forcedTier: 'low' },
+    })
+    engine.createDocument({
+      id: documentId('d-tex-low-grad'), name: 'D', size: { width: 200, height: 200 },
+      background: 'transparent',
+    })
+    engine.registerBrush(texturedBrush)
+    engine.registerBrushAsset({
+      ref: 'grain-1', kind: 'texture',
+      source: { kind: 'rgba', width: 4, height: 4, pixels: new Uint8Array(4 * 4 * 4).fill(255) },
+    })
+    const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke(
+      {
+        brushId: 'tex',
+        toolMode: 'draw',
+        layerId: lr.value.layerId,
+        paint: {
+          kind: 'linear-gradient',
+          from: { x: 0, y: 0 }, to: { x: 200, y: 0 },
+          stops: [
+            { offset: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+            { offset: 1, color: { r: 0, g: 0, b: 1, a: 1 } },
+          ],
+        },
+      },
+      beginEvent(50, 50, 0),
+    )
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    const log = renderer.getActiveConfigLog()
+    const cfg = log[log.length - 1]?.config
+    expect(cfg).toBeDefined()
+    if (!cfg) return
+    expect(cfg.brush.texture?.kind).toBe('custom')
+    expect(cfg.resolvedBrushCoverage).toBeDefined()
+    engine.cancelStroke(begin.value.strokeId)
+  })
+
+  it('solid PaintSource on a plain analytic brush takes the optimized stamp path', () => {
+    // Negative case for the rule above. Plain shape, no texture,
+    // no custom tip: the optimized GPU stamp shader is byte-
+    // equivalent to the masked-source path, so the engine takes
+    // it. resolvedBrushCoverage is undefined for that path.
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({
+      renderer,
+      performance: { forcedTier: 'low' },
+    })
+    engine.createDocument({
+      id: documentId('d-plain-low'), name: 'D', size: { width: 200, height: 200 },
+      background: 'transparent',
+    })
+    engine.registerBrush(plainBrush)
+    const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke(
+      {
+        brushId: 'plain',
+        toolMode: 'draw',
+        layerId: lr.value.layerId,
+        paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+      },
+      beginEvent(50, 50, 0),
+    )
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    const log = renderer.getActiveConfigLog()
+    const cfg = log[log.length - 1]?.config
+    expect(cfg).toBeDefined()
+    if (!cfg) return
+    expect(cfg.brush.texture).toBeUndefined()
+    expect(cfg.resolvedBrushCoverage).toBeUndefined()
+    engine.cancelStroke(begin.value.strokeId)
+  })
+
+  it('strips brush.texture from erase strokes at low tier (no paint, no masked-source coverage)', () => {
+    // Erase strokes carry no `paint` and never reach the masked-
+    // source CPU path. The renderer-side stamp shader's GPU
+    // brush-texture upload is the only consumer, and at low tier
+    // we drop it to save the upload cost.
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({
+      renderer,
+      performance: { forcedTier: 'low' },
+    })
+    engine.createDocument({
+      id: documentId('d-erase-low'), name: 'D', size: { width: 200, height: 200 },
+      background: 'transparent',
+    })
+    engine.registerBrush(eraserBrush)
+    engine.registerBrushAsset({
+      ref: 'grain-1', kind: 'texture',
+      source: { kind: 'rgba', width: 4, height: 4, pixels: new Uint8Array(4 * 4 * 4).fill(255) },
+    })
+    const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke(
+      {
+        brushId: 'eraser-tex',
+        toolMode: 'erase',
         layerId: lr.value.layerId,
       },
       beginEvent(50, 50, 0),
@@ -121,6 +221,7 @@ describe('brush texture registration and tier gating', () => {
     expect(cfg).toBeDefined()
     if (!cfg) return
     expect(cfg.brush.texture).toBeUndefined()
+    expect(cfg.resolvedBrushCoverage).toBeUndefined()
     engine.cancelStroke(begin.value.strokeId)
   })
 
@@ -138,7 +239,7 @@ describe('brush texture registration and tier gating', () => {
       kind: 'rgba', width: 2, height: 2, pixels: new Uint8Array(2 * 2 * 4).fill(255),
     })
     const begin = engine.beginStroke(
-      { brushId: 'tex', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId },
+      { brushId: 'tex', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lr.value.layerId },
       beginEvent(10, 10, 0),
     )
     expect(begin.ok).toBe(true)

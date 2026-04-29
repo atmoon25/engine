@@ -1,5 +1,4 @@
 import type { BrushDefinition } from '../types/brush.js'
-import type { ColorRGBA } from '../types/primitives.js'
 import type { StrokeId } from '../types/ids.js'
 import type { BlendMode } from '../types/layer.js'
 import type { EngineResult } from '../types/result.js'
@@ -73,24 +72,26 @@ export type LockStrokeConfigInput = {
  * `allowTextures` controls whether the GPU brush-texture upload is
  * worth keeping at this tier — historically, low-tier devices drop
  * the brush texture so the stamp shader runs without the extra
- * texture sample. PaintSource strokes do not use the GPU brush-
- * texture upload (their texture coverage runs on the CPU coverage
- * rasterizer alongside the rest of the per-pixel work), so silently
- * stripping `brush.texture` for them would just turn a textured/
- * scratch-off brush into a flat round one mid-session — a "preview =
- * final" violation the user has no way to debug. Caller passes
- * `isPaintSourceStroke` so we only strip texture for the renderer-
- * side path.
+ * texture sample. Strokes routed through the masked-source CPU
+ * coverage path instead sample the texture as part of per-pixel
+ * coverage; silently stripping `brush.texture` for them would
+ * downgrade a textured/scratch-off brush into a flat round one
+ * mid-session — a "preview = final" violation the user has no way
+ * to debug. Caller passes `usesMaskedSourcePath` so we only strip
+ * texture for the renderer-side path. In the canonical PaintSource
+ * model, any brush with a coverage-affecting texture or custom-tip
+ * shape always takes the masked-source path regardless of paint
+ * kind, so the strip never silently fires for textured brushes.
  */
 const applyTierGating = (
   brush: BrushDefinition,
   tier: PerformanceTier,
   features: TierFeatureSet,
-  isPaintSourceStroke: boolean,
+  usesMaskedSourcePath: boolean,
 ): BrushDefinition => {
   const out: BrushDefinition = { ...brush }
 
-  if (!isPaintSourceStroke && !features.allowTextures && brush.texture) {
+  if (!usesMaskedSourcePath && !features.allowTextures && brush.texture) {
     const { texture: _omit, ...rest } = out
     void _omit
     return applyPathClamp(rest as BrushDefinition, features.minSpacingFactor, tier, features)
@@ -128,43 +129,31 @@ const VALID_PAINT_SAMPLING_SPACES = new Set<PaintSourceStrokeSamplingSpace>([
   'document', 'stroke', 'stamp',
 ])
 
-const PAINT_DEFAULT_COLOR: ColorRGBA = { r: 0, g: 0, b: 0, a: 0 }
-const SOLID_DEFAULT_COLOR: ColorRGBA = { r: 0, g: 0, b: 0, a: 1 }
-
-const isFiniteNumber = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isFinite(v)
-
 /**
- * Defensive runtime validation of `StrokeInvocation.color`. The public
- * type marks `color` as required, but plain JS / JSON callers can omit
- * it or pass malformed values — the engine must never throw on host
- * input. Returns:
+ * True when the brush carries a coverage-affecting feature that the
+ * optimized GPU stamp shader cannot reproduce byte-identically with
+ * the CPU rasterizer — a custom-tip shape mask or a non-`'none'`
+ * texture (procedural grain/weave/dots, or a custom asset). Brushes
+ * like that force the masked-source CPU coverage path even for solid
+ * paint, so the texture/custom-tip is never silently stripped.
  *
- *   - `null` when the field is missing — the caller picks a default
- *     (transparent for PaintSource strokes, opaque-black for
- *     normal solid strokes), and never reads through an undefined.
- *   - `invalid_argument` when the field is present but malformed.
- *   - the validated, channel-cloned color otherwise.
+ * In the canonical PaintSource model:
+ *
+ *   PaintSource = what appears
+ *   Brush texture / custom tip = coverage
+ *
+ * A solid paint on a textured brush means "solid color through
+ * textured coverage" — not "flat solid color." Treating those two
+ * as equivalent (for example by tier-stripping the texture) would
+ * downgrade the visible result without the host being able to see
+ * or veto it.
  */
-const normalizeStrokeColor = (
-  raw: unknown,
-): EngineResult<ColorRGBA | null> => {
-  if (raw === undefined || raw === null) return ok(null)
-  if (typeof raw !== 'object') {
-    return err('invalid_argument',
-      'StrokeInvocation.color must be a ColorRGBA object')
-  }
-  const c = raw as Partial<ColorRGBA>
-  if (!isFiniteNumber(c.r) || !isFiniteNumber(c.g)
-      || !isFiniteNumber(c.b) || !isFiniteNumber(c.a)) {
-    return err('invalid_argument',
-      'StrokeInvocation.color channels must be finite numbers')
-  }
-  return ok({ r: c.r, g: c.g, b: c.b, a: c.a })
+const brushHasMaskedSourceCoverage = (brush: BrushDefinition): boolean => {
+  if (brush.shape.kind === 'custom') return true
+  const tex = brush.texture?.kind
+  if (tex && tex !== 'none') return true
+  return false
 }
-
-const colorMatches = (a: ColorRGBA, b: ColorRGBA): boolean =>
-  a.r === b.r && a.g === b.g && a.b === b.b && a.a === b.a
 
 /**
  * PaintSource strokes are masked-source compositing rather than colored
@@ -181,7 +170,9 @@ const colorMatches = (a: ColorRGBA, b: ColorRGBA): boolean =>
  * so callers do not get a silently approximated soft-circle preview
  * that would diverge from the underlying brush:
  *
- *   - non-`'none'` `material.family` (watercolor / wet pipeline),
+ *   - `material.family === 'watercolor'` (the K-M wet pipeline does
+ *     not run on the masked-source CPU path; other declared families
+ *     have no engine-side behavior and are accepted),
  *   - non-`'normal'` `composite.stampBlendMode`,
  *   - `texture.mapping === 'rolling'`,
  *   - non-CPU-decodable brush asset variants (`image-bitmap`, `image-data`),
@@ -197,14 +188,15 @@ const validateAndResolvePaintSourceBrushFeatures = (
   brush: BrushDefinition,
   registry: AssetRegistry | undefined,
 ): EngineResult<ResolvedBrushCoverage> => {
-  if (brush.material?.family && brush.material.family !== 'none') {
-    if (brush.material.family === 'watercolor') {
-      return err('unsupported_feature',
-        'PaintSource strokes do not support watercolor / wet material brushes; ' +
-        'either drop `paint` or pick a non-watercolor brush')
-    }
+  // Only `watercolor` has a non-stamp engine pipeline (the K-M wet
+  // simulation) that the masked-source CPU path cannot replicate.
+  // The other declared families (`acrylic`, `oil`, `smudge`) are
+  // author-time labels with no engine-side behavior — masked-source
+  // compositing renders them correctly, so we let them through.
+  if (brush.material?.family === 'watercolor') {
     return err('unsupported_feature',
-      `PaintSource strokes do not support material family '${brush.material.family}'`)
+      'PaintSource strokes do not support watercolor / wet material brushes; ' +
+      'either pick a non-watercolor brush or paint on a non-watercolor layer')
   }
   const stampBlend = brush.composite?.stampBlendMode
   if (typeof stampBlend === 'string' && stampBlend.length > 0 && stampBlend !== 'normal') {
@@ -233,70 +225,66 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
   const features: TierFeatureSet = input.features ?? featuresForTier(tier)
   const cloned: BrushDefinition = JSON.parse(JSON.stringify(input.brush))
   const inv = input.invocation
-  const tiered = applyTierGating(cloned, tier, features, inv.paint !== undefined)
 
-  // Reject paintSamplingSpace on non-PaintSource strokes up front so the
-  // surface stays self-consistent; sampling space without a source is
-  // meaningless and almost certainly a host bug.
-  if (inv.paint === undefined && inv.paintSamplingSpace !== undefined) {
-    return err('invalid_argument',
-      'paintSamplingSpace requires `paint` to be set; ' +
-      'normal solid-color strokes must omit paintSamplingSpace')
-  }
-
-  // Defensive: `color` is typed required, but JS/JSON callers can omit
-  // or malform it. Normalize to either a validated ColorRGBA or null
-  // (= "caller didn't provide color"). Throwing on undefined would
-  // turn a public-API misuse into an uncaught engine error.
-  const normalizedColor = normalizeStrokeColor(inv.color)
-  if (!normalizedColor.ok) return normalizedColor
-
-  // PaintSource path validation. Solid color strokes (paint === undefined)
-  // skip every check below and stay on the optimized stamp renderer path.
-  let resolvedPaint: ResolvedPaintSource | undefined
-  let resolvedSamplingSpace: PaintSourceStrokeSamplingSpace | undefined
-  let resolvedBrushCoverage: ResolvedBrushCoverage | undefined
-  if (inv.paint !== undefined) {
-    // color + paint is rejected — `color` must be either omitted or
-    // equal to the conventional transparent default so existing
-    // callers don't mix the two channels by accident. Omitted color
-    // is treated as "transparent default" since `paint` is the true
-    // color source for these strokes.
-    if (normalizedColor.value !== null
-        && !colorMatches(normalizedColor.value, PAINT_DEFAULT_COLOR)) {
-      return err('invalid_argument',
-        'StrokeInvocation cannot mix `color` and `paint` — ' +
-        'pass `paint` for non-solid sources and omit `color` (or leave it ' +
-        'at the default transparent (r=0,g=0,b=0,a=0))')
-    }
-    if (inv.toolMode === 'erase') {
+  // ----- Draw vs. erase rules. -----
+  // Draw strokes MUST supply `paint`; erase strokes MUST NOT.
+  if (inv.toolMode === 'erase') {
+    if (inv.paint !== undefined) {
       return err('invalid_argument',
         'StrokeInvocation cannot combine `paint` with toolMode "erase" — ' +
         'erase strokes are coverage-only by definition')
     }
-    const featureCheck = validateAndResolvePaintSourceBrushFeatures(tiered, input.assetRegistry)
-    if (!featureCheck.ok) return featureCheck
-    resolvedBrushCoverage = featureCheck.value
-    const sampling = validatePaintSamplingSpace(inv.paintSamplingSpace)
-    if (!sampling.ok) return sampling
-    resolvedSamplingSpace = sampling.value
+    if (inv.paintSamplingSpace !== undefined) {
+      return err('invalid_argument',
+        'paintSamplingSpace is meaningless on erase strokes; omit it')
+    }
+  } else {
+    if (inv.paint === undefined) {
+      return err('invalid_argument',
+        'StrokeInvocation.paint is required for draw strokes — ' +
+        'pass `{ kind: \'solid\', color }` for a plain picked color, or ' +
+        'a gradient / pattern / image PaintSource for advanced paint')
+    }
+  }
+
+  // ----- Paint resolution (draw only). -----
+  let resolvedPaint: ResolvedPaintSource | undefined
+  let resolvedSamplingSpace: PaintSourceStrokeSamplingSpace | undefined
+  let resolvedBrushCoverage: ResolvedBrushCoverage | undefined
+  if (inv.paint !== undefined) {
     const resolved = resolvePaintSource(inv.paint, input.paintContext)
     if (!resolved.ok) return resolved
     resolvedPaint = resolved.value
+    const sampling = validatePaintSamplingSpace(inv.paintSamplingSpace)
+    if (!sampling.ok) return sampling
+    resolvedSamplingSpace = sampling.value
   }
 
-  // Resolve the final stored color. When the caller omitted `color`,
-  // PaintSource strokes default to transparent (paint owns the color
-  // channel) and solid strokes default to opaque black so they match
-  // the historical behavior of the existing renderer path.
-  const resolvedColor: ColorRGBA = normalizedColor.value
-    ?? (inv.paint !== undefined ? PAINT_DEFAULT_COLOR : SOLID_DEFAULT_COLOR)
+  // Tier gating. The renderer-side stamp shader can drop GPU brush
+  // textures at low tier without changing visible output for the
+  // optimized stamp path; the masked-source CPU rasterizer cannot,
+  // because its coverage byte multiplies the brush texture's alpha
+  // directly. Under the canonical PaintSource model the brush
+  // texture / custom-tip mask IS the stroke's coverage shape — so
+  // any brush carrying one always takes the masked-source path
+  // (regardless of paint kind), and tier gating preserves the
+  // texture for it. Erase strokes (no `paint`) and draw strokes on
+  // plain analytic brushes remain drop-eligible.
+  const usesMaskedSourcePath =
+    resolvedPaint !== undefined &&
+    (resolvedPaint.kind !== 'solid' || brushHasMaskedSourceCoverage(cloned))
+  const tiered = applyTierGating(cloned, tier, features, usesMaskedSourcePath)
+
+  if (usesMaskedSourcePath) {
+    const featureCheck = validateAndResolvePaintSourceBrushFeatures(tiered, input.assetRegistry)
+    if (!featureCheck.ok) return featureCheck
+    resolvedBrushCoverage = featureCheck.value
+  }
 
   return ok({
     strokeId: input.strokeId,
     brush: tiered,
     invocation: inv,
-    resolvedColor: { ...resolvedColor },
     resolvedToolMode: inv.toolMode,
     targetLayerId: inv.layerId,
     startedAt: input.startedAt,

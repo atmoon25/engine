@@ -18,7 +18,7 @@ describe('phase 6 — lock config passthrough + isolation', () => {
     }
     const r = lockStrokeConfig({
       brush: withMaterial,
-      invocation: { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L') },
+      invocation: { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('L') },
       strokeId: strokeId('S-mat'),
       startedAt: 0,
     })
@@ -36,7 +36,7 @@ describe('phase 6 — lock config passthrough + isolation', () => {
     }
     const r = lockStrokeConfig({
       brush: withEffects,
-      invocation: { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L') },
+      invocation: { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('L') },
       strokeId: strokeId('S-fx'),
       startedAt: 0,
     })
@@ -47,14 +47,18 @@ describe('phase 6 — lock config passthrough + isolation', () => {
   })
 
   it('preserves asset-ref on shape and texture at the high tier', () => {
+    // Custom shape + custom texture exercise the masked-source CPU
+    // coverage path; rolling mapping would fail the path's
+    // unsupported-feature check, so we use 'document' mapping and
+    // verify the locked config still carries both asset refs verbatim.
     const withAssets: BrushDefinition = {
       ...baseBrush,
-      shape: { kind: 'custom', assetRef: 'shape-asset' },
-      texture: { kind: 'custom', mapping: 'rolling', assetRef: 'tex-asset' },
+      shape: { kind: 'circle', assetRef: 'shape-asset' },
+      texture: { kind: 'grain', mapping: 'document', assetRef: 'tex-asset' },
     }
     const r = lockStrokeConfig({
       brush: withAssets,
-      invocation: { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L') },
+      invocation: { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('L') },
       strokeId: strokeId('S-assets'),
       startedAt: 0,
       performanceTier: 'high',
@@ -73,7 +77,7 @@ describe('phase 6 — lock config passthrough + isolation', () => {
     }
     const r = lockStrokeConfig({
       brush: source,
-      invocation: { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L') },
+      invocation: { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('L') },
       strokeId: strokeId('S-iso'),
       startedAt: 0,
     })
@@ -84,17 +88,18 @@ describe('phase 6 — lock config passthrough + isolation', () => {
     expect(r.value.brush.composite?.strokeOpacity).toBe(0.7)
   })
 
-  it('resolved color snapshots the invocation color at lock time', () => {
+  it('resolved paint snapshots the invocation paint at lock time', () => {
     const color = { r: 0.1, g: 0.2, b: 0.3, a: 0.4 }
     const r = lockStrokeConfig({
       brush: baseBrush,
-      invocation: { brushId: 'b1', color, toolMode: 'draw', layerId: layerId('L') },
+      invocation: { brushId: 'b1', paint: { kind: 'solid', color }, toolMode: 'draw', layerId: layerId('L') },
       strokeId: strokeId('S-color'),
       startedAt: 0,
     })
     expect(r.ok).toBe(true)
     if (!r.ok) return
     color.r = 0.9
-    expect(r.value.resolvedColor.r).toBe(0.1)
+    expect(r.value.resolvedPaint?.kind).toBe('solid')
+    expect((r.value.resolvedPaint as { kind: 'solid'; color: { r: number } }).color.r).toBe(0.1)
   })
 })

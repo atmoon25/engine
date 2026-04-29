@@ -71,7 +71,6 @@ describe('PaintSource strokes with document brush texture mapping', () => {
     const { engine, renderer, layerId } = setup()
     const r = engine.beginStroke({
       brushId: 'doc-tex',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
@@ -87,7 +86,6 @@ describe('PaintSource strokes with document brush texture mapping', () => {
     const { engine, layerId } = setup()
     const r = engine.beginStroke({
       brushId: 'roll-tex',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
@@ -108,7 +106,6 @@ describe('PaintSource strokes with document brush texture mapping', () => {
     const drawAt = (x0: number, x1: number) => {
       const begin = engine.beginStroke({
         brushId: 'doc-tex',
-        color: { r: 0, g: 0, b: 0, a: 0 },
         toolMode: 'draw',
         layerId,
         paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
@@ -184,7 +181,6 @@ describe('PaintSource strokes with document brush texture mapping', () => {
     const { engine, renderer, layerId } = setup()
     const r = engine.beginStroke({
       brushId: 'doc-tex',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: { kind: 'solid', color: { r: 0.2, g: 0.6, b: 0.9, a: 1 } },
@@ -211,7 +207,6 @@ describe('PaintSource strokes with document brush texture mapping', () => {
     const { engine, renderer, layerId } = setup()
     const r = engine.beginStroke({
       brushId: 'doc-tex',
-      color: { r: 0, g: 0, b: 0, a: 0 },
       toolMode: 'draw',
       layerId,
       paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },

@@ -87,7 +87,7 @@ describe('engine — stroke raster constraints', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId,
         constraint: {
           kind: 'mask-inline',
           source: { kind: 'binary-mask', width: SIZE, height: SIZE, data },
@@ -112,7 +112,7 @@ describe('engine — stroke raster constraints', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId,
         constraint: {
           kind: 'mask-inline',
           source: { kind: 'binary-mask', width: SIZE, height: SIZE, data },
@@ -209,7 +209,7 @@ describe('engine — mask-ref stroke', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId,
         constraint: { kind: 'mask-ref', maskId: reg.value.maskId },
       },
       beginEvent(15, 15, 0),
@@ -230,7 +230,7 @@ describe('engine — outside-mode stroke', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId,
         constraint: {
           kind: 'mask-inline',
           source: { kind: 'binary-mask', width: SIZE, height: SIZE, data: centerRectMask() },
@@ -250,7 +250,7 @@ describe('engine — outside-mode stroke', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId,
         constraint: {
           kind: 'mask-inline',
           source: { kind: 'binary-mask', width: SIZE, height: SIZE, data: centerRectMask() },
@@ -319,7 +319,7 @@ describe('engine — wet stroke + constraint', () => {
     const r = engine.beginStroke(
       {
         brushId: watercolorBrush.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw',
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw',
         layerId: lr.value.layerId,
         constraint: {
           kind: 'mask-inline',
@@ -361,7 +361,7 @@ describe('engine — no-op constrained stroke does not record history', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lr.value.layerId,
         constraint: {
           kind: 'mask-inline',
           source: { kind: 'binary-mask', width: SIZE, height: SIZE, data: centerRectMask() },
@@ -389,7 +389,7 @@ describe('engine — eraser respects constraint at composite time', () => {
     const r = engine.beginStroke(
       {
         brushId: ERASER.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'erase', layerId,
+        toolMode: 'erase', layerId,
         constraint: {
           kind: 'mask-inline',
           source: { kind: 'binary-mask', width: SIZE, height: SIZE, data },

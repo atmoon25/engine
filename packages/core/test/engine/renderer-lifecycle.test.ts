@@ -78,7 +78,7 @@ describe('renderer lifecycle — Phase 2', () => {
     const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
     if (!lr.ok) throw new Error('addLayer failed')
     const s = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lr.value.layerId },
       beginEvent(0, 0, 0),
     )
     if (!s.ok) throw new Error('begin failed')
@@ -102,7 +102,7 @@ describe('renderer lifecycle — Phase 2', () => {
     const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
     if (!lr.ok) throw new Error('addLayer failed')
     const s = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lr.value.layerId },
       beginEvent(1, 1, 0),
     )
     if (!s.ok) throw new Error('begin failed')

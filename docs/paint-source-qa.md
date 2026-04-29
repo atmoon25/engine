@@ -1,10 +1,15 @@
 # PaintSource QA harness
 
 A confidence pass for the BrushCoverageMask × PaintSource × Composite
-stroke pivot landed in PR #50 and PR #51. This is **not** a new
-drawing feature — it is a deterministic regression suite you can run
-locally, in vitest, and through Playwright / Codex via a browser
-global.
+stroke pivot. This is **not** a new drawing feature — it is a
+deterministic regression suite you can run locally, in vitest, and
+through Playwright / Codex via a browser global.
+
+The harness assumes the engine's canonical paint model: every visible
+operation takes a `PaintSource`, including the simple solid case
+(`{ kind: 'solid', color }`). There is no parallel `color` input to
+verify — every scenario constructs paint exclusively through
+`PaintSource`.
 
 The harness runs every scenario on an in-memory mock renderer (no
 WebGL, no canvas), so:

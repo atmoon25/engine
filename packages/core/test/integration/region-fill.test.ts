@@ -268,7 +268,7 @@ describe('engine.fillRegion — deterministic region fill', () => {
 
     const stroke = engine.beginStroke(
       {
-        brushId: PENCIL.id, color: { r: 0, g: 0, b: 0, a: 1 },
+        brushId: PENCIL.id, paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } },
         toolMode: 'draw', layerId,
       },
       beginEvent(0, 0, 0),
@@ -427,7 +427,7 @@ describe('engine — region-ref stroke constraints', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId,
         constraint: { kind: 'region-ref', regionMapId: rm, regionId: 1 },
       },
       beginEvent(1, 1, 0),
@@ -449,7 +449,7 @@ describe('engine — region-ref stroke constraints', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId,
         constraint: { kind: 'region-ref', regionMapId: rm, regionId: 1 },
       },
       beginEvent(0, 0, 0), // (0,0) is region 0, blocked under inside mode
@@ -466,7 +466,7 @@ describe('engine — region-ref stroke constraints', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId,
         constraint: { kind: 'region-ref', regionMapId: rm, regionId: 1, mode: 'outside' },
       },
       beginEvent(1, 1, 0), // inside region 1 — outside mode should block
@@ -483,7 +483,7 @@ describe('engine — region-ref stroke constraints', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId,
         constraint: { kind: 'region-ref', regionMapId: rm, regionId: 1, mode: 'outside' },
       },
       beginEvent(0, 0, 0), // region 0 — outside mode allows
@@ -498,7 +498,7 @@ describe('engine — region-ref stroke constraints', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId,
         constraint: { kind: 'region-ref', regionMapId: rm, regionId: 0 },
       },
       beginEvent(0, 0, 0),
@@ -514,7 +514,7 @@ describe('engine — region-ref stroke constraints', () => {
     const r = engine.beginStroke(
       {
         brushId: PENCIL.id,
-        color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId,
+        paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId,
         constraint: { kind: 'region-ref', regionMapId: 'no-such-rm', regionId: 1 },
       },
       beginEvent(1, 1, 0),

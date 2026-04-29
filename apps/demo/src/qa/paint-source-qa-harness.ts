@@ -36,6 +36,13 @@ export const QA_BRUSH_ID = 'paint-source-qa-brush'
  * spacing so a short stroke produces enough stamps to cover a
  * non-trivial coverage region. Smoothing is off to keep input →
  * output mapping predictable.
+ *
+ * The procedural grain texture is a coverage-affecting alpha
+ * source — the canonical PaintSource model treats it as part of
+ * the stroke's coverage shape. Keeping it on the QA brush guarantees
+ * every scenario takes the masked-source CPU coverage path so
+ * preview-tile / finalize / mask-clip semantics are exercised
+ * uniformly.
  */
 export const QA_BRUSH: BrushDefinition = {
   id: QA_BRUSH_ID,
@@ -43,6 +50,7 @@ export const QA_BRUSH: BrushDefinition = {
   stamp: { size: 12, opacity: 1 },
   path: { spacing: { base: 0.4, minDistance: 0 }, smoothing: { mode: 'none' } },
   shape: { kind: 'circle', hardness: 0.6 },
+  texture: { kind: 'grain', mapping: 'per-stamp', scale: 1 },
 }
 
 /** Convenience: layer id type alias for the harness. */

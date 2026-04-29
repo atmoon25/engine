@@ -102,12 +102,16 @@ engine.getRasterMaskInfo(maskId): RasterMaskInfo | null
 ```ts
 type StrokeInvocation = {
   brushId: string
-  color: ColorRGBA
   toolMode: 'draw' | 'erase'
   layerId: LayerId
+  paint?: PaintSource          // required for draw, omitted for erase
+  paintSamplingSpace?: PaintSourceStrokeSamplingSpace
   constraint?: RasterConstraint
 }
 ```
+
+Solid color is just `paint: { kind: 'solid', color }`. See
+`docs/paint-source-strokes.md` for the full canonical paint model.
 
 If `beginStroke` receives an inside-mode mask and the first input point is
 outside the mask, it returns `blocked` and never creates a session.

@@ -9,6 +9,9 @@ import type { ResolvedWatercolorParams } from '../types/wet-sim.js'
 import { resolveWatercolorParams } from '../materials/watercolor-params.js'
 import { getPigmentPreset, resolveCustomRgb } from '../materials/pigment-presets.js'
 import { srgbToLinearTriplet } from '../materials/kubelka-munk.js'
+import { representativeColorFromResolvedPaint } from '../engine/operations/paint-source.js'
+
+const WET_DEFAULT_COLOR = { r: 0, g: 0, b: 0, a: 1 } as const
 import { STANDARD_CAPABILITIES } from '../types/document-package.js'
 import type { DocumentSnapshot } from '../types/document.js'
 import type { DrawingRenderer } from '../types/renderer.js'
@@ -195,10 +198,18 @@ export const createWetSimulationModule = (
       const resolved = resolveWatercolorParams(brushParams, layerState.layerParams)
       layerState.resolvedParams = resolved
 
-      // Resolve pigment K,S once per stroke.
+      // Resolve pigment K,S once per stroke. PaintSource is the
+      // canonical color model; for custom-rgb pigment we pull the
+      // representative color from the resolved paint (solid → its
+      // color; the watercolor pipeline rejects non-solid PaintSource
+      // strokes at lock time, so this branch effectively only sees
+      // solid paint in practice).
       let preset = getPigmentPreset(resolved.pigmentKS)
       if (preset.id === 'custom-rgb' || resolved.pigmentKS === 'custom-rgb') {
-        preset = resolveCustomRgb(cfg.resolvedColor)
+        const strokeColor = cfg.resolvedPaint
+          ? representativeColorFromResolvedPaint(cfg.resolvedPaint)
+          : WET_DEFAULT_COLOR
+        preset = resolveCustomRgb(strokeColor)
       }
       const ks = {
         K: { r: preset.ks.K.r, g: preset.ks.K.g, b: preset.ks.K.b },

@@ -15,7 +15,7 @@ describe('lockStrokeConfig', () => {
   it('produces a deterministic snapshot', () => {
     const r = lockStrokeConfig({
       brush,
-      invocation: { brushId: 'b1', color: { r: 1, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L1') },
+      invocation: { brushId: 'b1', paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('L1') },
       strokeId: strokeId('S1'),
       startedAt: 100,
     })
@@ -30,7 +30,7 @@ describe('lockStrokeConfig', () => {
   it('rejects mismatched brush id', () => {
     const r = lockStrokeConfig({
       brush,
-      invocation: { brushId: 'other', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L1') },
+      invocation: { brushId: 'other', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('L1') },
       strokeId: strokeId('S2'),
       startedAt: 100,
     })
@@ -40,7 +40,7 @@ describe('lockStrokeConfig', () => {
   it('defaults performanceTier to high when not supplied', () => {
     const r = lockStrokeConfig({
       brush,
-      invocation: { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L1') },
+      invocation: { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('L1') },
       strokeId: strokeId('S3'),
       startedAt: 0,
     })
@@ -48,15 +48,21 @@ describe('lockStrokeConfig', () => {
     if (r.ok) expect(r.value.performanceTier).toBe('high')
   })
 
-  it('strips brush textures on the low tier', () => {
+  it('strips brush textures on the low tier for erase strokes (no masked-source coverage)', () => {
+    // Erase strokes never reach the masked-source CPU coverage path
+    // — their brush.texture only feeds the renderer-side stamp
+    // shader's GPU upload, which low tier rightly drops. Draw
+    // strokes with a textured brush keep the texture (it is part
+    // of the stroke's coverage shape under the canonical
+    // PaintSource model); see `texture-gating.test.ts`.
     const withTexture: BrushDefinition = {
       ...brush,
-      texture: { kind: 'grain', mapping: 'rolling', scale: 1 },
+      texture: { kind: 'grain', mapping: 'per-stamp', scale: 1 },
       dynamics: { jitter: { size: 0.2 } },
     }
     const r = lockStrokeConfig({
       brush: withTexture,
-      invocation: { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L1') },
+      invocation: { brushId: 'b1', toolMode: 'erase', layerId: layerId('L1') },
       strokeId: strokeId('S4'),
       startedAt: 0,
       performanceTier: 'low',
@@ -75,7 +81,7 @@ describe('lockStrokeConfig', () => {
     }
     const r = lockStrokeConfig({
       brush: tight,
-      invocation: { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L1') },
+      invocation: { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('L1') },
       strokeId: strokeId('S5'),
       startedAt: 0,
       performanceTier: 'low',
@@ -87,7 +93,7 @@ describe('lockStrokeConfig', () => {
   it('resolves draw strokes to a normal blend mode by default', () => {
     const r = lockStrokeConfig({
       brush,
-      invocation: { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L1') },
+      invocation: { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('L1') },
       strokeId: strokeId('S6'),
       startedAt: 0,
     })
@@ -98,7 +104,7 @@ describe('lockStrokeConfig', () => {
   it('forces destination-out for erase strokes regardless of brush hint', () => {
     const r = lockStrokeConfig({
       brush,
-      invocation: { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'erase', layerId: layerId('L1') },
+      invocation: { brushId: 'b1', toolMode: 'erase', layerId: layerId('L1') },
       strokeId: strokeId('S7'),
       startedAt: 0,
     })
@@ -113,7 +119,7 @@ describe('lockStrokeConfig', () => {
     }
     const r = lockStrokeConfig({
       brush: eraserStyle,
-      invocation: { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L1') },
+      invocation: { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('L1') },
       strokeId: strokeId('S8'),
       startedAt: 0,
     })
@@ -128,7 +134,7 @@ describe('lockStrokeConfig', () => {
     }
     const r = lockStrokeConfig({
       brush: broken,
-      invocation: { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layerId('L1') },
+      invocation: { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layerId('L1') },
       strokeId: strokeId('S9'),
       startedAt: 0,
     })

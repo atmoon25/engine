@@ -239,11 +239,14 @@ export const wireBrushSettingsPanel = (deps: {
     const targetLayerId = isWatercolor ? previewWetLayerId : previewPaintLayerId
     previewEngine.setActiveLayer(targetLayerId)
     const samples = sampleStroke()
+    const isEraser = workingDef.id === 'preset-eraser'
     const r = previewEngine.beginStroke({
       brushId: workingDef.id,
-      color: { r: 0.13, g: 0.13, b: 0.13, a: 1 },
-      toolMode: workingDef.id === 'preset-eraser' ? 'erase' : 'draw',
+      toolMode: isEraser ? 'erase' : 'draw',
       layerId: targetLayerId,
+      ...(isEraser
+        ? {}
+        : { paint: { kind: 'solid', color: { r: 0.13, g: 0.13, b: 0.13, a: 1 } } as const }),
     }, { kind: 'begin', sample: samples[0]! })
     if (!r.ok) return
     const sid = r.value.strokeId

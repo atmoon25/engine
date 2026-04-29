@@ -38,7 +38,7 @@ describe('fx manager <-> engine integration', () => {
     })
 
     const begin = engine.beginStroke(
-      { brushId: 'b1', color: { r: 1, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
       beginEvent(10, 10, 0),
     )
     if (!begin.ok) throw new Error('begin')
@@ -82,7 +82,7 @@ describe('fx manager <-> engine integration', () => {
     })
 
     const begin = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
       beginEvent(10, 10, 0),
     )
     if (!begin.ok) throw new Error('begin')
@@ -105,7 +105,7 @@ describe('fx manager <-> engine integration', () => {
     if (!layer.ok) throw new Error('layer')
 
     const begin = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
       beginEvent(10, 10, 0),
     )
     expect(begin.ok).toBe(true)
@@ -140,7 +140,7 @@ describe('fx manager <-> engine integration', () => {
     fx.setEnabled(false)
 
     const begin = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: layer.value.layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: layer.value.layerId },
       beginEvent(10, 10, 0),
     )
     if (!begin.ok) throw new Error('begin')

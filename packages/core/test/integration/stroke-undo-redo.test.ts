@@ -25,7 +25,7 @@ describe('stroke / undo / redo', () => {
     // The first entry is `add_layer`. We need to count stroke entries below.
 
     const r = engine.beginStroke(
-      { brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 1 }, toolMode: 'draw', layerId: lr.value.layerId },
+      { brushId: 'b1', paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, toolMode: 'draw', layerId: lr.value.layerId },
       beginEvent(0, 0, 0),
     )
     if (!r.ok) throw new Error('begin failed')

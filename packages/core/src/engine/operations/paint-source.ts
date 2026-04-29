@@ -1062,3 +1062,36 @@ export const sampledColorToBytes = (
   b: Math.round(clamp01(color.b) * 255),
   a: Math.round(clamp01(color.a) * 255),
 })
+
+/**
+ * Single representative color for a resolved PaintSource. Used by
+ * paths that fundamentally need one color value — the optimized
+ * solid stamp renderer (which only sees solid paint), the watercolor
+ * K/S `custom-rgb` preset, and FX hooks reading a stroke's broadcast
+ * color. The masked-source CPU path samples per-pixel and never
+ * consults this — it goes directly through
+ * {@link sampleResolvedPaintSourceAtPoint}.
+ *
+ *   - solid              → the paint's color
+ *   - linear / radial    → the first stop's color
+ *   - rainbow            → opaque red (the rainbow's hue origin)
+ *   - procedural-pattern → the foreground color
+ *   - image-pattern      → the optional tint, falling back to opaque white
+ */
+export const representativeColorFromResolvedPaint = (
+  paint: ResolvedPaintSource,
+): ColorRGBA => {
+  switch (paint.kind) {
+    case 'solid':
+      return paint.color
+    case 'linear-gradient':
+    case 'radial-gradient':
+      return paint.stops[0]?.color ?? { r: 0, g: 0, b: 0, a: 1 }
+    case 'rainbow-gradient':
+      return { r: 1, g: 0, b: 0, a: paint.alpha }
+    case 'procedural-pattern':
+      return paint.foreground
+    case 'image-pattern':
+      return paint.tint ?? { r: 1, g: 1, b: 1, a: 1 }
+  }
+}

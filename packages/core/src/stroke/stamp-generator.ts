@@ -1,6 +1,7 @@
 import type { LockedStrokeConfig } from '../types/stroke.js'
 import type { StampCommand } from '../types/renderer.js'
 import type { NormalizedInputSample } from '../types/input.js'
+import type { ColorRGBA } from '../types/primitives.js'
 import { applySmoothing } from './smoothing.js'
 import { evaluateDynamics, type DynamicsResult } from './dynamics.js'
 import { dynamicSpacingMultiplier, nextStampDistance } from './spacing.js'
@@ -8,6 +9,19 @@ import { decimateSample } from './decimation.js'
 import { PointHistory, type ProcessedPoint } from './point-history.js'
 import { hypot } from '../util/math.js'
 import { featuresForTier } from '../performance/features.js'
+import { representativeColorFromResolvedPaint } from '../engine/operations/paint-source.js'
+
+/**
+ * Color baked into every {@link StampCommand} the renderer's optimized
+ * stamp shader path multiplies through stamp coverage. PaintSource is
+ * the canonical model — solid paint contributes its color directly;
+ * non-solid paint goes through the masked-source CPU coverage path
+ * and the stamp color is unused there but still has to be a valid
+ * value, so we use a representative sample from the resolved paint.
+ * Erase strokes carry no paint and the renderer interprets the alpha
+ * channel as coverage / mass, so opaque-black is a safe fallback.
+ */
+const ERASE_STAMP_COLOR: ColorRGBA = { r: 0, g: 0, b: 0, a: 1 }
 
 export type StampGeneratorWarning = { code: string; message: string }
 
@@ -33,6 +47,13 @@ export class StampGenerator {
    * the texture-mapping shader in `per-stroke` mode.
    */
   private readonly strokeSeed: number
+  /**
+   * Color baked into each {@link StampCommand}. Derived once from the
+   * locked PaintSource (solid → its color; non-solid → a representative
+   * sample) so the renderer's optimized stamp shader path has the
+   * single color it requires for solid-paint draw strokes.
+   */
+  private readonly stampColor: ColorRGBA
 
   constructor(private readonly config: LockedStrokeConfig, rng: () => number = Math.random) {
     this.rng = rng
@@ -42,6 +63,9 @@ export class StampGenerator {
     // Decimate samples that are closer than a tenth of the base stamp distance.
     this.decimationMinDistance = Math.max(0.25, this.threshold * 0.1)
     this.strokeSeed = rng()
+    this.stampColor = config.resolvedPaint
+      ? { ...representativeColorFromResolvedPaint(config.resolvedPaint) }
+      : { ...ERASE_STAMP_COLOR }
   }
 
   process(samples: readonly NormalizedInputSample[]): StampGeneratorOutput {
@@ -173,7 +197,7 @@ export class StampGenerator {
       rotation: (this.config.brush.shape.rotation ?? 0) + dyn.rotationOffset,
       aspect: this.config.brush.shape.aspectRatio ?? 1,
       texStrokeSeed: this.strokeSeed,
-      color: this.config.resolvedColor,
+      color: this.stampColor,
     }
     out.push(stamp)
   }

@@ -51,7 +51,7 @@ describe('PaintSource stroke image-pattern lifecycle', () => {
     })
     if (!reg.ok) throw new Error('register failed')
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'image-pattern', imageId: reg.value.imageId, repeat: 'repeat' },
       paintSamplingSpace: 'document',
     }, beginEvent(20, 20, 0))
@@ -81,7 +81,7 @@ describe('PaintSource stroke image-pattern lifecycle', () => {
     })
     if (!reg.ok) throw new Error('register failed')
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'image-pattern', imageId: reg.value.imageId, repeat: 'repeat' },
     }, beginEvent(20, 20, 0))
     if (!r.ok) throw new Error('begin')
@@ -103,7 +103,7 @@ describe('PaintSource stroke image-pattern lifecycle', () => {
     if (!reg.ok) throw new Error('register failed')
     engine.releasePaintImage(reg.value.imageId)
     const r = engine.beginStroke({
-      brushId: 'b1', color: { r: 0, g: 0, b: 0, a: 0 }, toolMode: 'draw', layerId,
+      brushId: 'b1', toolMode: 'draw', layerId,
       paint: { kind: 'image-pattern', imageId: reg.value.imageId },
     }, beginEvent(20, 20, 0))
     expect(r.ok).toBe(false)

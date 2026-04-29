@@ -24,6 +24,13 @@ export type WebInputAdapterOptions = {
   readonly canvas: HTMLCanvasElement
   readonly engine: DrawingEngine
   readonly defaultBrushId: string
+  /**
+   * Selected palette color for plain solid-color draw strokes. The
+   * adapter wraps the returned color into a `{ kind: 'solid', color }`
+   * PaintSource — PaintSource is the canonical visible-paint model.
+   * Hosts that drive paint exclusively through {@link getPaintSource}
+   * can omit this getter.
+   */
   readonly getStrokeColor?: () => ColorRGBA
   readonly getToolMode?: () => ToolMode
   readonly getActiveLayerId?: () => LayerId | null
@@ -31,16 +38,15 @@ export type WebInputAdapterOptions = {
   readonly getBrushId?: () => string
   /**
    * Optional per-stroke PaintSource. When the getter returns a
-   * non-null value, the stroke is started as a PaintSource stroke
-   * (`StrokeInvocation.paint`). The legacy `getStrokeColor` is
-   * ignored for that stroke and the engine validates the combination
-   * (e.g. paint + erase rejects with `invalid_argument`). Hosts that
-   * never want PaintSource strokes can omit this field.
+   * non-null value, the stroke is started with that PaintSource
+   * directly. When the getter returns null / undefined or is omitted
+   * the adapter falls back to wrapping {@link getStrokeColor} into a
+   * solid PaintSource. Erase strokes never carry paint regardless.
    */
   readonly getPaintSource?: () => PaintSource | null | undefined
   /**
    * Optional sampling space for the PaintSource stroke. Defaults to
-   * `'document'`. Ignored when `getPaintSource` returns null/undefined.
+   * `'document'`. Ignored when the resolved paint is solid.
    */
   readonly getPaintSamplingSpace?: () => PaintSourceStrokeSamplingSpace | undefined
   /**
@@ -302,22 +308,30 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
     if (!layerId) return
     const begin = normalizeBeginEvent(event, mapper)
     const constraint = options.getStrokeConstraint?.()
-    const paint = options.getPaintSource?.()
-    const samplingSpace = paint ? options.getPaintSamplingSpace?.() : undefined
+    const advancedPaint = options.getPaintSource?.()
     const toolMode = options.getToolMode?.() ?? 'draw'
-    // PaintSource strokes never combine with `color` — pass the
-    // conventional default transparent so the engine accepts the
-    // invocation. Solid color strokes still take the existing path.
-    const color = paint
-      ? { r: 0, g: 0, b: 0, a: 0 }
-      : (options.getStrokeColor?.() ?? { r: 0, g: 0, b: 0, a: 1 })
+    // PaintSource is the canonical paint model. For draw strokes we
+    // either forward an advanced paint source (gradient/pattern/image)
+    // or wrap the palette color into a solid PaintSource. Erase
+    // strokes carry no paint at all.
+    let paint: PaintSource | undefined
+    if (toolMode === 'draw') {
+      if (advancedPaint) {
+        paint = advancedPaint
+      } else {
+        const palette = options.getStrokeColor?.() ?? { r: 0, g: 0, b: 0, a: 1 }
+        paint = { kind: 'solid', color: palette }
+      }
+    }
+    const samplingSpace = paint && paint.kind !== 'solid'
+      ? options.getPaintSamplingSpace?.()
+      : undefined
     const result = engine.beginStroke({
       brushId: options.getBrushId?.() ?? defaultBrushId,
-      color,
       toolMode,
       layerId,
       ...(constraint && constraint.kind !== 'none' ? { constraint } : {}),
-      ...(paint ? { paint } : {}),
+      ...(paint !== undefined ? { paint } : {}),
       ...(samplingSpace !== undefined ? { paintSamplingSpace: samplingSpace } : {}),
     }, begin)
     if (!result.ok) {
