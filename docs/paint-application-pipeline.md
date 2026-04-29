@@ -796,12 +796,113 @@ Phase 3 **does not** affect:
 * **PaintSource sampling.** Paper texture never carries pigment
   color — it modulates surface response only.
 
+### Phase 4 — watercolor polish (visual believability)
+
+## Watercolor as a Material — Phase 4 visual polish
+
+Phase 4 improves watercolor material behavior. It does not change the architecture:
+- PaintSource still defines pigment.
+- Brush texture/custom-tip still defines deposit mass.
+- Paper texture still defines document/layer-fixed surface response.
+- Watercolor material behavior controls bleed, edge bloom, granulation, and drying.
+
+Phase 4 promotes two formerly-no-op resolver fields
+(`WatercolorLayerParams.absorbency`, `WatercolorParams.dilution`) into
+real shader inputs and ships four new "flavour" presets that exercise
+the resulting behaviour. No new params, no new architecture, no GPU
+rewrite. The earlier Phase 1/2/2B/3 contracts are byte-stable.
+
+#### Implemented effects
+
+| Effect | Implemented behavior | Controlled by |
+| --- | --- | --- |
+| Edge bloom | Front-coupled deposit pass (`wet-edge-deposit-frag`) accumulates pigment mass at the receding wet front, gated on a wetness-gradient smoothstep band so the rim is a narrow boundary, not a hard outline. Per-tick mass boost is capped at `0.10 × rimIntensity` and only fires at genuine wet→dry transitions (the `wetOnDryGate` neighbour check); two adjacent wet pools never produce a phantom rim. | `edgeDarkening` (intensity), `rimIntensity` (per-tick ceiling), `rimWidth` (smoothstep band — narrow = crisp rim, wide = soft halo) |
+| Granulation | Same front-coupled deposit pass adds a per-tick additive mass term where wetness is receding AND the paper height sample is in a trough (`(1 - h)²`). Additive-only so it can't compound a wash to alpha = 1; bounded by per-tick rate × drying-window length. Granulation goes to zero on smooth paper because `(1 - h)²` collapses there; rough paper produces visible speckle that respects document-fixed paper sampling, so two strokes overlapping on the canvas reveal aligned grain. | `granulation` (per-brush deposit knob), `paperGrainStrength` (deposit-time mass × paper modulation), `paperTooth` (capillary channelisation that drives the front into the troughs) |
+| Drying / evaporation | `wet-evaporate-frag` decays R (standing water) and G (paper-held moisture) per tick. Phase 4 multiplies the per-tick decay by `mix(1.0, 0.5, dilution)` so a wetter wash visibly takes ~10s to settle instead of ~5s — the legacy curve is recovered byte-for-byte at `dilution = 0`. The wet-simulation module mirrors the same `mix(1.0, 0.5, dilution)` in its CPU-side quiescence pump so the rAF loop stops when the GPU stops, never mid-drying. The wet-seed pass stays scoped to mass-delta texels (Phase 2 invariant), so drawing stroke 2 elsewhere on the canvas does NOT re-wet stroke 1's dried pigment. | `dryingRate` (per-frame decay), `dilution` (slows the decay, brush-scope), `edgeDarkening` (subordinate ×0.6 evaporate-side rim drying bias — the dedicated deposit pass owns the rim look) |
+| Bleed / diffusion | `wet-diffuse-frag` runs N Jacobi iterations per tick, with `diffuseRate = bleed` and `wetGate = smoothstep(0.002, 0.08, wetness)` so the spread saturates as soon as the paper is reliably wet, and capillary `wet-capillary-frag` consumes paper-tooth-shaped gradients (channels through troughs, resists peaks) plus a backrun term and an outward water-spread term that share the per-tick transport budget so common presets don't drift into centre-pooling. Surface tension damps the wet front in proportion to its curvature so high-tooth presets can develop an irregular silhouette without running away into incoherent fingers. | `bleed`, `capillaryRadius`, `backrunStrength`, `paperTooth`, `surfaceTension`, `cellMode` / `cellThreshold` / `cellSoftness` / `cellScale` / `cellDepth` |
+| Paper interaction | Three shader paths read paper height in document coordinates: `wet-deposit-frag` (deposit mass × paper height via `paperGrainStrength`), `wet-capillary-frag` (channelisation via `paperTooth`), `wet-edge-deposit-frag` (sedimentation via `granulation`). Paper sampling is document-fixed so two strokes overlapping on the canvas reveal aligned grain, and the same paper sample feeds the K-M compositor's final alpha modulation so paper texture remains visible through heavy washes. Phase 4 wires `WatercolorLayerParams.absorbency` into the `wet-seed-frag` pass, biasing the R (standing water) vs G (paper-held moisture) channels symmetrically around 0.5 — high absorbency drinks water into the paper, low absorbency leaves water beading on top. The default 0.5 reproduces the prior baseline exactly. | `paperGrainStrength`, `paperTooth`, `granulation`, `paperId`, `paperScale`, `absorbency` |
+
+#### Phase 4 does NOT implement
+
+Phase 4 does not implement:
+- physically complete watercolor simulation
+- live interactive fluid regions
+- acrylic/impasto height
+- blend modes
+- full paper fiber simulation
+
+It also does NOT add new params or capability flags. The wiring uses
+existing resolver fields (`absorbency`, `dilution`) that previously
+landed in `ResolvedWatercolorParams` without ever reaching a shader.
+
+#### Param wiring (what Phase 4 changes at the shader interface)
+
+```
+wet-seed-frag        — gains  uniform float u_absorbency
+                       biases R (standing water) vs G (paper moisture)
+                       symmetrically around 0.5; legacy at 0.5.
+
+wet-evaporate-frag   — gains  uniform float u_dilution
+                       slows per-tick decay by mix(1.0, 0.5, dilution);
+                       legacy at dilution = 0.
+
+wet-edge-deposit-frag — unchanged shader, more aggressive presets.
+wet-capillary-frag   — unchanged shader, more aggressive presets.
+wet-deposit-frag     — unchanged.
+km-composite-frag    — unchanged.
+```
+
+Both new uniforms have legacy-compatible defaults so a layer / brush
+that omits the field reads identical to the Phase 3 behaviour.
+
+#### Phase 4 presets
+
+Four "flavour" presets ship in `apps/demo/src/brushes/families.ts` so
+the polish behaviour is immediately visible in the demo. Each preset
+emphasises ONE material property; they all share `watercolorBaselineParams`
+and override only the knobs that define their character:
+
+* **Soft Wash** — high `dilution` (0.6) → halved evaporate decay,
+  wide soft rim (`rimWidth: 0.28`), low `granulation`/`paperTooth`.
+  Demonstrates the dilution → drying coupling.
+* **Granulating Wash** — high `granulation` (0.7) + high `paperTooth`
+  (0.5). Pair with `paperId: 'rough-300'` at the layer; the
+  capillary front fingers along grain and pigment sediments into
+  paper valleys at the wet front.
+* **Dry Brush** — low `flow` (0.4) / `dilution` (0.05) plus a brush-
+  side `texture: paper-grain` and high `paperGrainStrength` (0.55).
+  The deposit reads as a toothy scrape, not a wash.
+* **Edge Bloom** — high `edgeDarkening` (0.95), narrow `rimWidth`
+  (0.12), bumped `rimIntensity` (1.3). The wet front leaves a crisp,
+  richer rim than the cauliflower-oriented `Bloom` preset, which
+  prioritises backrun spread instead.
+
+#### Manual QA flow (matches the visual QA scenarios)
+
+The deterministic QA scenarios in
+`apps/demo/src/qa/watercolor-polish-phase4-qa.test.ts` mirror the
+manual demo workflow so a reviewer can map a code-level test to a
+visible preset. Scenarios:
+
+```
+watercolor-polish-soft-wash
+watercolor-polish-edge-bloom
+watercolor-polish-granulation-rough-paper
+watercolor-polish-granulation-smooth-paper
+watercolor-polish-dry-brush
+watercolor-polish-rainbow-wash
+watercolor-polish-two-tone-dab
+watercolor-polish-bleed-low-vs-high
+watercolor-polish-drying-settle
+watercolor-polish-paper-comparison
+watercolor-polish-absorbency
+```
+
 ### Roadmap
 
-* **Phase 4** — watercolor polish: bleed / edge bloom / granulation
-  / drying refinements that build on Phases 1–3 — including
-  paper-fixed wetness seeding so absorbent papers visibly absorb
-  water faster on initial deposit.
+* **Phase 5+** — selectable pigment library / two-pigment K-M mixing,
+  smudge tool sharing the wet-sim transport, watercolor-on-acrylic
+  cross-material composition.
 * **Later** — acrylic / impasto material layer, oil / smudge
   material families.
 

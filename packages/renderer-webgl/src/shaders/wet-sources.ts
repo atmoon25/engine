@@ -552,6 +552,21 @@ uniform sampler2D u_pigmentA;       // pigmentA AFTER this batch's deposit
 uniform sampler2D u_previousPigment; // pigmentA BEFORE this batch's deposit
 uniform float u_wetness;   // brush wetness param (0..1)
 uniform float u_flow;      // brush flow — adds to standing water R channel
+// Phase 4 polish — sheet-scope absorbency (layer.materialParams.absorbency).
+// 0 = bone-dry, hydrophobic paper that beads water on top
+//     (R bumped, G held back — standing water lingers, paper barely
+//     wicks). Seen in waxed / coated papers and in the deeply
+//     non-watercolor "shiny" feel.
+// 1 = thirsty paper that drinks water immediately into its fibres
+//     (R attenuated, G boosted — there's almost no standing water but
+//     the paper-moisture reserve is full, so diffusion stays active
+//     long after a stroke goes matt). Seen in unsized / heavy rough
+//     watercolor paper.
+// 0.5 = balanced (the legacy behaviour byte-for-byte).
+// Promoted from a no-op resolver field to a real shader uniform during
+// the Phase 4 polish pass. See docs/paint-application-pipeline.md
+// "Phase 4 — watercolor polish" for the contract.
+uniform float u_absorbency;
 
 void main() {
   vec4 pig = texture(u_pigmentA, v_uv);
@@ -569,7 +584,19 @@ void main() {
   float seed = smoothstep(0.002, 0.06, delta);
   // R = standing water depth, scales with brush flow so a washy brush
   // pools more. G = paper moisture, scales with brush wetness directly.
-  outWet = vec4(seed * u_flow, seed * u_wetness, 0.0, 1.0);
+  // Absorbency biases R vs G without changing the perceptual peak —
+  // mid (~0.5) reproduces the prior baseline; <0.5 leans toward standing
+  // water (less wicking); >0.5 leans toward paper-held moisture (more
+  // wicking, longer transport).
+  float a = clamp(u_absorbency, 0.0, 1.0);
+  // Symmetric around 0.5: -0.5..+0.5 swing applied as ±25% bias on
+  // each channel, capped well clear of saturation so a layer authored
+  // with no absorbency field reads identical to a layer with
+  // absorbency = 0.5 (the resolver default).
+  float bias = (a - 0.5) * 0.5;
+  float waterScale  = clamp(1.0 - bias, 0.5, 1.5);
+  float wetScale    = clamp(1.0 + bias, 0.5, 1.5);
+  outWet = vec4(seed * u_flow * waterScale, seed * u_wetness * wetScale, 0.0, 1.0);
 }
 `
 
@@ -689,6 +716,16 @@ layout(location = 0) out vec4 outWet;
 uniform sampler2D u_wetMap;
 uniform float u_dryingRate;   // 0..1 brush param
 uniform float u_edgeDarkening; // 0..1, boosts drying at wet/dry boundaries
+// Phase 4 polish — brush-scope dilution (WatercolorParams.dilution).
+// Until Phase 4, dilution only scaled K at deposit time (more water =
+// more transparent pigment). Real watercolour also makes a wetter wash
+// take noticeably longer to settle, because the same volume of water
+// has to evaporate. We slow the per-tick decay by up to 50 percent as
+// dilution rises to 1.0; at dilution = 0 the decay matches the prior
+// behaviour byte-for-byte. Acts on both R (standing water) and G
+// (paper moisture) so dilution is a uniform "more water in the
+// system" knob rather than a channel-specific bias.
+uniform float u_dilution;
 uniform vec2 u_texelSize;
 uniform float u_dtMs;         // frame delta in milliseconds
 
@@ -697,7 +734,11 @@ void main() {
   // Convert ms to a per-frame decay. The 0.0015 constant tunes the rate
   // so dryingRate=0.3 dries an initial wetness of 1.0 over ~5 seconds
   // at 60fps, matching a "mid-tick" watercolor feel.
-  float decay = clamp(u_dryingRate * u_dtMs * 0.0015, 0.0, 1.0);
+  // Dilution slows the decay: dilution=1.0 ⇒ 0.5× decay (~10s); dilution=0
+  // ⇒ 1.0× decay (the legacy 5s curve). Linear in dilution so a brush
+  // tuned around mid-dilution sees a smooth handoff.
+  float dryScale = mix(1.0, 0.5, clamp(u_dilution, 0.0, 1.0));
+  float decay = clamp(u_dryingRate * u_dtMs * 0.0015 * dryScale, 0.0, 1.0);
 
   // Edge-aware evaporation: rim texels lose moisture faster than the
   // interior (higher exposed perimeter). Use the local wetness drop to

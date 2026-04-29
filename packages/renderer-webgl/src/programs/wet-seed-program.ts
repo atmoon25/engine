@@ -20,6 +20,15 @@ export type WetSeedOptions = {
   readonly previousPigment: Texture2D
   readonly wetness: number
   readonly flow: number
+  /**
+   * Sheet-scope absorbency (`WatercolorLayerParams.absorbency`). 0.5
+   * reproduces the prior balanced behaviour. Below 0.5 biases the seed
+   * toward standing water (R) — less wicking, more puddle. Above 0.5
+   * biases toward paper-held moisture (G) — more wicking, longer
+   * transport window. Promoted from no-op param to real shader input
+   * in the Phase 4 polish pass.
+   */
+  readonly absorbency: number
 }
 
 export type WetSeedProgram = {
@@ -51,6 +60,7 @@ export const createWetSeedProgram = (gl: WebGL2RenderingContext): WetSeedProgram
       gl.uniform1i(program.uniform('u_previousPigment'), 1)
       gl.uniform1f(program.uniform('u_wetness'), options.wetness)
       gl.uniform1f(program.uniform('u_flow'), options.flow)
+      gl.uniform1f(program.uniform('u_absorbency'), options.absorbency)
       // MAX blend so existing wet regions stay wet even when a drier
       // stroke passes over them. Preserves wet-on-wet blooming.
       gl.enable(gl.BLEND)

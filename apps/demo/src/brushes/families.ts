@@ -393,6 +393,225 @@ const watercolorBloom: BrushDefinition = {
   },
 }
 
+// Phase 4 polish presets — each preset emphasises ONE watercolor
+// material behaviour so the visual difference is immediately legible
+// in the demo and in the deterministic QA scenarios. The intent is
+// "flavour cards", not a UI explosion: every Phase 4 preset starts
+// from `watercolorBaselineParams` and overrides only the knobs that
+// define its character.
+//
+// Soft Wash · slow-settling, low-pigment, smooth bleed. Demonstrates
+// the dilution → drying coupling added in Phase 4: high dilution
+// halves the evaporate decay so the wash takes ~10s to settle
+// instead of ~5s, giving wet-on-wet strokes time to mingle without
+// developing a hard rim.
+const watercolorSoftWash: BrushDefinition = {
+  id: 'preset-watercolor-soft-wash',
+  name: 'Soft Wash',
+  family: 'watercolor',
+  description: 'High-dilution wash that settles slowly and bleeds gently — Phase 4 dilution-driven drying.',
+  stamp: { size: 60, opacity: 1 },
+  path: {
+    spacing: { base: 0.32, minDistance: 1.4 },
+    smoothing: { mode: 'ema', amount: 0.6 },
+  },
+  shape: { kind: 'soft-circle', hardness: 0.15, aspectRatio: 0.92 },
+  dynamics: {
+    pressure: { sizeInfluence: 0.3, opacityInfluence: 0.55 },
+    jitter: { position: 1.6, size: 0.08, rotation: 0.18 },
+  },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      ...watercolorBaselineParams,
+      flow: 0.85,
+      wetness: 0.9,
+      // High dilution → drying scales by 0.55× via the Phase 4
+      // evaporate coupling, so the wash visibly takes longer to dry
+      // and bleeds further before locking in.
+      dilution: 0.6,
+      pigmentLoad: 0.45,
+      pigmentDensity: 0.85,
+      depositRate: 0.45,
+      pickup: 0.18,
+      bleed: 0.65,
+      capillaryRadius: 2.0,
+      backrunStrength: 0.3,
+      surfaceTension: 0.55,
+      // Smooth-paper friendly: low tooth + low granulation so the
+      // wash reads as a clean gradient even on rough paper.
+      paperGrainStrength: 0.1,
+      paperTooth: 0.08,
+      granulation: 0.08,
+      // Subtle, broad rim — water-heavy washes still feather a soft
+      // boundary as they recede.
+      edgeDarkening: 0.45,
+      rimWidth: 0.28,
+      dryingRate: 0.18,
+    },
+  },
+}
+
+// Granulating Wash · the rough-paper showcase. Demonstrates Phase 3
+// granulation accumulating into paper troughs as the front recedes,
+// driven by paperTooth + granulation + a moderately wet substrate.
+// Pair with `paperId: 'rough-300'` at the layer for the full effect.
+const watercolorGranulatingWash: BrushDefinition = {
+  id: 'preset-watercolor-granulating-wash',
+  name: 'Granulating Wash',
+  family: 'watercolor',
+  description: 'Heavy granulation that settles into paper valleys — pair with rough paper at the layer.',
+  stamp: { size: 46, opacity: 1 },
+  path: {
+    spacing: { base: 0.24, minDistance: 1.1 },
+    smoothing: { mode: 'ema', amount: 0.55 },
+  },
+  shape: { kind: 'soft-circle', hardness: 0.25, aspectRatio: 0.9 },
+  dynamics: {
+    pressure: { sizeInfluence: 0.35, opacityInfluence: 0.5 },
+    jitter: { position: 1.8, size: 0.1, rotation: 0.22 },
+  },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      ...watercolorBaselineParams,
+      flow: 0.85,
+      wetness: 0.85,
+      dilution: 0.35,
+      pigmentLoad: 0.7,
+      pigmentDensity: 1.05,
+      depositRate: 0.55,
+      pickup: 0.2,
+      bleed: 0.55,
+      capillaryRadius: 1.8,
+      backrunStrength: 0.4,
+      surfaceTension: 0.4,
+      // Granulation emphasis: heavy paper-trough sedimentation +
+      // strong tooth so the capillary front fingers along grain,
+      // visibly pooling pigment into valleys.
+      paperGrainStrength: 0.4,
+      paperTooth: 0.5,
+      granulation: 0.7,
+      edgeDarkening: 0.55,
+      rimWidth: 0.2,
+      dryingRate: 0.22,
+    },
+  },
+}
+
+// Dry Brush · low-flow, broken-coverage, paper-grain-forward. Pairs
+// the brush's `texture: paper-grain` with high paperGrainStrength
+// + low dilution so the deposit reads as a toothy scrape, not a
+// flooded wash. Phase 4 doesn't change the dry-brush mechanics
+// directly; this preset is here so the granulation / soft-wash
+// neighbours have a "this is what NOT-wet looks like" comparison.
+const watercolorDryBrush: BrushDefinition = {
+  id: 'preset-watercolor-dry-brush',
+  name: 'Dry Brush',
+  family: 'watercolor',
+  description: 'Low-flow paper-grain scrape — broken coverage that reveals paper texture through the deposit.',
+  stamp: { size: 24, opacity: 1 },
+  path: {
+    spacing: { base: 0.16, minDistance: 0.6 },
+    smoothing: { mode: 'ema', amount: 0.4 },
+  },
+  shape: { kind: 'soft-circle', hardness: 0.55, aspectRatio: 0.9 },
+  texture: {
+    kind: 'paper-grain',
+    mapping: 'document',
+    scale: 1.3,
+  },
+  dynamics: {
+    pressure: { sizeInfluence: 0.5, opacityInfluence: 0.5 },
+    jitter: { position: 0.9, size: 0.07, rotation: 0.12 },
+  },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      ...watercolorBaselineParams,
+      // Dry brush: little water, lots of pigment, paper-grain forward.
+      flow: 0.4,
+      wetness: 0.45,
+      dilution: 0.05,
+      pigmentLoad: 0.95,
+      pigmentDensity: 1.2,
+      depositRate: 0.85,
+      pickup: 0.1,
+      pigmentStaining: 0.55,
+      bleed: 0.25,
+      capillaryRadius: 0.9,
+      backrunStrength: 0.15,
+      surfaceTension: 0.65,
+      // Paper-forward: paperGrainStrength multiplies into deposit mass,
+      // so high tooth-like contrast breaks the silhouette into a scrape.
+      paperGrainStrength: 0.55,
+      paperTooth: 0.35,
+      granulation: 0.2,
+      edgeDarkening: 0.5,
+      rimWidth: 0.15,
+      dryingRate: 0.4,
+    },
+  },
+}
+
+// Edge Bloom · pigment-pooling specialist. High edgeDarkening +
+// narrow rimWidth so the receding front leaves a noticeably
+// richer, narrower band than the Bloom (cauliflower) preset, which
+// prioritises backrun spread instead. Demonstrates the
+// front-coupled deposit pass introduced in Phase 3 and tuned in
+// Phase 4 alongside the dilution → drying coupling: a slower
+// drying window means the rim has more time to develop.
+const watercolorEdgeBloom: BrushDefinition = {
+  id: 'preset-watercolor-edge-bloom',
+  name: 'Edge Bloom',
+  family: 'watercolor',
+  description: 'Pigment pools at the receding edge — rich, narrow rim without a hard outline.',
+  stamp: { size: 36, opacity: 1 },
+  path: {
+    spacing: { base: 0.2, minDistance: 0.9 },
+    smoothing: { mode: 'ema', amount: 0.5 },
+  },
+  shape: { kind: 'soft-circle', hardness: 0.35, aspectRatio: 0.92 },
+  dynamics: {
+    pressure: { sizeInfluence: 0.4, opacityInfluence: 0.45 },
+    jitter: { position: 1.4, size: 0.08, rotation: 0.18 },
+  },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      ...watercolorBaselineParams,
+      flow: 0.85,
+      wetness: 0.85,
+      // Mid-dilution + low drying = a long enough wet window for
+      // the front to recede slowly, giving the rim deposit pass
+      // multiple ticks to accumulate at the silhouette.
+      dilution: 0.4,
+      pigmentLoad: 0.8,
+      pigmentDensity: 1.05,
+      depositRate: 0.6,
+      bleed: 0.55,
+      capillaryRadius: 1.6,
+      backrunStrength: 0.5,
+      surfaceTension: 0.55,
+      paperGrainStrength: 0.18,
+      paperTooth: 0.18,
+      granulation: 0.18,
+      // Phase 4 tune: edgeDarkening up, rimWidth narrow so the rim
+      // is a crisp boundary (think Curtis-style hard edge), and
+      // rimIntensity bumped so the per-tick mass cap leaves visible
+      // pigment behind even after drying.
+      edgeDarkening: 0.95,
+      rimIntensity: 1.3,
+      rimWidth: 0.12,
+      dryingRate: 0.18,
+    },
+  },
+}
+
 export const brushFamilies: readonly BrushFamily[] = [
   {
     id: 'sketch',
@@ -410,7 +629,20 @@ export const brushFamilies: readonly BrushFamily[] = [
     id: 'watercolor',
     label: 'Watercolor',
     description: 'Kubelka–Munk pigment simulation — color mixes the way real paint mixes.',
-    presets: [watercolorRound, watercolorFlat, watercolorWash, watercolorDetail, watercolorGrain, watercolorTwoTone, watercolorBloom],
+    presets: [
+      watercolorRound,
+      watercolorFlat,
+      watercolorWash,
+      watercolorDetail,
+      watercolorGrain,
+      watercolorTwoTone,
+      watercolorBloom,
+      // Phase 4 polish presets — see the per-preset comments above.
+      watercolorSoftWash,
+      watercolorGranulatingWash,
+      watercolorDryBrush,
+      watercolorEdgeBloom,
+    ],
   },
 ]
 

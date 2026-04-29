@@ -752,6 +752,10 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           previousPigment: entry.pigmentB,
           wetness: params.wetness,
           flow: params.flow,
+          // Phase 4 polish — sheet-scope absorbency drives the R vs G
+          // balance of the wetness seed. 0.5 (the resolver default)
+          // reproduces the prior baseline byte-for-byte.
+          absorbency: params.absorbency,
         })
       }
     },
@@ -889,6 +893,11 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         wetMap: entry.wetMap,
         dryingRate: params.dryingRate,
         edgeDarkening: params.edgeDarkening,
+        // Phase 4 polish — a wetter wash takes longer to settle. At
+        // dilution = 0 the evaporate pass matches the legacy decay
+        // curve byte-for-byte; at dilution = 1 the decay halves so a
+        // soft wash settles over ~10s instead of ~5s.
+        dilution: params.dilution,
         texelSize,
         dtMs,
       })
