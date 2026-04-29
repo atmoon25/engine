@@ -30,6 +30,13 @@ const texturedBrush: BrushDefinition = {
   texture: { kind: 'grain', mapping: 'per-stroke' },
 }
 
+const acrylicTexturedBrush: BrushDefinition = {
+  ...baseBrush,
+  id: 'acrylic-tx', name: 'acrylic-tx',
+  material: { family: 'acrylic' },
+  texture: { kind: 'grain', mapping: 'per-stamp' },
+}
+
 const makeEngine = () => {
   const renderer = new MockRenderer()
   const engine = createDrawingEngine({ renderer })
@@ -40,6 +47,7 @@ const makeEngine = () => {
   engine.registerBrush(watercolorBrush)
   engine.registerBrush(customShapeBrush)
   engine.registerBrush(texturedBrush)
+  engine.registerBrush(acrylicTexturedBrush)
   const lr = engine.addLayer({ kind: 'paint_raster', name: 'L' })
   if (!lr.ok) throw new Error('setup')
   return { engine, renderer, layerId: lr.value.layerId }
@@ -107,6 +115,35 @@ describe('PaintSource stroke API validation', () => {
     }, beginEvent(10, 10, 0))
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.code).toBe('invalid_argument')
+  })
+
+  it('solid paint + textured non-watercolor material brush is accepted (acrylic)', () => {
+    // Regression: textured brushes with non-watercolor `material.family`
+    // (acrylic, oil, smudge) used to ride the renderer-side stamp path
+    // and just work. Under the canonical PaintSource model they route
+    // through the masked-source CPU coverage path because of the
+    // texture, but the engine must NOT reject them — only watercolor
+    // has a non-stamp pipeline (K-M wet-sim) the masked-source path
+    // can't replicate. Non-watercolor families are author-time labels
+    // with no engine-side behavior, so masked-source compositing
+    // renders them correctly.
+    const { engine, renderer, layerId } = makeEngine()
+    const r = engine.beginStroke({
+      brushId: 'acrylic-tx',
+      toolMode: 'draw',
+      layerId,
+      paint: { kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } },
+    }, beginEvent(10, 10, 0))
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    // Locked config carries resolvedBrushCoverage, proving masked-
+    // source routing.
+    const log = renderer.getActiveConfigLog()
+    const cfg = log[log.length - 1]?.config
+    expect(cfg?.resolvedBrushCoverage).toBeDefined()
+    // Texture survived (it is part of the stroke's coverage shape).
+    expect(cfg?.brush.texture?.kind).toBe('grain')
+    engine.cancelStroke(r.value.strokeId)
   })
 
   it('non-solid paint + watercolor brush rejects unsupported_feature', () => {

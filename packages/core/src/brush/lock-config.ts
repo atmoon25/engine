@@ -170,7 +170,9 @@ const brushHasMaskedSourceCoverage = (brush: BrushDefinition): boolean => {
  * so callers do not get a silently approximated soft-circle preview
  * that would diverge from the underlying brush:
  *
- *   - non-`'none'` `material.family` (watercolor / wet pipeline),
+ *   - `material.family === 'watercolor'` (the K-M wet pipeline does
+ *     not run on the masked-source CPU path; other declared families
+ *     have no engine-side behavior and are accepted),
  *   - non-`'normal'` `composite.stampBlendMode`,
  *   - `texture.mapping === 'rolling'`,
  *   - non-CPU-decodable brush asset variants (`image-bitmap`, `image-data`),
@@ -186,14 +188,15 @@ const validateAndResolvePaintSourceBrushFeatures = (
   brush: BrushDefinition,
   registry: AssetRegistry | undefined,
 ): EngineResult<ResolvedBrushCoverage> => {
-  if (brush.material?.family && brush.material.family !== 'none') {
-    if (brush.material.family === 'watercolor') {
-      return err('unsupported_feature',
-        'PaintSource strokes do not support watercolor / wet material brushes; ' +
-        'either pick a non-watercolor brush or paint on a non-watercolor layer')
-    }
+  // Only `watercolor` has a non-stamp engine pipeline (the K-M wet
+  // simulation) that the masked-source CPU path cannot replicate.
+  // The other declared families (`acrylic`, `oil`, `smudge`) are
+  // author-time labels with no engine-side behavior — masked-source
+  // compositing renders them correctly, so we let them through.
+  if (brush.material?.family === 'watercolor') {
     return err('unsupported_feature',
-      `PaintSource strokes do not support material family '${brush.material.family}'`)
+      'PaintSource strokes do not support watercolor / wet material brushes; ' +
+      'either pick a non-watercolor brush or paint on a non-watercolor layer')
   }
   const stampBlend = brush.composite?.stampBlendMode
   if (typeof stampBlend === 'string' && stampBlend.length > 0 && stampBlend !== 'normal') {

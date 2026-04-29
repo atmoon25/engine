@@ -417,7 +417,7 @@ The engine rejects PaintSource strokes that combine `paint` with any
 of these — silently approximating them as a soft circle would defeat
 the "preview = final" contract:
 
-* `material.family !== 'none'` — watercolor / wet brushes (`unsupported_feature`)
+* `material.family === 'watercolor'` — wet pipeline can't run on the masked-source CPU path (`unsupported_feature`). Other families (`acrylic`, `oil`, `smudge`) are author-time labels with no engine pipeline and pass through unchanged.
 * `composite.stampBlendMode` other than `'normal'` (`unsupported_feature`)
 * `texture.mapping === 'rolling'` (`unsupported_feature`)
 * `shape.kind === 'custom'` without `assetRef` (`invalid_argument`)
