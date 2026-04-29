@@ -51,6 +51,25 @@ const DYNAMIC_RECOMMENDED_SAMPLING: Readonly<Record<string, PaintSourceStrokeSam
   'dynamic-edge-highlight': 'stamp',
 }
 
+/**
+ * Plain-language hint surfaced next to the style dropdown. Stamp-
+ * sampled presets read cleanest on smooth, low-jitter brushes
+ * (Marker) — high-jitter brushes (Pencil, Crayon) put adjacent
+ * stamps at slightly different jittered centers, and the engine's
+ * "highest coverage wins per-pixel ownership" parity rule turns
+ * that into a visible mosaic rather than a clean A/B split.
+ */
+const DYNAMIC_STYLE_HINT: Readonly<Record<string, string>> = {
+  'dynamic-rainbow-trail': 'Trail follows stroke distance.',
+  'dynamic-fire-trail': 'Trail follows stroke distance.',
+  'dynamic-ocean-trail': 'Trail follows stroke distance.',
+  'dynamic-sunset-trail': 'Trail follows stroke distance.',
+  'dynamic-candy-stripe': 'Stripes follow stroke distance.',
+  'dynamic-two-tone-marker': 'Best with smooth low-jitter brushes (Marker).',
+  'dynamic-tricolor-crayon': 'Best with smooth low-jitter brushes (Marker).',
+  'dynamic-edge-highlight': 'Best with smooth low-jitter brushes (Marker).',
+}
+
 
 export type PaintSourceStrokePanelOptions = {
   readonly engine: DrawingEngine
@@ -69,6 +88,8 @@ export type PaintSourceStrokePanelOptions = {
   readonly patternOpacityVal: HTMLElement
   readonly imageInput: HTMLInputElement
   readonly imageStatus: HTMLElement
+  /** Optional inline hint text shown next to the style dropdown. */
+  readonly styleHint?: HTMLElement
 }
 
 export type PaintSourceStrokePanel = {
@@ -135,11 +156,19 @@ export const wirePaintSourceStrokePanel = (
     opts.samplingSelect.value = recommended
     opts.samplingSelect.dispatchEvent(new Event('change', { bubbles: true }))
   }
-  opts.styleSelect.addEventListener('change', snapSamplingForDynamicStyle)
+  const updateStyleHint = (): void => {
+    if (!opts.styleHint) return
+    opts.styleHint.textContent = DYNAMIC_STYLE_HINT[opts.styleSelect.value] ?? ''
+  }
+  opts.styleSelect.addEventListener('change', () => {
+    snapSamplingForDynamicStyle()
+    updateStyleHint()
+  })
   // Cover the initial-load case where a dynamic preset is the
   // persisted default — without this, the first stroke after
   // booting would still sample in document space.
   snapSamplingForDynamicStyle()
+  updateStyleHint()
 
   const onImageChange = async (): Promise<void> => {
     const file = opts.imageInput.files?.[0]

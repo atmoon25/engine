@@ -269,6 +269,49 @@ preset (shape / texture / spacing / smoothing).
   source CPU coverage path, so what you see mid-stroke is what
   commits at finalize.
 
+### Sampling-space limitations to know about
+
+Two engine-design rules surface when dynamic presets meet jittery
+brushes or self-intersecting strokes. Both are by design — the docs
+list them so hosts can pick brushes / present UX hints accordingly.
+
+#### Stamp sampling reads cleanest on smooth, low-jitter brushes
+
+Stamp sampling reads at `(pixel - stamp.center)` and the engine's
+parity rule says **the stamp with the highest coverage at a pixel
+owns its color** (so re-sampling a later stamp can't retroactively
+change preview pixels). On a smooth brush like Marker — zero
+position jitter, hard tip — every stamp on the stroke axis agrees
+on stamp-local x, so Two-Tone / Tri-Color / Edge Highlight render
+as a clean A/B (or A/B/C) split.
+
+On a brush with `dynamics.jitter.position` (Pencil's
+`jitter.position: 0.25`, Crayon, etc.), adjacent stamps land at
+slightly different jittered centers. Two overlapping stamps see
+different stamp-local x for the same canvas pixel — and the
+"highest coverage wins" rule turns that into a stippled mosaic
+rather than a clean split.
+
+There are no engine knobs to fix this without breaking parity: the
+stamp's frame is what makes "stamp sampling" stamp-sampling. Pick
+a low-jitter brush for stamp-sampled presets, or use a
+stroke-sampled preset (Rainbow / Fire / Ocean / Candy Stripe)
+instead.
+
+#### Drawing back over your own active stroke does not re-color
+
+Per-pixel coverage is **monotonic within a single stroke**. A new
+stamp at a pixel only re-colors that pixel when its coverage
+strictly increases (a new stamp wins ownership). This is the
+parity invariant the engine guarantees — without it, a later stamp
+would silently re-sample at a different stamp-local origin and
+break preview = final under stamp / stroke sampling.
+
+The visible UX: dragging back across an in-progress stroke does
+not appear to "land on top" — the older portion stays. Lift the
+pen and start a new stroke, and the new stroke source-overs onto
+the previous one normally.
+
 ## Sparse tile storage
 
 Coverage and colored preview are sparse. Allocation tracks the brush
