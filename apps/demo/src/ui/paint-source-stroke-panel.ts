@@ -1,4 +1,5 @@
 import type {
+  BrushDefinition,
   DrawingEngine, PaintSource, PaintSourceStrokeSamplingSpace, ColorRGBA,
   PaintImageAssetId,
 } from '@drawtopia/engine-core'
@@ -94,6 +95,14 @@ export type PaintSourceStrokePanelOptions = {
   readonly imageStatus: HTMLElement
   /** Optional inline hint text shown next to the style dropdown. */
   readonly styleHint?: HTMLElement
+  /**
+   * Optional getter for the currently selected brush. Lets stamp- /
+   * stroke-sampled presets size their gradient extents to match the
+   * brush footprint so the soft transition zone fits the brush
+   * regardless of which one is selected. Falls back to the panel's
+   * "Pattern size" slider when not provided.
+   */
+  readonly getActiveBrush?: () => BrushDefinition | null
 }
 
 export type PaintSourceStrokePanel = {
@@ -208,6 +217,16 @@ export const wirePaintSourceStrokePanel = (
     const sizePx = Math.max(1, Number(opts.patternSize.value))
     const spacingPx = Math.max(2, Number(opts.patternSpacing.value))
     const angleRad = (Number(opts.patternAngle.value) * Math.PI) / 180
+    // Stamp- / stroke-sampled presets read cleanest when their
+    // gradient half-extent matches the active brush radius — the
+    // gradient then spans exactly the brush footprint and the
+    // transitionFraction (default 50%) governs the AA midline width
+    // as a fraction of THAT footprint. Without this, the slider's
+    // "Pattern size" was decoupled from the brush size and a tiny
+    // pattern-size value left almost nothing but transition zone in
+    // the brush footprint (the user-reported soft-blob look).
+    const brush = opts.getActiveBrush?.() ?? null
+    const brushRadius = brush ? Math.max(2, brush.stamp.size * 0.5) : sizePx
     switch (style) {
       case 'solid':
         return { kind: 'solid', color: { ...colorA, a: colorA.a * opacityScalar } }
@@ -314,13 +333,13 @@ export const wirePaintSourceStrokePanel = (
         return createTwoToneMarkerPaint(
           { ...colorA, a: colorA.a * opacityScalar },
           { ...colorB, a: colorB.a * opacityScalar },
-          { halfExtent: Math.max(2, sizePx) },
+          { halfExtent: brushRadius },
         )
       case 'dynamic-directional-two-tone':
         return createDirectionalTwoTonePaint(
           { ...colorA, a: colorA.a * opacityScalar },
           { ...colorB, a: colorB.a * opacityScalar },
-          { halfWidth: Math.max(2, sizePx) },
+          { halfWidth: brushRadius },
         )
       case 'dynamic-tricolor-crayon': {
         // Three colors derived from colorA, colorB, and a midpoint
@@ -336,7 +355,7 @@ export const wirePaintSourceStrokePanel = (
           { ...colorA, a: colorA.a * opacityScalar },
           { ...mid, a: opacityScalar },
           { ...colorB, a: colorB.a * opacityScalar },
-          { halfExtent: Math.max(3, sizePx) },
+          { halfExtent: brushRadius },
         )
       }
       case 'dynamic-candy-stripe':
@@ -351,7 +370,7 @@ export const wirePaintSourceStrokePanel = (
         return createEdgeHighlightPaint(
           { ...colorA, a: colorA.a * opacityScalar },
           { ...colorB, a: colorB.a * opacityScalar },
-          { radius: Math.max(2, sizePx), centerStop: 0.55 },
+          { radius: brushRadius, centerStop: 0.55 },
         )
     }
   }

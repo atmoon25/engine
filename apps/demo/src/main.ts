@@ -631,6 +631,7 @@ const psPanel =
         imageInput: psImageInput,
         imageStatus: psImageStatus,
         ...(psStyleHint ? { styleHint: psStyleHint } : {}),
+        getActiveBrush: () => engine.getBrush(toolbar.getBrushId()),
       })
     : null
 
