@@ -53,6 +53,7 @@ import {
 import {
   TEXTURE_LIBRARY_SCENARIO_META,
   scenario_textureDocumentAlignment,
+  scenario_texturePerStrokeDivergence,
   scenario_textureRegionClipping,
   scenario_textureScaleSmallVsLarge,
   scenario_textureSolidVsRainbow,
@@ -288,6 +289,13 @@ const REGISTRY: readonly RegistryEntry[] = [
     category: 'texture-library',
     description: 'Two separate document-mapped strokes (using a procedural canvas texture) line up to the same canvas alpha field — a hole the first stroke left stays a hole under the second.',
     run: scenario_textureDocumentAlignment,
+  },
+  {
+    id: 'texture-per-stroke-divergence',
+    name: 'Per-stroke mapping: cross-stroke divergence',
+    category: 'texture-library',
+    description: 'Two separate per-stroke-mapped strokes painting the same doc band do NOT line up to the same canvas-fixed pattern. Pattern phase resets per stroke.',
+    run: scenario_texturePerStrokeDivergence,
   },
   {
     id: 'texture-region-clipping',

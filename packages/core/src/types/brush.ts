@@ -54,8 +54,13 @@ export type BrushTextureKind =
  *   - `document` — texture alpha is anchored to canvas/document
  *     pixels, so separate strokes line up to the same underlying
  *     texture field ("scratch-off paper" feel).
- *   - `per-stroke` — UV runs along the stroke axis with phase reset
- *     per stroke (cumulative path distance for U, perpendicular V).
+ *   - `per-stroke` — UV is stroke-local: U is `cumulativeStrokeDistance
+ *     + (pixel - stamp.position) · tangent`, V is the pixel's
+ *     perpendicular distance from the stamp center along that
+ *     tangent. Pattern phase resets per stroke (cumulative distance
+ *     starts at 0 each `beginStroke`), so two separate strokes do
+ *     NOT line up to the same canvas-fixed pattern — they each carry
+ *     their own continuous stroke-axis pattern.
  *   - `per-stamp` — UV is stamp-local, so the texture re-anchors
  *     on every dab.
  *   - `rolling` — texture rolls along the stroke distance like a

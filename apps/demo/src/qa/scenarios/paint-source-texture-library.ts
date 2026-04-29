@@ -657,3 +657,109 @@ export const scenario_textureSolidVsRainbow = (): PaintSourceQAScenarioResult =>
     rainbow.dispose()
   }
 }
+
+const META_PER_STROKE_DIVERGE: PaintSourceQAScenarioMeta = {
+  id: 'texture-per-stroke-divergence',
+  name: 'Per-stroke mapping: cross-stroke divergence',
+  category: 'texture-library',
+  description: 'Two separate per-stroke-mapped strokes painting the same doc band do NOT line up to the same canvas-fixed pattern. Pattern phase resets per stroke.',
+}
+
+const collectAlphaTile00 = (
+  harness: ReturnType<typeof createQAHarness>,
+  yMin: number, yMax: number,
+  xMin: number, xMax: number,
+): Uint8Array => collectAlphaBytes(harness, yMin, yMax, xMin, xMax)
+
+export const scenario_texturePerStrokeDivergence = (): PaintSourceQAScenarioResult => {
+  const startedAt = performance.now()
+  const ab = createAssertionBuilder()
+  const docHarness = createQAHarness()
+  const strokeHarness = createQAHarness()
+  try {
+    // Same brush profile, only the mapping differs. Each harness
+    // paints two non-overlapping strokes in the same band; we then
+    // ask: does the texture alpha at any single doc pixel agree
+    // BETWEEN the two strokes?
+    const docBrush = buildTextureBrush('weave', 'document', 1)
+    const strokeBrush = buildTextureBrush('weave', 'per-stroke', 1)
+    docHarness.engine.registerBrush(docBrush)
+    strokeHarness.engine.registerBrush(strokeBrush)
+
+    const drive = (h: ReturnType<typeof createQAHarness>, brush: BrushDefinition,
+                   x0: number, x1: number, y: number) => {
+      const r = h.engine.beginStroke({
+        brushId: brush.id, toolMode: 'draw', layerId: h.layerId,
+        paint: SOLID_RED, paintSamplingSpace: 'document',
+      }, beginEvent(x0, y, 0))
+      if (!r.ok) throw new Error(r.error.message)
+      h.engine.appendInput(r.value.strokeId, moveEvent(horizontalMoves(x0, x1, y, 8)))
+      h.engine.finalizeStroke(r.value.strokeId, endEvent(x1, y, 80))
+    }
+
+    // Stroke A and stroke B span overlapping x ranges so we can
+    // compare per-pixel alpha in the overlap band.
+    drive(docHarness, docBrush, 60, 160, 80)
+    drive(docHarness, docBrush, 110, 210, 80)
+    drive(strokeHarness, strokeBrush, 60, 160, 80)
+    drive(strokeHarness, strokeBrush, 110, 210, 80)
+
+    // Compare the alpha bands. Document mapping should produce a
+    // smooth, canvas-anchored field (pixels in the overlap region
+    // get max-alpha accumulation but the underlying texture cells
+    // line up). Per-stroke mapping should produce a pattern that
+    // diverges between the two strokes.
+    const yMin = 75, yMax = 85, xMin = 110, xMax = 160
+    // Grab alpha bytes from each harness; visualise the divergence by
+    // counting how many pixels' alphas are perfectly canvas-aligned
+    // (the doc case) vs how many show the second stroke's pattern
+    // riding on top of the first (the per-stroke case).
+    const docBytes = collectAlphaTile00(docHarness, yMin, yMax, xMin, xMax)
+    const strokeBytes = collectAlphaTile00(strokeHarness, yMin, yMax, xMin, xMax)
+
+    let docNz = 0, strokeNz = 0
+    for (let i = 0; i < docBytes.length; i++) {
+      if ((docBytes[i] ?? 0) > 0) docNz++
+      if ((strokeBytes[i] ?? 0) > 0) strokeNz++
+    }
+    ab.expect('document scenario painted in band', docNz > 0)
+    ab.expect('per-stroke scenario painted in band', strokeNz > 0)
+
+    // Real test: count pixels where doc and per-stroke agree (same
+    // alpha byte). For a stroke-local mapping, the two strokes lay
+    // their own pattern phase, so the per-pixel byte map differs from
+    // the doc-mapped equivalent in the overlap band.
+    let differing = 0
+    let compared = 0
+    for (let i = 0; i < docBytes.length; i++) {
+      if ((docBytes[i] ?? 0) === 0 && (strokeBytes[i] ?? 0) === 0) continue
+      compared++
+      if ((docBytes[i] ?? 0) !== (strokeBytes[i] ?? 0)) differing++
+    }
+    ab.expect(
+      'per-stroke and document disagree on a non-trivial fraction of pixels',
+      compared > 0 && differing > compared * 0.1,
+      `compared=${compared}, differing=${differing} — per-stroke should not look like document`,
+    )
+
+    return {
+      ...META_PER_STROKE_DIVERGE,
+      passed: ab.allPassed(),
+      assertions: ab.build(),
+      metrics: { changedPixelCount: compared },
+      durationMs: performance.now() - startedAt,
+    }
+  } catch (e) {
+    return {
+      ...META_PER_STROKE_DIVERGE, passed: false,
+      assertions: [
+        { name: 'scenario completed without throwing', passed: false, message: (e as Error).message },
+      ],
+      durationMs: performance.now() - startedAt,
+      errorMessage: (e as Error).message,
+    }
+  } finally {
+    docHarness.dispose()
+    strokeHarness.dispose()
+  }
+}

@@ -413,15 +413,26 @@ direction, so:
 This is the right mode for chalky / weave / paper-grain feels where
 the user expects strokes to align to the underlying canvas.
 
-`per-stroke` samples the *same canvas-fixed UV as `document`*, plus
-a stable per-stroke phase offset derived from the stamp's
-`texStrokeSeed` (identical for every stamp emitted by a single
-stroke). Each stroke sees a continuous canvas-anchored pattern at
-the same scale as `document`, but adjacent strokes land on different
-parts of the texture so they don't visibly stack. Architecturally
-this is the "precompute one texture field across the document and
-just blend it as you draw" model — no stroke-direction UV transform
-on the hot path, only a constant offset.
+`per-stroke` samples in **stroke-local UV**:
+
+```
+dx = docX - stamp.position.x
+dy = docY - stamp.position.y
+along = stamp.cumulativeStrokeDistance + (dx · tdx + dy · tdy)
+perp  = -dx · tdy + dy · tdx
+u     = (along + phaseU) / period
+v     = (perp  + phaseV) / period
+```
+
+`stamp.tangent = (tdx, tdy)` is the stamp's own direction along
+the stroke; `cumulativeStrokeDistance` resets to 0 each
+`beginStroke`, so two separate strokes carry independent U origins
+and do **not** line up to the same canvas-fixed pattern (that's
+what `document` is for). The pattern flows continuously along the
+stroke axis: turning the brush rotates the U axis, drawing in
+reverse reverses U. A stable `texStrokeSeed`-derived phase offset
+keeps two strokes that happen to share `cumulative=0` at pen-down
+from accidentally landing on identical bytes.
 
 `per-stamp` keeps its stamp-relative period (`tex.scale × stamp.size`
 — one full texture revolution per dab), since the whole point of
