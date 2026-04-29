@@ -170,14 +170,15 @@ const brushHasMaskedSourceCoverage = (brush: BrushDefinition): boolean => {
  * so callers do not get a silently approximated soft-circle preview
  * that would diverge from the underlying brush:
  *
- *   - `material.family === 'watercolor'` (the K-M wet pipeline does
- *     not run on the masked-source CPU path; other declared families
- *     have no engine-side behavior and are accepted),
  *   - non-`'normal'` `composite.stampBlendMode`,
  *   - `texture.mapping === 'rolling'`,
  *   - non-CPU-decodable brush asset variants (`image-bitmap`, `image-data`),
  *   - missing `assetRef` for a `'custom'` shape/texture,
  *   - `assetRef` that is not registered with the engine.
+ *
+ * Watercolor brushes (`material.family === 'watercolor'`) are routed
+ * separately through the wet pipeline and never enter this function —
+ * see {@link strokeUsesMaskedSourcePath} below.
  *
  * The shape / texture resolution is delegated to
  * {@link resolveBrushCoverage}; the returned {@link ResolvedBrushCoverage}
@@ -188,22 +189,52 @@ const validateAndResolvePaintSourceBrushFeatures = (
   brush: BrushDefinition,
   registry: AssetRegistry | undefined,
 ): EngineResult<ResolvedBrushCoverage> => {
-  // Only `watercolor` has a non-stamp engine pipeline (the K-M wet
-  // simulation) that the masked-source CPU path cannot replicate.
-  // The other declared families (`acrylic`, `oil`, `smudge`) are
-  // author-time labels with no engine-side behavior — masked-source
-  // compositing renders them correctly, so we let them through.
-  if (brush.material?.family === 'watercolor') {
-    return err('unsupported_feature',
-      'PaintSource strokes do not support watercolor / wet material brushes; ' +
-      'either pick a non-watercolor brush or paint on a non-watercolor layer')
-  }
   const stampBlend = brush.composite?.stampBlendMode
   if (typeof stampBlend === 'string' && stampBlend.length > 0 && stampBlend !== 'normal') {
     return err('unsupported_feature',
       `PaintSource strokes do not support brush composite.stampBlendMode === '${stampBlend}'`)
   }
   return resolveBrushCoverage(brush, registry)
+}
+
+/**
+ * Phase 1 watercolor + PaintSource feature gate. Watercolor consumes
+ * PaintSource as the initial pigment deposit (sampled per stamp by
+ * the wet-deposit pipeline), so all resolved PaintSource kinds are
+ * accepted in principle. The rejected combinations are the ones
+ * where Phase 1 cannot honor the user's intent without silently
+ * approximating it:
+ *
+ *   - `paintSamplingSpace: 'stamp'` with non-solid PaintSource. The
+ *     wet pipeline deposits a single K per stamp footprint; per-pixel
+ *     variation across the footprint is gated on Phase 2 (brush
+ *     texture deposition affecting watercolor deposit). Stamp-local
+ *     sampling would collapse to a constant K per stamp — exactly
+ *     the silent fallback the spec forbids.
+ *
+ * Solid PaintSource accepts every sampling space (solid color is
+ * spatially constant — sampling space doesn't change the result).
+ *
+ * Other feature gates (renderer wet-mask support for constrained
+ * strokes; wet-sim module / GPU support for the layer at all) live
+ * in `stroke-ops.ts`'s `beginStrokeOp` rather than here, because
+ * they depend on runtime capabilities not visible at lock time.
+ */
+const validateWatercolorPaintSourceFeatures = (
+  paint: ResolvedPaintSource,
+  samplingSpace: PaintSourceStrokeSamplingSpace,
+): EngineResult<undefined> => {
+  if (paint.kind === 'solid') return ok(undefined)
+  if (samplingSpace === 'stamp') {
+    return err('unsupported_feature',
+      "watercolor with non-solid PaintSource does not yet support " +
+      "paintSamplingSpace 'stamp' — each wet splat deposits a single K per " +
+      "stamp footprint, so stamp-local sampling would collapse to a " +
+      "constant K (silent fallback). Use 'document' or 'stroke' instead; " +
+      'Phase 2 will add per-stamp footprint variation via brush texture ' +
+      'deposition.')
+  }
+  return ok(undefined)
 }
 
 const validatePaintSamplingSpace = (
@@ -260,6 +291,16 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
     resolvedSamplingSpace = sampling.value
   }
 
+  // Watercolor brushes are routed through the wet pipeline (per-stamp
+  // K-M deposit), not the masked-source CPU coverage path. Even when
+  // the resolved PaintSource is non-solid (gradient, rainbow, pattern,
+  // image), the watercolor deposit code samples per stamp position
+  // and feeds the result as per-stamp K. So we keep
+  // `usesMaskedSourcePath` false for watercolor regardless of paint
+  // kind — the wet pipeline already handles non-solid PaintSource
+  // correctly and the masked-source CPU rasterizer cannot replicate
+  // K-M behaviour.
+  const isWatercolor = cloned.material?.family === 'watercolor'
   // Tier gating. The renderer-side stamp shader can drop GPU brush
   // textures at low tier without changing visible output for the
   // optimized stamp path; the masked-source CPU rasterizer cannot,
@@ -271,6 +312,7 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
   // texture for it. Erase strokes (no `paint`) and draw strokes on
   // plain analytic brushes remain drop-eligible.
   const usesMaskedSourcePath =
+    !isWatercolor &&
     resolvedPaint !== undefined &&
     (resolvedPaint.kind !== 'solid' || brushHasMaskedSourceCoverage(cloned))
   const tiered = applyTierGating(cloned, tier, features, usesMaskedSourcePath)
@@ -279,6 +321,13 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
     const featureCheck = validateAndResolvePaintSourceBrushFeatures(tiered, input.assetRegistry)
     if (!featureCheck.ok) return featureCheck
     resolvedBrushCoverage = featureCheck.value
+  } else if (isWatercolor && resolvedPaint !== undefined && resolvedSamplingSpace !== undefined) {
+    // Phase 1 watercolor + PaintSource feature gate. Validates the
+    // sampling space against what the wet pipeline can honor without
+    // silently downgrading. Solid paint accepts every sampling space
+    // (the result is identical).
+    const wcCheck = validateWatercolorPaintSourceFeatures(resolvedPaint, resolvedSamplingSpace)
+    if (!wcCheck.ok) return wcCheck
   }
 
   return ok({

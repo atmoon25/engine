@@ -1,5 +1,6 @@
 import type {
-  BrushTextureSource, DrawingRenderer, RendererMemoryStats, StampCommand,
+  BrushTextureSource, DrawingRenderer, RendererCapabilities,
+  RendererMemoryStats, StampCommand,
 } from '../../src/types/renderer.js'
 import type { DocumentSnapshot } from '../../src/types/document.js'
 import type { LayerId, StrokeId } from '../../src/types/ids.js'
@@ -8,6 +9,9 @@ import type { LockedStrokeConfig } from '../../src/types/stroke.js'
 import type { Size } from '../../src/types/primitives.js'
 import type { ViewportTransform, ViewportState } from '../../src/types/viewport.js'
 import type { FlatExportOptions, FlatExportResult } from '../../src/types/export.js'
+import type {
+  ResolvedWatercolorParams, WetSplatCommand,
+} from '../../src/types/wet-sim.js'
 
 const TILE_BYTES = (size: number): number => size * size * 4
 
@@ -17,6 +21,25 @@ export type MockPreviewTile = {
   readonly tileY: number
   readonly tileSize: number
   readonly pixels: Uint8Array
+}
+
+export type MockRendererOptions = {
+  /**
+   * When true, the mock advertises `supportsConstrainedWetStrokes`
+   * via {@link DrawingRenderer.getCapabilities} — needed for engine
+   * tests that exercise constrained watercolor strokes (the engine
+   * refuses those at `beginStroke` if the renderer hasn't
+   * advertised wet-mask support). Defaults to false to preserve the
+   * existing test that asserts the engine refuses constrained
+   * watercolor strokes against a default mock.
+   */
+  readonly supportsConstrainedWetStrokes?: boolean
+}
+
+export type MockWetSplatLog = {
+  readonly layerId: LayerId
+  readonly splats: readonly WetSplatCommand[]
+  readonly params: ResolvedWatercolorParams
 }
 
 export class MockRenderer implements DrawingRenderer {
@@ -31,11 +54,25 @@ export class MockRenderer implements DrawingRenderer {
   private docSize: Size = { width: 0, height: 0 }
   private layerCount = 0
   private brushTextureCount = 0
+  private readonly wetSplatLog: MockWetSplatLog[] = []
+  private readonly activeWetLayers = new Set<LayerId>()
+  private readonly options: MockRendererOptions
+
+  constructor(options: MockRendererOptions = {}) {
+    this.options = options
+  }
 
   initialize(_canvas: HTMLCanvasElement): void {
     this.calls.push('initialize')
   }
   dispose(): void { this.calls.push('dispose') }
+  getCapabilities(): RendererCapabilities {
+    return {
+      ...(this.options.supportsConstrainedWetStrokes !== undefined
+        ? { supportsConstrainedWetStrokes: this.options.supportsConstrainedWetStrokes }
+        : {}),
+    }
+  }
   attachDocument(snapshot: DocumentSnapshot): void {
     this.calls.push('attachDocument')
     this.docSize = snapshot.size
@@ -149,6 +186,47 @@ export class MockRenderer implements DrawingRenderer {
     const key = `${layerId}:${tileX}:${tileY}`
     this.layerTiles.set(key, new Uint8Array(pixels))
   }
+  beginWetLayer(layerId: LayerId, _params: ResolvedWatercolorParams): void {
+    this.calls.push(`beginWetLayer:${layerId}`)
+    this.activeWetLayers.add(layerId)
+  }
+  endWetLayer(layerId: LayerId): void {
+    this.calls.push(`endWetLayer:${layerId}`)
+    this.activeWetLayers.delete(layerId)
+  }
+  depositWetSplat(
+    layerId: LayerId,
+    splats: readonly WetSplatCommand[],
+    params: ResolvedWatercolorParams,
+  ): void {
+    this.calls.push(`depositWetSplat:${layerId}:${splats.length}`)
+    // Deep-copy the splats so test assertions can't be invalidated by
+    // a later batch mutating the array (the engine builds a new array
+    // per call already, but defensive copies are cheap).
+    this.wetSplatLog.push({
+      layerId,
+      splats: splats.map(s => ({
+        position: { ...s.position },
+        size: s.size,
+        opacity: s.opacity,
+        rotation: s.rotation,
+        aspect: s.aspect,
+        flow: s.flow,
+        pigmentLoad: s.pigmentLoad,
+        kmColor: { ...s.kmColor },
+        texStrokeSeed: s.texStrokeSeed,
+      })),
+      params,
+    })
+  }
+  discardWetLayer(layerId: LayerId): void {
+    this.calls.push(`discardWetLayer:${layerId}`)
+    this.activeWetLayers.delete(layerId)
+  }
+  isWetLayer(layerId: LayerId): boolean {
+    return this.activeWetLayers.has(layerId)
+  }
+  getWetSplatLog(): readonly MockWetSplatLog[] { return this.wetSplatLog }
   presentScene(_viewport: ViewportTransform, _state: ViewportState): void {
     this.calls.push('presentScene')
   }

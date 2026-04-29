@@ -226,7 +226,17 @@ flood the whole page. The harness guards against this in two layers:
   specific byte pattern; that's enough to catch silent fall-back to
   document sampling but not enough to nail down the exact pattern of
   any given mode.
-* Wet / watercolor strokes are deliberately out of scope.
+* Wet / watercolor strokes are deliberately out of scope of this
+  PaintSource QA harness, which targets the masked-source CPU
+  coverage path. The watercolor + PaintSource Phase 1 contract
+  (per-stamp K from sampled color, sampling-space rejections,
+  brush+layer mismatch rejection) is covered by
+  `packages/core/test/integration/watercolor-paint-source.test.ts`
+  and the unit tests in
+  `packages/core/test/engine/operations/watercolor-deposit.test.ts`.
+  See *Watercolor as a Material* in
+  [`paint-application-pipeline.md`](./paint-application-pipeline.md)
+  for the deposit-time semantics.
 * Brush texture / custom shape coverage is exercised through the
   `brush-assets` category — `textured-rainbow-stroke` (procedural
   grain), `custom-tip-solid-stroke` (custom shape mask),

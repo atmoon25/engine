@@ -22,7 +22,6 @@ import type { DiagnosticsManager } from '../../diagnostics/index.js'
 import type { StrokeDebugEvent } from '../../types/engine.js'
 import type { ProcessedPoint } from '../../stroke/point-history.js'
 import type { StampCommand } from '../../types/renderer.js'
-import type { WetSplatCommand } from '../../types/wet-sim.js'
 import type { FxManager, FxStrokeEvent, FxStrokeEventKind, FxStrokePoint } from '../../fx/index.js'
 import type { EngineStateMachine } from '../state-machine.js'
 import type { ModuleRegistry } from '../../registry/module-registry.js'
@@ -43,6 +42,10 @@ import {
   colorCoverageWithPaintSource, commitPaintSourceStrokeTiles,
 } from './paint-source-stroke.js'
 import { representativeColorFromResolvedPaint } from './paint-source.js'
+import {
+  stampsToWetSplats, paintSourceRequiresPerStampSampling,
+  type WatercolorPaintSourceState,
+} from './watercolor-deposit.js'
 
 /**
  * FX hooks (bubble spawner, etc.) read a single representative color
@@ -112,6 +115,14 @@ const dirtyByStroke = new WeakMap<ManagedSession, DirtyTracker>()
 const lastEventByStroke = new WeakMap<ManagedSession, NormalizedInputEvent>()
 const wetStrokes = new WeakSet<ManagedSession>()
 const paintSourceStrokes = new WeakMap<ManagedSession, StrokeCoverageCache>()
+/**
+ * Per-stroke PaintSource state for the wet pipeline. Populated only
+ * when the resolved PaintSource is non-solid AND the brush+layer
+ * pair routes into the wet pipeline; the watercolor deposit code
+ * uses it to track stroke-space sampling coordinates as new stamp
+ * batches arrive.
+ */
+const wetPaintSourceState = new WeakMap<ManagedSession, WatercolorPaintSourceState>()
 
 const isPaintSourceStroke = (managed: ManagedSession): boolean =>
   paintSourceStrokes.has(managed)
@@ -148,56 +159,6 @@ const isWetStroke = (ctx: StrokeOpsContext, managed: ManagedSession): boolean =>
   return layer.materialFamily === 'watercolor'
 }
 
-const stampsToWetSplats = (
-  stamps: readonly StampCommand[],
-  strokeState: NonNullable<ReturnType<WetSimulationModule['getStrokeState']>>,
-): readonly WetSplatCommand[] => {
-  // K-M reflectance depends on the ratio K/S, not on K and S separately.
-  // The deposit shader stores only one value per channel and assumes S=1
-  // (single-constant K-M); to honour calibrated pigment presets that
-  // declare distinct S triplets, we pre-divide K by S here so the
-  // shader's S=1 math reproduces the same R_inf the preset's K,S would
-  // give. Without this scaling, low-S presets (ultramarine, phthalo)
-  // came out muted because their effective K was much smaller than the
-  // preset intended.
-  const K = strokeState.ks.K
-  const S = strokeState.ks.S
-  const rp = strokeState.resolvedParams
-  // Dilution models water-to-pigment ratio on the brush. At 0 the pigment
-  // is at full strength; at 1 it's effectively clear water — K → 0 so
-  // the deposit has no absorption and the substrate shows through.
-  // Linear scale on K; the shader already assumes S=1 (see ratio-
-  // scaling below) so modifying K alone captures the visible effect.
-  const dilutionScale = 1 - Math.max(0, Math.min(1, rp.dilution ?? 0))
-  // K/S ratio — see the preset-K/S comment elsewhere. Multiply by
-  // dilutionScale here so every downstream path (deposit, K-M) sees
-  // the same thinned K.
-  const Keff = {
-    r: (K.r / Math.max(S.r, 1e-3)) * dilutionScale,
-    g: (K.g / Math.max(S.g, 1e-3)) * dilutionScale,
-    b: (K.b / Math.max(S.b, 1e-3)) * dilutionScale,
-  }
-  // Deposit rate = fraction of brush mass transferred per stamp. Scales
-  // pigmentLoad downstream (shader multiplies mass = opacity·flow·load)
-  // so high depositRate = more pigment per stamp; low = "dry brush".
-  const depositScale = Math.max(0, Math.min(1, rp.depositRate ?? 1))
-  return stamps.map(s => ({
-    position: s.position,
-    size: s.size,
-    opacity: s.opacity,
-    rotation: s.rotation,
-    aspect: s.aspect,
-    flow: rp.flow,
-    pigmentLoad: rp.pigmentLoad * depositScale,
-    // kmColor carries per-stamp K triplet and coverage weight (alpha). The
-    // deposit shader multiplies by shape falloff and opacity/flow/pigmentLoad
-    // for the final additive mass. Color alpha from the stamp is folded into
-    // the mass so erasing stamps or low-opacity brushes deposit less.
-    kmColor: { r: Keff.r, g: Keff.g, b: Keff.b, a: s.color.a },
-    texStrokeSeed: s.texStrokeSeed,
-  }))
-}
-
 const drawStampsOrSplats = (
   ctx: StrokeOpsContext,
   managed: ManagedSession,
@@ -225,7 +186,19 @@ const drawStampsOrSplats = (
     return
   }
   const layerId = managed.session.config.targetLayerId
-  const splats = stampsToWetSplats(stamps, state)
+  // Watercolor consumes PaintSource as the initial pigment deposit:
+  // for non-solid paint we sample per stamp position so gradient /
+  // rainbow / pattern PaintSources actually reach the wet pipeline as
+  // varying K instead of being collapsed to a single representative
+  // color. Solid PaintSource still fast-paths through the per-stroke
+  // K/S derived from the brush's pigment preset.
+  const paintSourceState = wetPaintSourceState.get(managed)
+  const splats = stampsToWetSplats({
+    stamps,
+    resolvedParams: state.resolvedParams,
+    strokeKS: state.ks,
+    ...(paintSourceState ? { paintSourceState } : {}),
+  })
   ctx.renderer.depositWetSplat?.(layerId, splats, state.resolvedParams)
 }
 
@@ -352,6 +325,26 @@ export const beginStrokeOp = (
       }
     }
   }
+  // Watercolor brush + non-solid PaintSource only makes sense on a
+  // watercolor material layer — that's where the wet pipeline runs
+  // and consumes PaintSource as the initial pigment deposit (Phase 1).
+  // On any other layer, the wet pipeline wouldn't run and non-solid
+  // paint would silently fall back to single-color stamps via
+  // `drawStamps`. Reject the mismatch explicitly rather than allow
+  // that silent collapse — the host can either pick a non-watercolor
+  // brush or paint on a watercolor layer.
+  if (
+    brush.material?.family === 'watercolor' &&
+    invocation.paint && invocation.paint.kind !== 'solid' &&
+    !(layer.kind === 'material_raster' && layer.materialFamily === 'watercolor')
+  ) {
+    return err('unsupported_feature',
+      'watercolor brush with non-solid PaintSource requires a watercolor ' +
+      "material layer (the wet pipeline only runs when both brush and layer " +
+      "declare watercolor). On a non-watercolor layer, non-solid PaintSource " +
+      'would silently collapse to a single-color stamp — pick a non-watercolor ' +
+      'brush or a watercolor layer.')
+  }
   const id = strokeId(nextId('stroke'))
   const startedAt = now()
   const locked = lockStrokeConfig({
@@ -412,6 +405,19 @@ export const beginStrokeOp = (
     if (state) {
       wetStrokes.add(managed)
       ctx.renderer.beginWetLayer?.(locked.value.targetLayerId, state.resolvedParams)
+      // Attach the PaintSource sampling state when the stroke needs
+      // per-stamp sampling. Solid PaintSource keeps the existing fast
+      // path (per-stroke K/S from the brush's pigment preset), so we
+      // skip allocating state for it.
+      const paint = locked.value.resolvedPaint
+      if (paint && paintSourceRequiresPerStampSampling(paint)) {
+        wetPaintSourceState.set(managed, {
+          paint,
+          samplingSpace: locked.value.resolvedPaintSamplingSpace ?? 'document',
+          prevPosition: null,
+          cumulativeDistance: 0,
+        })
+      }
     }
   }
   const out = managed.generator.process([validatedBegin.value.sample])
@@ -616,6 +622,7 @@ export const finalizeStrokeOp = (
     redoPayload = buildTileDelta(ctx.renderer, layerId, [])
     ctx.renderer.endWetLayer?.(layerId)
     wetStrokes.delete(managed)
+    wetPaintSourceState.delete(managed)
   } else if (dirty?.hasAny()) {
     const bounds = dirty.bounds()!
     const tiles = tilesForRect(bounds, snapshot.size)
@@ -691,6 +698,7 @@ export const cancelStrokeOp = (ctx: StrokeOpsContext, id: StrokeId): EngineResul
     ctx.renderer.discardWetLayer?.(managed.session.config.targetLayerId)
     ctx.renderer.endWetLayer?.(managed.session.config.targetLayerId)
     wetStrokes.delete(managed)
+    wetPaintSourceState.delete(managed)
   }
   ctx.sessions.setPhase(id, 'cancelled')
   ctx.modules.dispatch('onStrokeCancel', managed.session, ctx.buildModuleContext())
