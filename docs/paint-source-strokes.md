@@ -759,7 +759,9 @@ See *Watercolor as a Material* in
 [`paint-application-pipeline.md`](./paint-application-pipeline.md)
 for the deposit-time semantics, the per-stamp K derivation, the
 Phase 2B per-pixel pigment footprint mechanism, the Phase 3
-paper-texture model, and the Phase 4 roadmap.
+paper-texture model, and the Phase 4 visual polish wiring
+(absorbency-aware seeding and dilution-aware drying — both built on
+existing resolver fields, no new params).
 
 ## Brush-asset ownership and snapshot safety
 

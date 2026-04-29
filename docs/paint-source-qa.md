@@ -299,6 +299,60 @@ flood the whole page. The harness guards against this in two layers:
   gate, document-fixed sampling, regression on Phase 1 / 2 / 2B) is
   pinned by
   `packages/core/test/integration/watercolor-paper-texture.test.ts`.
+
+  **Phase 4 — visual polish.** Phase 4 is the watercolor
+  believability pass: bleed, edge bloom, granulation, and drying
+  refinements that build on the Phase 1–3 architecture without
+  changing it. PaintSource still defines pigment, brush texture
+  still defines deposit mass, paper texture still defines surface
+  response — Phase 4 only promotes two formerly-no-op resolver
+  fields (`WatercolorLayerParams.absorbency`,
+  `WatercolorParams.dilution`) into real shader inputs and ships
+  four new "flavour" presets (Soft Wash, Granulating Wash, Dry
+  Brush, Edge Bloom). The Phase 4 scenarios are integration tests
+  under `apps/demo/src/qa/watercolor-polish-phase4-qa.test.ts`:
+
+    - `watercolor-polish-soft-wash` — high `dilution` forwards
+      verbatim to the renderer, exercising the Phase 4 dilution →
+      drying coupling.
+    - `watercolor-polish-edge-bloom` — `edgeDarkening` and
+      `rimWidth` reach the wet-edge-deposit pass for narrow rim
+      vs. soft halo authoring.
+    - `watercolor-polish-granulation-rough-paper` /
+      `watercolor-polish-granulation-smooth-paper` —
+      same brush, different paper; the smooth scenario serves as
+      the near-flat A/B control and the rough scenario as the
+      heavy-granulation showcase.
+    - `watercolor-polish-paper-comparison` — rough vs synthetic-
+      smooth diverge in `granulation` / `paperTooth` while sharing
+      wiring shape; document-fixed sampling preserves alignment.
+    - `watercolor-polish-dry-brush` — low-flow + low-dilution +
+      paper-grain texture forwards as a dry-brush deposit (paper-
+      forward, minimal water in the system).
+    - `watercolor-polish-bleed-low-vs-high` — low-bleed brush
+      stays contained, high-bleed brush spreads further; both
+      hit the same wet-diffuse / capillary pipeline.
+    - `watercolor-polish-drying-settle` — drawing stroke 2
+      elsewhere on the canvas does NOT perturb stroke 1's
+      previously-recorded resolved params (cross-stroke isolation).
+    - `watercolor-polish-rainbow-wash` /
+      `watercolor-polish-two-tone-dab` — non-solid PaintSource
+      still varies K per stamp under the new wiring; Phase 1 and
+      Phase 2B contracts intact.
+    - `watercolor-polish-absorbency` — a thirsty layer
+      (`absorbency: 0.85`) and a beading layer (`absorbency: 0.15`)
+      deliver distinct absorbency values to the renderer.
+
+  The engine-level Phase 4 contract (resolver wiring for absorbency
+  and dilution, regression on Phase 1 / 2 / 2B / 3, CPU-side
+  quiescence pump tracking the new dilution-coupled decay) is
+  pinned by
+  `packages/core/test/integration/watercolor-polish-phase4.test.ts`.
+  The shader-source assertions
+  (`u_absorbency` on `WET_SEED_FRAG`,
+  `u_dilution` and `mix(1.0, 0.5, dilution)` on
+  `WET_EVAPORATE_FRAG`) live in
+  `packages/renderer-webgl/test/wet-polish-phase4-shader.test.ts`.
 * Brush texture / custom shape coverage is exercised through the
   `brush-assets` category — `textured-rainbow-stroke` (procedural
   grain), `custom-tip-solid-stroke` (custom shape mask),

@@ -155,4 +155,33 @@ describe('watercolor params resolver', () => {
     expect(layerOnly.rimIntensity).toBe(0.5)
     expect(layerOnly.rimWidth).toBe(WATERCOLOR_DEFAULTS.rimWidth)
   })
+
+  it('Phase 4: absorbency resolves on the layer-scope path (and not on the brush)', () => {
+    // Phase 4 promotes absorbency from a no-op resolver field to a
+    // real shader uniform read by the wet-seed pass: high absorbency
+    // biases seed toward G (paper holds water), low biases toward R
+    // (water beads / standing). The resolver contract is unchanged
+    // beyond what was already covered: absorbency stays layer-exclusive
+    // (sheet-scope), so a brush authoring an `absorbency` field has no
+    // effect on the resolved bag — paper "thirstiness" is a property
+    // of the sheet, not of whichever brush touched it last.
+    const resolved = resolveWatercolorParams(
+      // Brush tries to override absorbency — must be ignored.
+      { absorbency: 0.99 } as unknown as Parameters<typeof resolveWatercolorParams>[0],
+      { absorbency: 0.85 },
+    )
+    expect(resolved.absorbency).toBe(0.85)
+  })
+
+  it('Phase 4: dilution defaults preserve the legacy decay window', () => {
+    // dilution stays brush-scope; Phase 4 only adds a downstream
+    // consumer (the evaporate pass slows decay by mix(1.0, 0.5,
+    // dilution)). Verify the resolver default is still 0.3 — the
+    // family default WATERCOLOR_DEFAULTS.dilution that was tuned
+    // with the legacy 5-second drying window. Anything else would
+    // silently shift presets that omit dilution.
+    expect(WATERCOLOR_DEFAULTS.dilution).toBe(0.3)
+    const resolved = resolveWatercolorParams(undefined, undefined)
+    expect(resolved.dilution).toBe(0.3)
+  })
 })

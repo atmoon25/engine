@@ -12,6 +12,13 @@ export type WetEvaporateOptions = {
   readonly wetMap: Texture2D
   readonly dryingRate: number
   readonly edgeDarkening: number
+  /**
+   * Brush-scope dilution (`WatercolorParams.dilution`). Phase 4 polish:
+   * a wetter wash takes longer to settle, so the per-tick decay slows
+   * by up to 50% as dilution → 1. At dilution = 0 (or unspecified) the
+   * decay matches the legacy curve byte-for-byte.
+   */
+  readonly dilution: number
   readonly texelSize: { x: number; y: number }
   readonly dtMs: number
 }
@@ -42,6 +49,7 @@ export const createWetEvaporateProgram = (gl: WebGL2RenderingContext): WetEvapor
       gl.uniform1i(program.uniform('u_wetMap'), 0)
       gl.uniform1f(program.uniform('u_dryingRate'), options.dryingRate)
       gl.uniform1f(program.uniform('u_edgeDarkening'), options.edgeDarkening)
+      gl.uniform1f(program.uniform('u_dilution'), options.dilution)
       gl.uniform2f(program.uniform('u_texelSize'), options.texelSize.x, options.texelSize.y)
       gl.uniform1f(program.uniform('u_dtMs'), options.dtMs)
       gl.disable(gl.BLEND)

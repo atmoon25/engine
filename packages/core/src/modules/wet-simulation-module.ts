@@ -286,7 +286,15 @@ export const createWetSimulationModule = (
         // (paper moisture, the slower-draining one). Constants match
         // wet-evaporate-frag.glsl exactly so CPU-side quiescence
         // detection stays in sync with what the GPU is actually doing.
-        const decay = Math.min(params.dryingRate * dtMs * 0.0015 * 0.5, layerState.wetnessMax)
+        // Phase 4: dilution halves the decay rate as it approaches 1.0
+        // (a wetter wash takes longer to settle); replicate the same
+        // mix(1.0, 0.5, dilution) bias the shader uses so the pump
+        // doesn't cut off ticking while the GPU still has work.
+        const dilutionScale = 1 - 0.5 * Math.max(0, Math.min(1, params.dilution))
+        const decay = Math.min(
+          params.dryingRate * dtMs * 0.0015 * 0.5 * dilutionScale,
+          layerState.wetnessMax,
+        )
         layerState.wetnessMax = Math.max(0, layerState.wetnessMax - decay)
         if (layerState.wetnessMax >= QUIESCENT_WETNESS) anyStillWet = true
       }
