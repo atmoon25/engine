@@ -1,5 +1,9 @@
 # PaintSource QA harness
 
+> For the canonical paint operation model, see
+> [Paint Application Pipeline](./paint-application-pipeline.md). The
+> scenarios in this harness exist to validate that pipeline.
+
 A confidence pass for the BrushCoverageMask × PaintSource × Composite
 stroke pivot. This is **not** a new drawing feature — it is a
 deterministic regression suite you can run locally, in vitest, and

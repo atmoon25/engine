@@ -1,5 +1,11 @@
 # Raster Constraint System
 
+> For the canonical paint operation model, see
+> [Paint Application Pipeline](./paint-application-pipeline.md).
+> Constraints are the **"where is this operation allowed"** stage of
+> that model — not coverage (which is the operation's touch) and not
+> PaintSource (which is the visible content).
+
 The drawing engine ships a renderer-native raster constraint system that any
 write-side operation can opt into: brush strokes, bucket fill, and (future
 work) selections, alpha lock, stencil/clipping, and coloring-page region

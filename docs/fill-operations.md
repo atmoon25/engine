@@ -1,5 +1,11 @@
 # Fill Operations
 
+> For the canonical paint operation model, see
+> [Paint Application Pipeline](./paint-application-pipeline.md). Fills
+> are one operation flow inside that pipeline:
+> `fill coverage × PaintSource × constraint × composite`. Solid color
+> fill is `PaintSource.kind = 'solid'`.
+
 Bucket fill is a first-class **engine primitive** — not a brush, not a UI hack
 in the demo, not a coloring-book-only feature in a host app. It produces
 exactly one undoable history entry, runs on the same renderer contracts as

@@ -1,5 +1,9 @@
 # PaintSource strokes
 
+> For the canonical paint operation model, see
+> [Paint Application Pipeline](./paint-application-pipeline.md). This
+> doc is the stroke-specific surface.
+
 > **Migration from `color` to `PaintSource`.** The legacy
 > `StrokeInvocation.color` field has been removed. Hosts that
 > previously called `engine.beginStroke({ color, ... })` now call
