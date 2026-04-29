@@ -50,6 +50,17 @@ const REQUIRED_SCENARIO_IDS: readonly PaintSourceQAScenarioId[] = [
   'texture-per-stamp-repeat',
   'texture-region-clipping',
   'texture-solid-vs-rainbow',
+  // Dynamic PaintSource presets — make color while drawing magical.
+  'dynamic-paint-rainbow-trail',
+  'dynamic-paint-fire-trail',
+  'dynamic-paint-ocean-trail',
+  'dynamic-paint-sunset-trail',
+  'dynamic-paint-two-tone-marker',
+  'dynamic-paint-directional-two-tone',
+  'dynamic-paint-tricolor-crayon',
+  'dynamic-paint-candy-stripe',
+  'dynamic-paint-edge-highlight',
+  'dynamic-paint-sampling-space-comparison',
 ]
 
 describe('paint-source QA scenario registry', () => {

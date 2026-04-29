@@ -25,6 +25,7 @@ export type PaintSourceQACategory =
   | 'cancel'
   | 'brush-assets'
   | 'texture-library'
+  | 'dynamic-paint'
 
 export type PaintSourceQAAssertionResult = {
   readonly name: string

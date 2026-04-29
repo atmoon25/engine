@@ -168,6 +168,185 @@ Invalid values are rejected with `invalid_argument`.
 > chalky-paper feel where both color and grain stay aligned across
 > strokes.
 
+## Dynamic PaintSource brushes
+
+Dynamic PaintSource brushes are ordinary PaintSource strokes whose
+**resolved paint changes with sample coordinates**. The "magic" comes
+from picking a paint that varies in a useful coordinate system —
+along stroke distance, across the brush footprint, or around the
+stamp center — and combining it with the matching `paintSamplingSpace`.
+
+This is canonical PaintSource. It is not brush texture, not a live
+material, not fluid simulation, and not a renderer hack:
+
+* `PaintSource` controls **visible color/content**.
+* `BrushTexture` controls **coverage/alpha** only.
+* The two channels are evaluated independently per pixel —
+  `coverage = … × textureAlpha` and `color = sample(PaintSource, …)`.
+
+### Sampling spaces, recapped
+
+| `paintSamplingSpace` | What sample point is fed to the PaintSource | Use it for |
+| -------------------- | -------------------------------------------- | ---------- |
+| `'document'`         | the document-space pixel position            | static gradients / patterns fixed to canvas |
+| `'stroke'`           | `(cumulativeDistance + tangentProj, perp)`   | trails — color flows along the path |
+| `'stamp'`            | `(pixel - stampCenter)`                       | brush-local multi-color faces, edge highlights |
+
+`paintSamplingSpace` is independent from `brush.texture.mapping`. They
+can be combined freely (e.g. rainbow trail PaintSource × document
+brush texture for a chalky rainbow on canvas).
+
+### Built-in dynamic PaintSource presets
+
+The engine ships a small library of dynamic PaintSource presets in
+`packages/core/src/paint/dynamic-paint-source-presets.ts`. Each
+preset is a builder function that returns a regular `PaintSource`:
+
+| Preset                   | Builder                          | Recommended sampling space | Built on |
+| ------------------------ | -------------------------------- | -------------------------- | -------- |
+| Rainbow Trail            | `createRainbowTrailPaint`        | `'stroke'`                 | `rainbow-gradient` |
+| Fire Trail               | `createFireTrailPaint`           | `'stroke'`                 | `linear-gradient` (yellow→red, mirror) |
+| Ocean Trail              | `createOceanTrailPaint`          | `'stroke'`                 | `linear-gradient` (foam→navy, mirror) |
+| Sunset Trail             | `createSunsetTrailPaint`         | `'stroke'`                 | `linear-gradient` (gold→indigo, mirror) |
+| Two-Tone Marker          | `createTwoToneMarkerPaint`       | `'stamp'`                  | `linear-gradient` (hard mid-stop, document-axis x split) |
+| Directional Two-Tone     | `createDirectionalTwoTonePaint`  | `'stroke'`                 | `linear-gradient` (hard mid-stop, V-axis split — split rotates with path) |
+| Tri-Color Crayon         | `createTriColorCrayonPaint`      | `'stamp'`                  | `linear-gradient` (three flat bands) |
+| Candy Stripe             | `createCandyStripePaint`         | `'stroke'` *or* `'stamp'`  | `linear-gradient` (repeating bands) |
+| Edge Highlight           | `createEdgeHighlightPaint`       | `'stamp'`                  | `radial-gradient` (center → rim) |
+
+Each builder returns the canonical PaintSource type — no new kinds —
+so all existing validation, fast paths, and constraints apply
+unchanged. Hosts that prefer the procedural-pattern path for two-color
+stripes can use `createTwoColorStripeProceduralPaint` instead.
+
+```ts
+import {
+  createRainbowTrailPaint, createTwoToneMarkerPaint,
+} from '@drawtopia/engine-core'
+
+// Rainbow Trail = rainbow PaintSource + stroke sampling.
+engine.beginStroke({
+  brushId, toolMode: 'draw', layerId,
+  paint: createRainbowTrailPaint({ period: 320 }),
+  paintSamplingSpace: 'stroke',
+}, beginEvent)
+
+// Two-Tone Marker = left/right gradient PaintSource + stamp sampling.
+// (Document-axis split — colorA always on document-left of brush
+// center, colorB always on document-right, regardless of stroke
+// direction.)
+engine.beginStroke({
+  brushId, toolMode: 'draw', layerId,
+  paint: createTwoToneMarkerPaint(red, blue, { halfExtent: 16 }),
+  paintSamplingSpace: 'stamp',
+}, beginEvent)
+
+// Directional Two-Tone ("snake") = V-axis gradient + stroke sampling.
+// colorA stays on the LEFT of the stroke direction, colorB on the
+// RIGHT. The split rotates with the path — drawing in a curve, the
+// two colors stay anchored to "left of motion" and "right of motion".
+engine.beginStroke({
+  brushId, toolMode: 'draw', layerId,
+  paint: createDirectionalTwoTonePaint(red, blue, { halfWidth: 16 }),
+  paintSamplingSpace: 'stroke',
+}, beginEvent)
+```
+
+The full registry is exposed as
+`builtInDynamicPaintSourcePresets` (with an `id`, `name`,
+`description`, `recommendedSamplingSpace`, and `tags`) so hosts can
+build a picker UI without re-deriving the list. Presets are deliberately
+*not* brush presets — they only describe **PaintSource behavior**.
+A product-facing preset like "Chalky Rainbow" is the host's
+combination of one of these dynamic PaintSource presets + a brush
+preset (shape / texture / spacing / smoothing).
+
+### Authoring guidance
+
+* **Stroke sampling for trails.** Anything that should "flow" with
+  the stroke wants `paintSamplingSpace: 'stroke'`. The `period`
+  builder option is in cumulative-stroke-distance pixels — pick a
+  value larger than the brush stamp size so the cycle reads as a
+  trail, not a per-pixel noise pattern.
+* **Stamp sampling for brush-local faces.** Anything that should
+  "live on the brush" wants `paintSamplingSpace: 'stamp'`. Match the
+  preset's `halfExtent` / `radius` to the brush stamp size so the
+  pattern fills the footprint instead of clipping at the edges.
+* **Document sampling for canvas-fixed paint.** Useful when the
+  PaintSource should anchor to the document — e.g. a radial gradient
+  centered on the canvas, sampled through the brush coverage.
+* **Determinism.** Sampling is closed-form (no `Math.random`, no
+  time-based state). The same stroke replayed against the same
+  preset produces byte-identical pixels.
+* **Preview = final.** Dynamic PaintSource presets are ordinary
+  PaintSource strokes — the engine routes them through the masked-
+  source CPU coverage path, so what you see mid-stroke is what
+  commits at finalize.
+* **Soft band edges.** Two-Tone Marker, Directional Two-Tone, and
+  Tri-Color Crayon all carry a `transitionFraction` option
+  (default 0.5 for two-tone, 0.3 for tri-color) that widens the
+  stop pair on either side of each band edge so the engine's
+  gradient sampler linearly blends across the soft zone. The
+  fraction is interpreted as a percentage of the **brush
+  footprint** (two-tone) or of **each band's width** (tri-color),
+  so the transition scales with brush size automatically.
+  Set `transitionFraction: 0` to recover a razor-sharp aliased
+  step, or `transitionFraction: 1` for an end-to-end smooth
+  gradient with no flat-color halves. There is also an absolute
+  `transitionPixels` override for callers that want a specific
+  physical AA width regardless of brush size.
+
+### Sampling-space limitations to know about
+
+Two engine-design rules surface when dynamic presets meet jittery
+brushes or self-intersecting strokes. Both are by design — the docs
+list them so hosts can pick brushes / present UX hints accordingly.
+
+#### Stamp sampling reads cleanest on smooth, low-jitter brushes
+
+Stamp sampling reads at `(pixel - stamp.center)`. Each stamp's
+contribution is source-over'd into the cache, so the LAST stamp
+to touch a pixel sits on top. On a smooth brush like Marker —
+zero position jitter, hard tip, opacity 1 — adjacent stamps share
+the same stroke axis, every stamp's footprint covers the pixel
+with full coverage, and Two-Tone / Tri-Color / Edge Highlight
+render as a clean A/B (or A/B/C) split centered on the trailing
+edge of the stroke.
+
+On a brush with `dynamics.jitter.position` (Pencil's
+`jitter.position: 0.25`, Crayon, etc.), adjacent stamps land at
+slightly different jittered centers. Each stamp's contribution
+samples in its OWN jittered frame, and source-over blends those
+contributions together — the visible split looks softer / more
+stippled than on Marker because no single stamp's frame
+dominates.
+
+The stamp's frame is intrinsic to "stamp sampling". Pick a
+low-jitter brush for stamp-sampled presets, or use a stroke-
+sampled preset (Rainbow / Fire / Ocean / Candy Stripe) instead —
+those sample in stroke-local coordinates so position jitter
+doesn't perturb the U axis.
+
+#### Stamps source-over within the stroke
+
+Each stamp samples the resolved PaintSource in its own frame and
+**source-overs** its premultiplied contribution into the cache
+pixel. Drawing back over your own active stroke therefore stacks
+newer stamps on top of older ones — the natural brush UX.
+
+Preview = final still holds. The cache pixels are the single
+source of truth: the renderer's preview API receives these exact
+bytes and finalize commits them verbatim onto the layer. Pixels
+that later stamps don't touch keep their bytes unchanged, so a
+preview tile snapshot taken mid-stroke still matches the
+post-finalize layer for those pixels (the existing parity tests
+exercise exactly this property).
+
+Implementation note: this replaces an earlier "highest coverage
+wins per-pixel ownership" rule. Both rules preserve preview /
+final parity, but source-over is the one that lines up with how
+real-world brushes feel.
+
 ## Sparse tile storage
 
 Coverage and colored preview are sparse. Allocation tracks the brush

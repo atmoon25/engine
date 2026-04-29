@@ -607,6 +607,7 @@ const psPatternOpacity = document.getElementById('ps-pattern-opacity') as HTMLIn
 const psPatternOpacityVal = document.getElementById('ps-pattern-opacity-val') as HTMLElement | null
 const psImageInput = document.getElementById('ps-image-input') as HTMLInputElement | null
 const psImageStatus = document.getElementById('ps-image-status') as HTMLElement | null
+const psStyleHint = document.getElementById('ps-style-hint') as HTMLElement | null
 const psPanel =
   psStrokeToggle && psStyle && psSampling && psColorA && psColorB
   && psPatternSize && psPatternSizeVal && psPatternSpacing && psPatternSpacingVal
@@ -629,6 +630,8 @@ const psPanel =
         patternOpacityVal: psPatternOpacityVal,
         imageInput: psImageInput,
         imageStatus: psImageStatus,
+        ...(psStyleHint ? { styleHint: psStyleHint } : {}),
+        getActiveBrush: () => engine.getBrush(toolbar.getBrushId()),
       })
     : null
 

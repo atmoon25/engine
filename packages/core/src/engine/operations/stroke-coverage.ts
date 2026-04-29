@@ -80,16 +80,19 @@ export type StrokeCoverageTile = {
 }
 
 /**
- * Per-pixel sampling helper that takes a SINGLE stamp (the one that
- * won this pixel's coverage), not the whole stamp list. Stable
- * ownership: the stamp passed in here is the only thing that ever
- * decides this pixel's sample basis. A later, unrelated stamp that
- * happens to land in the same tile cannot retroactively change the
- * sampling space of an earlier-painted pixel.
+ * Per-pixel sampling helper that takes a SINGLE stamp — the one
+ * currently being rasterized into the cache — not the whole stamp
+ * list. Each stamp samples the PaintSource in its own frame
+ * (document / stroke-local / stamp-local) and the rasterizer
+ * source-overs the contribution onto the cache pixel. A later
+ * stamp that touches the same pixel uses ITS OWN frame for ITS
+ * contribution; the bytes already deposited are blended under as
+ * normal premultiplied source-over.
  *
  * This is the difference from the v1 colorize path that picked the
  * "currently nearest" stamp at recolor time and reintroduced
- * preview/final divergence under stroke / stamp sampling.
+ * preview/final divergence under stroke / stamp sampling. Source-
+ * over here is a per-stamp deposition, not a retroactive re-sample.
  */
 export const sampleAtPixelForStamp = (
   paint: ResolvedPaintSource,
@@ -199,15 +202,22 @@ export class StrokeCoverageCache {
     private readonly strokeOpacity: number = 1,
     private readonly hardness: number = 0.4,
     /**
-     * When provided, the rasterizer colors pixels INLINE using the
-     * stamp that won each pixel's coverage. The colored RGBA bytes
-     * are stored in the tile and read back via getColoredTiles().
-     * This guarantees per-pixel ownership stability — a pixel's
-     * color can only change when its coverage strictly increases
-     * (i.e. a new stamp wins), never because a later, unrelated
-     * stamp landed in the same tile.
+     * When provided, the rasterizer composes pixels INLINE: every
+     * stamp samples the PaintSource in its own frame and source-
+     * overs its contribution onto the existing cache pixel. The
+     * colored, premultiplied RGBA bytes are stored in the tile and
+     * read back via getColoredTiles().
      *
-     * When omitted (`null`), the cache only tracks coverage alpha;
+     * Source-over within the stroke gives the natural brush UX —
+     * drawing back over your own active stroke layers newer stamps
+     * on top of older ones. Preview / final parity still holds
+     * because the cache pixels are the single source of truth: the
+     * renderer's preview API receives these exact bytes and
+     * finalize commits them verbatim onto the layer. Pixels that
+     * later stamps don't touch keep their bytes unchanged.
+     *
+     * When omitted (`null`), the cache only tracks coverage alpha
+     * and falls back to the legacy "highest coverage wins" rule;
      * callers that need RGBA can run the standalone
      * `colorCoverageWithPaintSource` helper externally. The engine
      * always constructs paint-aware caches for PaintSource strokes.
@@ -270,8 +280,9 @@ export class StrokeCoverageCache {
    * The returned tiles are the **single source of truth** for both
    * preview and finalize: the engine pushes these to the renderer
    * mid-stroke and source-overs the same bytes onto the layer at
-   * pen-up. Per-pixel ownership is monotonic — see the constructor
-   * doc for the stability contract.
+   * pen-up. Each stamp's contribution is source-over'd into the
+   * cache as it rasterizes — see the constructor doc for the
+   * stability contract.
    */
   getColoredTiles(): readonly ColoredStrokeTileRO[] {
     const out: ColoredStrokeTileRO[] = []
@@ -483,18 +494,46 @@ export class StrokeCoverageCache {
         }
         const localIdx = localTileY * ts + (x - tx * ts)
         const prev = tile.alpha[localIdx] ?? 0
+        if (this.paint && tile.pixels) {
+          // Paint-aware path: each stamp's contribution source-overs
+          // onto whatever is already in the cache pixel, so drawing
+          // back over your own stroke layers newer stamps on top of
+          // older ones (the natural "brush stacking" UX).
+          //
+          // Preview / final parity: the cache pixels are still the
+          // single source of truth — the renderer's preview API
+          // receives these exact bytes and finalize commits them
+          // verbatim onto the layer. A pixel not touched by any
+          // later stamp keeps its bytes unchanged, so the existing
+          // parity guarantee ("preview at moment T equals layer
+          // commit for pixels not subsequently re-touched") holds.
+          //
+          // The `tile.alpha` byte tracks the colored pixel's alpha
+          // channel, so external coverage-only consumers see a
+          // consistent view. Under source-over alpha is monotonic-
+          // increasing, so `next >= prev` always holds.
+          const composited = this.compositePixelInline(
+            tile.pixels, localIdx, x, y, alpha, meta,
+          )
+          if (composited.changed) {
+            tile.alpha[localIdx] = composited.alpha
+            touched.add(k)
+            this.dirty.add(k)
+          } else if (!touched.has(k)) {
+            // Constraint-rejected pixel or zero-alpha sample — record
+            // the touch so the renderer's preview push still includes
+            // the tile.
+            touched.add(k)
+          }
+          continue
+        }
+        // Legacy coverage-only path (no paint): keep the original
+        // monotonic-max semantics. External callers run the standalone
+        // colorize helper which assumes "the stamp with the highest
+        // coverage owns the pixel."
         const next = alpha > prev ? Math.round(alpha) : prev
         if (next !== prev) {
           tile.alpha[localIdx] = next
-          // Inline coloring: this pixel's color CAN change only when
-          // its coverage strictly increases — i.e. when this stamp
-          // has won ownership. Later stamps that don't beat the
-          // current alpha never touch this pixel's RGBA bytes, so
-          // mid-stroke previews are byte-stable for stroke / stamp
-          // sampling spaces under multi-batch appends.
-          if (this.paint && tile.pixels) {
-            this.colorPixelInline(tile.pixels, localIdx, x, y, next, meta)
-          }
           touched.add(k)
           this.dirty.add(k)
         } else if (!touched.has(k)) {
@@ -613,38 +652,43 @@ export class StrokeCoverageCache {
   }
 
   /**
-   * Sample the resolved PaintSource for a single pixel using the
-   * stamp that just won this pixel's coverage, and write
-   * **premultiplied** RGBA8 into the tile's colored buffer.
+   * Sample the resolved PaintSource at this pixel using the supplied
+   * stamp's frame, then **source-over** the stamp's contribution
+   * onto the existing premultiplied pixel in the cache. The result
+   * is written back as premultiplied RGBA8.
    *
-   * Why premultiplied: the engine's layer textures and the
-   * active-stroke surface both store premultiplied bytes (see
-   * `composite-program.ts` — the composite blender uses
-   * `(ONE, ONE_MINUS_SRC_ALPHA)` and depends on src.rgb already
-   * being color×alpha). Writing straight RGB here would make the
-   * preview render brighter than the same pixel after it lands in
-   * the layer at finalize.
+   * Premultiplied storage matches the engine's layer-texture
+   * convention (see `composite-program.ts` — the composite blender
+   * uses `(ONE, ONE_MINUS_SRC_ALPHA)` and depends on `src.rgb`
+   * already being `color×alpha`). The cache pixels are pushed
+   * directly to the renderer's preview API and committed verbatim
+   * at finalize, so preview and final stay byte-identical.
    *
-   * Constraint-disallowed pixels stay at zero — preview and
-   * finalize both gate on the colored alpha byte, so a forbidden
-   * pixel never reaches the user even if its coverage byte is
-   * non-zero.
+   * Source-over compositing within the stroke gives the natural
+   * brush UX: drawing back over your own stroke layers newer
+   * stamps on top of older ones, instead of "the stamp with the
+   * highest coverage permanently owns the pixel." Because alpha
+   * is monotonic-increasing under source-over, pixels not touched
+   * by later stamps keep their bytes unchanged — preview / final
+   * parity for those pixels still holds.
+   *
+   * Constraint-disallowed pixels are skipped so the cache stays
+   * zero outside the mask, matching the preview / finalize gate.
+   *
+   * Returns whether the pixel was actually updated and the new
+   * alpha byte the caller should write into `tile.alpha[localIdx]`.
    */
-  private colorPixelInline(
+  private compositePixelInline(
     pixels: Uint8Array, localIdx: number,
     docX: number, docY: number, coverage255: number,
     stamp: StrokeStampMetadata,
-  ): void {
+  ): { changed: boolean; alpha: number } {
     const out4 = localIdx * 4
     if (this.constraint.kind === 'mask') {
       const allowed = isPixelAllowedByConstraint(
         this.constraint, docY * this.constraint.width + docX,
       )
-      if (!allowed) {
-        pixels[out4] = 0; pixels[out4 + 1] = 0
-        pixels[out4 + 2] = 0; pixels[out4 + 3] = 0
-        return
-      }
+      if (!allowed) return { changed: false, alpha: pixels[out4 + 3] ?? 0 }
     }
     const sampled = sampleAtPixelForStamp(
       this.paint!, this.samplingSpace,
@@ -652,17 +696,31 @@ export class StrokeCoverageCache {
       stamp,
     )
     const sa = sampled.a
-    if (sa <= 0) {
-      pixels[out4] = 0; pixels[out4 + 1] = 0
-      pixels[out4 + 2] = 0; pixels[out4 + 3] = 0
-      return
-    }
-    const a = clamp01Local((coverage255 / 255) * sa)
-    // Premultiply RGB by alpha — see colorPixelInline doc for why.
-    pixels[out4]     = toByteLocal(sampled.r * a)
-    pixels[out4 + 1] = toByteLocal(sampled.g * a)
-    pixels[out4 + 2] = toByteLocal(sampled.b * a)
-    pixels[out4 + 3] = toByteLocal(a)
+    if (sa <= 0) return { changed: false, alpha: pixels[out4 + 3] ?? 0 }
+    // New stamp contribution — premultiplied src in [0, 1].
+    const srcA = clamp01Local((coverage255 / 255) * sa)
+    if (srcA <= 0) return { changed: false, alpha: pixels[out4 + 3] ?? 0 }
+    const srcR = sampled.r * srcA
+    const srcG = sampled.g * srcA
+    const srcB = sampled.b * srcA
+    // Existing premultiplied dst in [0, 1].
+    const dstR = (pixels[out4]     ?? 0) / 255
+    const dstG = (pixels[out4 + 1] ?? 0) / 255
+    const dstB = (pixels[out4 + 2] ?? 0) / 255
+    const dstA = (pixels[out4 + 3] ?? 0) / 255
+    // Premultiplied source-over:
+    //   out.rgb = src.rgb + dst.rgb * (1 - src.a)
+    //   out.a   = src.a   + dst.a   * (1 - src.a)
+    const inv = 1 - srcA
+    const outR = srcR + dstR * inv
+    const outG = srcG + dstG * inv
+    const outB = srcB + dstB * inv
+    const outA = srcA + dstA * inv
+    pixels[out4]     = toByteLocal(outR)
+    pixels[out4 + 1] = toByteLocal(outG)
+    pixels[out4 + 2] = toByteLocal(outB)
+    pixels[out4 + 3] = toByteLocal(outA)
+    return { changed: true, alpha: pixels[out4 + 3] ?? 0 }
   }
 }
 

@@ -44,6 +44,7 @@ one scenario; many have several. Each scenario produces:
 | `cancel`          | `paint-source-stroke-cancel`, `region-brush-cancel`                    |
 | `brush-assets`    | `textured-rainbow-stroke`, `custom-tip-solid-stroke`, `custom-tip-image-texture-stroke`, `textured-region-brush`, `document-texture-rainbow-stroke`, `document-texture-two-stroke-alignment`, `document-texture-region-brush`, `rolling-texture-rejected` |
 | `texture-library` | `texture-library-grain`, `texture-library-paper-grain`, `texture-library-chalk`, `texture-library-crayon`, `texture-library-weave`, `texture-library-canvas`, `texture-library-dots`, `texture-library-speckle`, `texture-library-sponge`, `texture-library-hatch`, `texture-library-crosshatch`, `texture-scale-small-vs-large`, `texture-document-alignment`, `texture-per-stroke-divergence`, `texture-per-stroke-direction`, `texture-per-stamp-repeat`, `texture-region-clipping`, `texture-solid-vs-rainbow` |
+| `dynamic-paint`   | `dynamic-paint-rainbow-trail`, `dynamic-paint-fire-trail`, `dynamic-paint-ocean-trail`, `dynamic-paint-sunset-trail`, `dynamic-paint-two-tone-marker`, `dynamic-paint-directional-two-tone`, `dynamic-paint-tricolor-crayon`, `dynamic-paint-candy-stripe`, `dynamic-paint-edge-highlight`, `dynamic-paint-sampling-space-comparison` |
 
 The full list comes from `listScenarios()` (or look at
 `apps/demo/src/qa/paint-source-scenarios.ts`).
@@ -155,6 +156,22 @@ through this list manually after a refactor of the PaintSource path:
     yet. Use Document, Per-stroke, or Per-stamp." rather than
     silently dropping the stroke. With PaintSource Stroke OFF, the
     rolling renderer-side path keeps working unchanged.
+12. **Dynamic PaintSource presets** — pick **Rainbow Trail (stroke)**
+    in the PaintSource style dropdown. Sweep a long horizontal
+    stroke; confirm the hue cycles through the rainbow and the
+    cycle follows path distance (not the canvas grid). Switch to
+    **Fire Trail / Ocean Trail / Sunset Trail** and verify each
+    moves through its palette along the stroke. Switch to
+    **Two-Tone Marker (stamp)** and confirm the brush footprint
+    splits left/right between the two colors and that the split
+    travels with each dab. Switch to **Tri-Color Crayon (stamp)**
+    and confirm three flat color bands across the brush footprint.
+    Switch to **Candy Stripe (stroke)** and confirm repeating
+    stripes along the stroke. Switch to **Edge Highlight (stamp)**
+    and confirm a center-vs-rim contrast within each dab. For each
+    preset: pen-up shows no pop, undo/redo round-trips cleanly, and
+    a textured brush still applies its coverage texture without
+    recoloring.
 
 ## How the bucket lock-off regression is caught
 
