@@ -282,14 +282,19 @@ preset (shape / texture / spacing / smoothing).
   PaintSource strokes — the engine routes them through the masked-
   source CPU coverage path, so what you see mid-stroke is what
   commits at finalize.
-* **Anti-aliased band edges.** Two-Tone Marker, Directional
-  Two-Tone, and Tri-Color Crayon all carry a `transitionPixels`
-  option (default 2) that widens the stop pair on either side of
-  each band edge so the engine's gradient sampler linearly blends
-  across roughly two doc pixels of midline. This converts the old
-  "razor-sharp aliased step" into a clean ~3-pixel anti-aliased
-  edge at any brush size. Set `transitionPixels: 0` to recover the
-  old hard-stop behaviour.
+* **Soft band edges.** Two-Tone Marker, Directional Two-Tone, and
+  Tri-Color Crayon all carry a `transitionFraction` option
+  (default 0.5 for two-tone, 0.3 for tri-color) that widens the
+  stop pair on either side of each band edge so the engine's
+  gradient sampler linearly blends across the soft zone. The
+  fraction is interpreted as a percentage of the **brush
+  footprint** (two-tone) or of **each band's width** (tri-color),
+  so the transition scales with brush size automatically.
+  Set `transitionFraction: 0` to recover a razor-sharp aliased
+  step, or `transitionFraction: 1` for an end-to-end smooth
+  gradient with no flat-color halves. There is also an absolute
+  `transitionPixels` override for callers that want a specific
+  physical AA width regardless of brush size.
 
 ### Sampling-space limitations to know about
 

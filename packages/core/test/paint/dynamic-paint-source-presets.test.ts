@@ -154,13 +154,40 @@ describe('createTwoToneMarkerPaint', () => {
   })
 
   it('outside the AA transition zone, halves stay flat-color', () => {
-    // 4 doc pixels off the midline is well outside the default
-    // 2-pixel transition zone, so the two samples should still be
-    // near pure red / pure blue (max color distance).
+    // With the default transitionFraction = 0.5 the soft midline
+    // spans the middle 50% of the brush — i.e. offset [0.25, 0.75]
+    // ⇒ stamp-local x ∈ [-16, +16] for halfExtent = 32. Sampling
+    // at the brush edges (±32) lands well outside the AA zone, so
+    // the two probes should still be near pure red / pure blue.
     const paint = createTwoToneMarkerPaint(RED, BLUE, { halfExtent: 32 })
-    const farLeft = sampleAt(paint, -4)
-    const farRight = sampleAt(paint, 4)
+    const farLeft = sampleAt(paint, -32)
+    const farRight = sampleAt(paint, 32)
     expect(colorDistance(farLeft, farRight)).toBeGreaterThan(1.5)
+  })
+
+  it('transitionFraction: 0.5 makes the transition span half the stamp width', () => {
+    // Boundaries of the soft zone are at stamp-local x = ±halfExtent/2.
+    // Just inside ⇒ pure-ish flat color; just outside ⇒ pure-ish too;
+    // dead-center ⇒ 50/50 blend.
+    const paint = createTwoToneMarkerPaint(RED, BLUE, { halfExtent: 32 })
+    const justInsideZone = sampleAt(paint, -10)  // < halfExtent/2 so partial
+    const wellOutsideZone = sampleAt(paint, -28) // > halfExtent/2 so pure A
+    expect(wellOutsideZone.r).toBeGreaterThan(0.95)
+    expect(wellOutsideZone.b).toBeLessThan(0.05)
+    // Just-inside-zone is partway through the blend.
+    expect(justInsideZone.b).toBeGreaterThan(0.05)
+  })
+
+  it('transitionPixels overrides transitionFraction', () => {
+    // Explicit absolute override: 2-pixel transition regardless of
+    // halfExtent. With halfExtent=32 the soft zone is now offset
+    // [0.5 - 2/(4*32), 0.5 + 2/(4*32)] = [0.484, 0.516] ⇒ stamp-
+    // local x ∈ [-1, +1]. Outside ±1 we're back to flat color.
+    const paint = createTwoToneMarkerPaint(RED, BLUE, {
+      halfExtent: 32, transitionPixels: 2,
+    })
+    expect(sampleAt(paint, -4).r).toBeCloseTo(1, 1)
+    expect(sampleAt(paint, 4).b).toBeCloseTo(1, 1)
   })
 
   it('default transition zone anti-aliases the midline', () => {
@@ -183,14 +210,16 @@ describe('createTwoToneMarkerPaint', () => {
     expect(colorDistance(justLeft, justRight)).toBeGreaterThan(1.9)
   })
 
-  it('transitionPixels widens with brush size in pixel space', () => {
-    // For a smaller halfExtent the same transitionPixels produces a
-    // proportionally wider eps in offset units — but the transition
-    // STILL spans 2 doc pixels in the brush footprint. Probe at
-    // pixel-distance ±2 from the midline: well outside the zone, so
-    // pure A / pure B.
-    const small = createTwoToneMarkerPaint(RED, BLUE, { halfExtent: 8 })
-    const large = createTwoToneMarkerPaint(RED, BLUE, { halfExtent: 64 })
+  it('transitionPixels stays size-invariant when set explicitly', () => {
+    // Explicit `transitionPixels: 1` ⇒ transition zone always
+    // spans 1 doc pixel regardless of brush size. Probe ±2 px out:
+    // pure A / pure B at any halfExtent.
+    const small = createTwoToneMarkerPaint(RED, BLUE, {
+      halfExtent: 8, transitionPixels: 1,
+    })
+    const large = createTwoToneMarkerPaint(RED, BLUE, {
+      halfExtent: 64, transitionPixels: 1,
+    })
     expect(sampleAt(small, -2).r).toBeCloseTo(1, 1)
     expect(sampleAt(small, 2).b).toBeCloseTo(1, 1)
     expect(sampleAt(large, -2).r).toBeCloseTo(1, 1)

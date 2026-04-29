@@ -117,6 +117,8 @@ export {
   createCandyStripePaint,
   createEdgeHighlightPaint,
   createTwoColorStripeProceduralPaint,
+  DEFAULT_TWO_TONE_TRANSITION_FRACTION,
+  DEFAULT_TRI_COLOR_TRANSITION_FRACTION,
 } from './paint/dynamic-paint-source-presets.js'
 export type {
   DynamicPaintSourcePreset, DynamicPaintSourcePresetId,

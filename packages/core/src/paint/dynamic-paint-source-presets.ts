@@ -225,13 +225,29 @@ export const createSunsetTrailPaint = (
 // ---------------------------------------------------------------------------
 
 /**
- * Default mid-stop transition width, in doc pixels. The engine's
- * gradient sampler does linear interpolation between adjacent stops,
- * which is the source of all per-pixel anti-aliasing on hard
- * transitions. By spanning the transition zone over ~2 doc pixels we
- * get a clean 3-pixel AA blend at the midline (A → 50/50 → B) at
- * any halfExtent / halfWidth. Setting this to `0` recovers the old
- * razor-sharp / aliased step.
+ * Default soft-transition fraction for two-tone presets — fraction
+ * of the FULL gradient span (= 2 * halfExtent / halfWidth, i.e. the
+ * stamp width) consumed by the soft midline blend. 0.5 means the
+ * middle 50% of the brush footprint is a smooth A↔B interpolation
+ * and the outer 25% on each side is solid A / solid B. Setting
+ * `transitionFraction: 0` recovers the old razor-sharp / aliased
+ * step.
+ */
+export const DEFAULT_TWO_TONE_TRANSITION_FRACTION = 0.5
+
+/**
+ * Default soft-transition fraction for tri-color crayon — fraction
+ * of EACH BAND's width consumed by the soft band-edge blend. 0.3
+ * means each band is 70% flat color and 30% transition (split
+ * between its two neighbours where applicable).
+ */
+export const DEFAULT_TRI_COLOR_TRANSITION_FRACTION = 0.3
+
+/**
+ * @deprecated Use `transitionFraction` instead. Kept as a
+ * backwards-compatible absolute override that converts a doc-pixel
+ * width to a gradient-offset eps; sets `transitionFraction` to a
+ * computed equivalent if both are passed.
  */
 export const DEFAULT_TWO_TONE_TRANSITION_PIXELS = 2
 
@@ -239,10 +255,19 @@ export type TwoToneMarkerOptions = {
   /** Stamp half-extent in doc pixels. Default 32. */
   readonly halfExtent?: number
   /**
-   * Width of the soft transition between the two halves, measured
-   * in **doc pixels**. The default ({@link DEFAULT_TWO_TONE_TRANSITION_PIXELS})
-   * gives a clean ~2-pixel anti-aliased midline at any brush size;
-   * `0` reverts to a razor-sharp aliased step.
+   * Fraction of the stamp width consumed by the soft midline
+   * transition. Range `[0, 1]`. `0` = razor-sharp aliased step.
+   * `0.5` (default) = middle half of the brush is a smooth A↔B
+   * blend with solid A / solid B at the outer edges. `1.0` = the
+   * whole brush is a smooth A↔B gradient with no flat-color
+   * halves. See {@link DEFAULT_TWO_TONE_TRANSITION_FRACTION}.
+   */
+  readonly transitionFraction?: number
+  /**
+   * Absolute override for the soft transition width, in doc
+   * pixels. When set, takes precedence over
+   * {@link transitionFraction}. Useful when you want a specific
+   * physical AA width regardless of brush size.
    */
   readonly transitionPixels?: number
 }
@@ -257,9 +282,16 @@ export type DirectionalTwoToneOptions = {
    */
   readonly halfWidth?: number
   /**
-   * Width of the soft transition between left and right, measured
-   * in **doc pixels**. Default {@link DEFAULT_TWO_TONE_TRANSITION_PIXELS}.
-   * `0` reverts to a razor-sharp aliased step.
+   * Fraction of the stamp width consumed by the soft midline
+   * transition. Range `[0, 1]`. Default 0.5 — middle half of the
+   * brush is a smooth color-left ↔ color-right blend. See
+   * {@link DEFAULT_TWO_TONE_TRANSITION_FRACTION}.
+   */
+  readonly transitionFraction?: number
+  /**
+   * Absolute override for the soft transition width, in doc
+   * pixels. When set, takes precedence over
+   * {@link transitionFraction}.
    */
   readonly transitionPixels?: number
 }
@@ -294,8 +326,7 @@ export const createDirectionalTwoTonePaint = (
   options: DirectionalTwoToneOptions = {},
 ): LinearGradientPaintSource => {
   const half = options.halfWidth ?? 16
-  const transitionPixels = options.transitionPixels ?? DEFAULT_TWO_TONE_TRANSITION_PIXELS
-  const eps = offsetEpsFromPixels(transitionPixels, half)
+  const eps = resolveTwoToneEps(options, half, DEFAULT_TWO_TONE_TRANSITION_FRACTION)
   return {
     kind: 'linear-gradient',
     from: { x: 0, y: -half },
@@ -310,28 +341,65 @@ export const createDirectionalTwoTonePaint = (
 }
 
 /**
- * Compute the half-width of the soft transition zone, expressed in
- * gradient-offset units. The gradient parameter `t` runs 0..1 across
- * the full gradient span (i.e. `2*halfSpanDocPixels` doc pixels), so
- * `transitionPixels` doc pixels of soft transition correspond to
- * `transitionPixels / (2 * halfSpan)` units of offset. Centred on
- * the midpoint, that's `±transitionPixels / (4 * halfSpan)`.
+ * Resolve the half-width of the soft transition zone in
+ * gradient-offset units, given either:
  *
- * Result is clamped to a tiny positive minimum so the gradient
- * sampler never sees two stops at literally the same offset (its
- * stable-sort tie-break would still work, but the
- * `transitionPixels: 0` case sets a degenerate but valid range).
+ *   - an absolute `transitionPixels` (converted using the gradient's
+ *     half-span in doc pixels), OR
+ *   - a `transitionFraction` of the full gradient span (default).
+ *
+ * The transition zone is centred on the midline and spans
+ * `2 * eps` of offset (so e.g. fraction = 0.5 ⇒ eps = 0.25 ⇒
+ * transition occupies offsets `[0.25, 0.75]`). Returns a tiny
+ * positive minimum when callers explicitly ask for `0` so the
+ * gradient sampler never sees two stops at literally the same
+ * offset (its stable-sort tie-break would still work, but the
+ * zero-width zone effectively degenerates back to a step).
  */
-const offsetEpsFromPixels = (
-  transitionPixels: number,
+const resolveTwoToneEps = (
+  options: { transitionFraction?: number; transitionPixels?: number },
   halfSpanDocPixels: number,
+  defaultFraction: number,
 ): number => {
-  if (transitionPixels <= 0) return 0.001  // razor-sharp aliased step
-  const eps = transitionPixels / (4 * Math.max(1e-6, halfSpanDocPixels))
-  // Cap at 0.499 so the transition zone never swallows the flat-color
-  // bands on either side. (A 2-pixel transition on a 1-pixel-wide
-  // half-span would imply eps > 0.5; clamp it.)
+  if (options.transitionPixels !== undefined) {
+    if (options.transitionPixels <= 0) return 0.001
+    const eps = options.transitionPixels / (4 * Math.max(1e-6, halfSpanDocPixels))
+    return Math.min(0.499, eps)
+  }
+  const fraction = options.transitionFraction ?? defaultFraction
+  if (!Number.isFinite(fraction) || fraction <= 0) return 0.001
+  // Fraction is fraction of the full span; eps is half the
+  // transition's offset width. Offset spans 0..1 across the full
+  // gradient, so a `fraction = 0.5` zone has 2*eps = 0.5 ⇒
+  // eps = 0.25.
+  const eps = Math.min(1, fraction) / 2
   return Math.min(0.499, eps)
+}
+
+/**
+ * Tri-color band-edge eps: each band is naturally `1/3` of the
+ * gradient's offset range, and `transitionFraction` here means the
+ * fraction of a single band consumed by transition zones (split
+ * between its two edges where applicable). At fraction = 1, the
+ * middle band is entirely transition with no flat-color core.
+ */
+const resolveTriColorEdgeEps = (
+  options: { transitionFraction?: number; transitionPixels?: number },
+  halfSpanDocPixels: number,
+  defaultFraction: number,
+): number => {
+  const BAND_WIDTH = 1 / 3
+  if (options.transitionPixels !== undefined) {
+    if (options.transitionPixels <= 0) return 0.001
+    const eps = options.transitionPixels / (4 * Math.max(1e-6, halfSpanDocPixels))
+    return Math.min(BAND_WIDTH / 2 - 1e-4, eps)
+  }
+  const fraction = options.transitionFraction ?? defaultFraction
+  if (!Number.isFinite(fraction) || fraction <= 0) return 0.001
+  // fraction of band width consumed by transitions ⇒ per-edge
+  // half-width = (fraction * BAND_WIDTH) / 2.
+  const eps = (Math.min(1, fraction) * BAND_WIDTH) / 2
+  return Math.min(BAND_WIDTH / 2 - 1e-4, eps)
 }
 
 /**
@@ -353,8 +421,7 @@ export const createTwoToneMarkerPaint = (
   options: TwoToneMarkerOptions = {},
 ): LinearGradientPaintSource => {
   const half = options.halfExtent ?? DEFAULT_STAMP_HALF_EXTENT
-  const transitionPixels = options.transitionPixels ?? DEFAULT_TWO_TONE_TRANSITION_PIXELS
-  const eps = offsetEpsFromPixels(transitionPixels, half)
+  const eps = resolveTwoToneEps(options, half, DEFAULT_TWO_TONE_TRANSITION_FRACTION)
   return {
     kind: 'linear-gradient',
     from: { x: -half, y: 0 },
@@ -375,17 +442,25 @@ export const createTwoToneMarkerPaint = (
 export type TriColorCrayonOptions = {
   readonly halfExtent?: number
   /**
-   * Width of the soft transition between adjacent bands, measured
-   * in **doc pixels**. Default {@link DEFAULT_TWO_TONE_TRANSITION_PIXELS}.
-   * `0` reverts to razor-sharp aliased band edges.
+   * Fraction of EACH BAND's width consumed by the soft transition
+   * to its neighbour. Range `[0, 1]`. Default
+   * {@link DEFAULT_TRI_COLOR_TRANSITION_FRACTION} (0.3) — each band
+   * is 70% flat color and 30% transition (split between its two
+   * edges where applicable).
+   */
+  readonly transitionFraction?: number
+  /**
+   * Absolute override for the soft transition width, in doc
+   * pixels. When set, takes precedence over
+   * {@link transitionFraction}.
    */
   readonly transitionPixels?: number
 }
 
 /**
  * Tri-Color Crayon — three flat color bands across the brush
- * footprint. Each band is a flat color separated by a soft
- * `transitionPixels`-wide AA seam (default 2 doc pixels). Use
+ * footprint. Each band is a flat color separated by a soft AA seam
+ * sized as a fraction of band width (default 30%). Use
  * `paintSamplingSpace: 'stamp'`.
  */
 export const createTriColorCrayonPaint = (
@@ -395,8 +470,7 @@ export const createTriColorCrayonPaint = (
   options: TriColorCrayonOptions = {},
 ): LinearGradientPaintSource => {
   const half = options.halfExtent ?? DEFAULT_STAMP_HALF_EXTENT
-  const transitionPixels = options.transitionPixels ?? DEFAULT_TWO_TONE_TRANSITION_PIXELS
-  const eps = offsetEpsFromPixels(transitionPixels, half)
+  const eps = resolveTriColorEdgeEps(options, half, DEFAULT_TRI_COLOR_TRANSITION_FRACTION)
   // Three equal bands with pixel-aware AA transitions at offsets
   // 1/3 and 2/3. The transition zones produce smooth 3-pixel band
   // edges at any brush size; outside them each band stays a flat
