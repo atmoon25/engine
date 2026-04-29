@@ -291,7 +291,8 @@ const driveStrokeFor = (
     beginEvent(60, 80, 0),
   )
   if (!begin.ok) return false
-  harness.engine.appendInput(begin.value.strokeId, moveEvent(horizontalMoves(60, 220, 80, 14)))
+  const move = harness.engine.appendInput(begin.value.strokeId, moveEvent(horizontalMoves(60, 220, 80, 14)))
+  if (!move.ok) return false
   const fin = harness.engine.finalizeStroke(begin.value.strokeId, endEvent(220, 80, 80))
   return fin.ok
 }
@@ -372,9 +373,11 @@ export const scenario_textureDocumentAlignment = (): PaintSourceQAScenarioResult
         brushId: brush.id, toolMode: 'draw', layerId: harness.layerId,
         paint: SOLID_RED, paintSamplingSpace: 'document',
       }, beginEvent(x0, y, 0))
-      if (!r.ok) throw new Error(r.error.message)
-      harness.engine.appendInput(r.value.strokeId, moveEvent(horizontalMoves(x0, x1, y, 8)))
-      harness.engine.finalizeStroke(r.value.strokeId, endEvent(x1, y, 80))
+      if (!r.ok) throw new Error(`begin: ${r.error.message}`)
+      const move = harness.engine.appendInput(r.value.strokeId, moveEvent(horizontalMoves(x0, x1, y, 8)))
+      if (!move.ok) throw new Error(`append: ${move.error.message}`)
+      const fin = harness.engine.finalizeStroke(r.value.strokeId, endEvent(x1, y, 80))
+      if (!fin.ok) throw new Error(`finalize: ${fin.error.message}`)
     }
     drive(60, 160, 80)
     const ts = harness.tileSize
@@ -692,9 +695,11 @@ export const scenario_texturePerStrokeDivergence = (): PaintSourceQAScenarioResu
         brushId: brush.id, toolMode: 'draw', layerId: h.layerId,
         paint: SOLID_RED, paintSamplingSpace: 'document',
       }, beginEvent(x0, y, 0))
-      if (!r.ok) throw new Error(r.error.message)
-      h.engine.appendInput(r.value.strokeId, moveEvent(horizontalMoves(x0, x1, y, 8)))
-      h.engine.finalizeStroke(r.value.strokeId, endEvent(x1, y, 80))
+      if (!r.ok) throw new Error(`begin: ${r.error.message}`)
+      const move = h.engine.appendInput(r.value.strokeId, moveEvent(horizontalMoves(x0, x1, y, 8)))
+      if (!move.ok) throw new Error(`append: ${move.error.message}`)
+      const fin = h.engine.finalizeStroke(r.value.strokeId, endEvent(x1, y, 80))
+      if (!fin.ok) throw new Error(`finalize: ${fin.error.message}`)
     }
 
     // Stroke A and stroke B span overlapping x ranges so we can
