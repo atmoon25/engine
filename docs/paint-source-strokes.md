@@ -685,7 +685,6 @@ The engine rejects PaintSource strokes that combine `paint` with any
 of these — silently approximating them as a soft circle would defeat
 the "preview = final" contract:
 
-* `material.family === 'watercolor'` — wet pipeline can't run on the masked-source CPU path (`unsupported_feature`). Other families (`acrylic`, `oil`, `smudge`) are author-time labels with no engine pipeline and pass through unchanged.
 * `composite.stampBlendMode` other than `'normal'` (`unsupported_feature`)
 * `texture.mapping === 'rolling'` (`unsupported_feature`)
 * `shape.kind === 'custom'` without `assetRef` (`invalid_argument`)
@@ -696,11 +695,34 @@ the "preview = final" contract:
 * `texture.kind === 'custom'` with `image-bitmap` / `image-data` payload (`unsupported_feature`)
 
 These constraints apply only to strokes the engine routes through
-the masked-source CPU coverage path (gradient/pattern/image paint,
-custom-tip masks, brush textures). Solid `PaintSource` strokes on
-plain analytic brushes take the optimized stamp path and retain full
-feature support — including watercolor / wet brushes, which run via
-the wet-sim pipeline.
+the masked-source CPU coverage path (gradient/pattern/image paint
+on non-watercolor brushes, custom-tip masks, brush textures). Solid
+`PaintSource` strokes on plain analytic brushes take the optimized
+stamp path and retain full feature support.
+
+**Watercolor brushes** are routed through their own pipeline (the
+wet-simulation module + the renderer's K-M deposit / tick passes)
+and never enter the masked-source CPU path. Every resolved
+PaintSource kind — solid, linear / radial / rainbow gradient,
+procedural / image pattern — feeds the wet pipeline as the initial
+pigment deposit; per-stamp K is back-solved from the sampled color
+via single-constant Kubelka–Munk when the paint is non-solid. The
+only watercolor-specific rejections are:
+
+* `paintSamplingSpace: 'stamp'` with non-solid paint
+  (`unsupported_feature`) — each wet splat deposits a single K per
+  footprint; per-pixel variation across the footprint is gated on
+  Phase 2 (brush texture deposition).
+* watercolor brush + non-solid paint on a layer that is **not** a
+  watercolor `material_raster` (`unsupported_feature`) — without
+  the wet pipeline the non-solid PaintSource would silently
+  collapse to a single-color stamp, which the engine refuses to
+  do.
+
+See *Watercolor as a Material* in
+[`paint-application-pipeline.md`](./paint-application-pipeline.md)
+for the deposit-time semantics, the per-stamp K derivation, and the
+Phase 2 / Phase 3 / Phase 4 roadmap.
 
 ## Brush-asset ownership and snapshot safety
 
@@ -744,7 +766,9 @@ without affecting the registry.
 | `toolMode: 'draw'` without `paint`       | `invalid_argument`    |
 | `paint` + `toolMode: 'erase'`            | `invalid_argument`    |
 | `paintSamplingSpace` + `toolMode: 'erase'` | `invalid_argument`  |
-| Non-solid `paint` + watercolor brush     | `unsupported_feature` |
+| Non-solid `paint` + watercolor brush + non-watercolor layer  | `unsupported_feature` |
+| Non-solid `paint` + watercolor brush + watercolor layer      | accepted (per-stamp K from sampled color) |
+| Non-solid `paint` + watercolor brush + `paintSamplingSpace: 'stamp'` | `unsupported_feature` (Phase 2) |
 | Non-solid `paint` + custom shape (no `assetRef`)   | `invalid_argument`    |
 | Non-solid `paint` + custom shape (asset missing)   | `missing_target`      |
 | Non-solid `paint` + custom shape (image-bitmap)    | `unsupported_feature` |
@@ -936,8 +960,11 @@ engine.fillAtPoint({
 ## Limitations
 
 Acceptable in v1:
-* No wet/watercolor PaintSource strokes outside the optimized
-  solid path. Solid `paint` on a watercolor brush still works.
+* Watercolor strokes consume PaintSource as the initial pigment
+  deposit (Phase 1). Brush texture (Phase 2) and paper / document
+  texture (Phase 3) do not yet modulate watercolor deposit. See
+  *Watercolor as a Material* in
+  [`paint-application-pipeline.md`](./paint-application-pipeline.md).
 * No new blend modes.
 * No pressure / speed / tilt-driven PaintSource transform animation
   (the resolved paint locks at `beginStroke`).

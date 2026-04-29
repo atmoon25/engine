@@ -160,10 +160,14 @@ Future-compatible (not implemented today; do not depend on them):
 * additional blend modes (multiply, screen, …)
 * explicit `destination-out` exposed as a generic composite mode
 * material simulation hooks (acrylic / oil / smudge)
-* wet / watercolor PaintSource integration (today: solid `paint` on a
-  watercolor brush works via the wet-sim pipeline; non-solid
-  PaintSource on a watercolor brush rejects with
-  `unsupported_feature`)
+* watercolor PaintSource integration (Phase 1 shipped: every resolved
+  PaintSource kind — solid, linear / radial / rainbow gradient,
+  procedural / image pattern — is consumed as the initial pigment
+  deposit by the wet pipeline; per-stamp K is back-solved from the
+  sampled color via single-constant K-M when the paint is non-solid.
+  Phase 2 will let brush textures modulate that deposit at sub-stamp
+  resolution; Phase 3 adds paper / document texture absorbency. See
+  *Watercolor as a Material* below.)
 
 ### Preview
 
@@ -343,6 +347,190 @@ coverage = geometricCoverage   // hardness × aspect × rotation
 sampledColor = sample(PaintSource, samplePoint)
 finalPreviewPixel = sampledColor × coverage
 ```
+
+## 4a. Watercolor as a Material
+
+> **Phase 1 of making watercolor first-class.** This section
+> documents the contract that landed when watercolor began consuming
+> PaintSource as the initial pigment deposit. Brush texture and
+> paper / document texture phases are explicitly deferred — see
+> *Phase 2 / Phase 3* below.
+
+Watercolor is a material behavior, not a PaintSource.
+
+PaintSource defines the initial pigment distribution:
+
+* solid pigment
+* linear / radial / rainbow gradient pigment
+* procedural / image pattern pigment where supported
+
+Watercolor consumes that pigment deposit and applies watercolor
+behavior — bleed, diffusion, edge pooling, granulation, drying —
+according to the current material implementation (the wet-simulation
+module + the renderer's K-M deposit and tick passes).
+
+The mental model:
+
+```
+Coverage × PaintSource × Constraint
+  → Initial pigment / water deposit
+  → Watercolor material behavior
+  → Composite / history
+```
+
+PaintSource = starting pigment / color distribution.
+Watercolor material = how that pigment moves, bleeds, mixes, dries,
+and settles. PaintSource does not replace watercolor; PaintSource
+*feeds* watercolor.
+
+### How watercolor strokes route
+
+A stroke is treated as watercolor when **both** conditions hold:
+
+* the brush declares `material.family === 'watercolor'`, and
+* the target layer is a `material_raster` layer with
+  `materialFamily === 'watercolor'`.
+
+Either side missing → the stroke falls back to the regular
+stamp / masked-source pipeline. (A watercolor brush on a non-
+watercolor layer with **non-solid** PaintSource rejects with
+`unsupported_feature` — without the wet pipeline the non-solid
+PaintSource would silently collapse to a single-color stamp, and
+the engine doesn't do silent fallbacks.)
+
+### How PaintSource is consumed at deposit time
+
+The wet pipeline does not run on the masked-source CPU coverage
+path. Instead, `engine/operations/watercolor-deposit.ts` converts
+each `StampCommand` into a `WetSplatCommand` and:
+
+* **Solid PaintSource** uses the per-stroke K/S derived from the
+  brush's `pigmentKS` preset (calibrated presets like `'ultramarine'`
+  keep their authored K/S; `'custom-rgb'` derives K/S from the
+  resolved paint's representative color). The K/S is pre-divided by
+  S so the renderer's S=1 deposit shader reproduces the calibrated
+  reflectance. This is byte-stable with the previous solid-paint
+  behaviour.
+* **Non-solid PaintSource** samples the resolved PaintSource at each
+  stamp's deposit position (per `paintSamplingSpace`) and
+  back-solves K from the sampled sRGB color via single-constant
+  Kubelka–Munk (`ksFromReflectance(srgbToLinearTriplet(sampled))`).
+  The per-stamp K replaces the per-stroke K; staining and
+  granulation from the brush's `pigmentKS` preset still apply per
+  stroke. The result is a wet splat stream where each splat carries
+  per-stamp K — gradient / rainbow / pattern PaintSources reach the
+  wet pipeline as varying absorption, not as a single representative
+  color. Sampled alpha is folded into per-stamp coverage weight so
+  partially transparent PaintSource samples deposit proportionally
+  less mass.
+
+### Sampling spaces
+
+| `paintSamplingSpace` | Watercolor support | Behaviour                                                                    |
+| -------------------- | ------------------ | ---------------------------------------------------------------------------- |
+| `document`           | ✓                  | Sample the resolved paint at the stamp's document-space position.             |
+| `stroke`             | ✓                  | Sample at `(cumulativeStrokeDistance, 0)` so the pattern walks along the path. |
+| `stamp`              | ✗ (rejects)        | Each wet splat deposits a single K per footprint; stamp-local sampling would always read at `(0,0)` and collapse to a constant K — Phase 2 (brush texture deposition) will support per-pixel variation across the footprint. |
+
+Solid PaintSource accepts every sampling space (the result is
+spatially constant — sampling space is moot).
+
+### Constraints
+
+For Phase 1, constraint behaviour for watercolor is:
+
+* **Initial deposit is clipped by the constraint.** The renderer's
+  wet-deposit shader multiplies the mask into pigment mass at
+  deposit time (advertised via
+  `RendererCapabilities.supportsConstrainedWetStrokes`), so no
+  pigment lands outside the mask on the deposit pass. The engine
+  refuses to begin a constrained watercolor stroke if the renderer
+  does not advertise this capability.
+* **Diffusion behaviour after deposit is unchanged.** Whether
+  capillary spread, edge bloom, or backruns honour the constraint
+  is the renderer's call — Phase 1 does not change existing
+  watercolor diffusion semantics.
+
+### Preview / final / history
+
+* The wet pipeline owns the visible deposit; there is no
+  `previewPaintSourceStrokeTiles` overlay for watercolor strokes
+  (those are the masked-source CPU path's signal that preview ==
+  final). Watercolor preview is whatever the renderer's wet
+  display surface shows.
+* `finalizeStroke` does not bake pigment into the layer texture in
+  Phase 1 — pigment continues accumulating in the renderer's
+  pigmentA texture so subsequent strokes mix via Kubelka–Munk
+  across stroke boundaries.
+* History entries for wet strokes are tile-delta no-ops in Phase 1;
+  proper wet keyframe undo is gated on Phase 3 of the watercolor
+  polish work and is unrelated to PaintSource integration.
+* Cancel discards wet state for the layer.
+
+### Examples
+
+```ts
+// Rainbow watercolor trail — pigment color walks along the stroke.
+engine.beginStroke({
+  brushId: watercolorBrushId,
+  toolMode: 'draw',
+  layerId,
+  paint: {
+    kind: 'rainbow-gradient',
+    from: { x: 0, y: 0 },
+    to: { x: 256, y: 0 },
+    repeat: 'repeat',
+    alpha: 1,
+  },
+  paintSamplingSpace: 'stroke',
+}, beginEvent)
+
+// Two-tone watercolor — gradient sampled in document space; each
+// stamp picks up the colour at its document position before the wet
+// material decides how it bleeds.
+engine.beginStroke({
+  brushId: watercolorBrushId,
+  toolMode: 'draw',
+  layerId,
+  paint: {
+    kind: 'linear-gradient',
+    from: { x: 0, y: 0 },
+    to: { x: 256, y: 0 },
+    stops: [
+      { offset: 0, color: blue },
+      { offset: 1, color: pink },
+    ],
+  },
+  paintSamplingSpace: 'document',
+}, beginEvent)
+```
+
+### What Phase 1 explicitly does NOT change
+
+* **Brush texture does not yet modulate watercolor deposit.**
+  Coverage shape (custom tips, brush textures) feeds the wet pipeline
+  unchanged — the per-stamp deposit shape comes from the brush's
+  analytic shape and softness, not from a brush-texture mask.
+  Per-pixel pigment variation across a stamp footprint is Phase 2.
+* **Paper / document texture does not yet drive absorbency or
+  spread.** Existing `paperGrainStrength` / `paperTooth` knobs are
+  unchanged; they don't read from a host-supplied paper asset yet.
+  That's Phase 3.
+* **Watercolor is still not a PaintSource kind.** It is a material
+  behaviour, applied after the PaintSource pigment is deposited. The
+  PaintSource union remains the canonical color model.
+
+### Roadmap
+
+* **Phase 2** — brush texture deposition: per-pixel coverage
+  variation inside each stamp footprint feeds the wet deposit
+  (per-pixel K, not just per-stamp). Unlocks `paintSamplingSpace:
+  'stamp'` for watercolor.
+* **Phase 3** — paper / document texture absorbency: a host-supplied
+  paper asset drives wet flow geometry and absorbency at deposit
+  time.
+* **Phase 4** — watercolor polish: bleed / edge bloom / granulation
+  / drying refinements that build on Phases 1–3.
 
 ## 5. Texture mapping semantics
 
@@ -524,9 +712,11 @@ These are new behaviors at the **Composite** stage:
 
 * additional blend modes (multiply, screen, …)
 * explicit `destination-out` exposed as a generic composite mode
-* wet / watercolor PaintSource integration (today: solid `paint` on a
-  watercolor brush works; non-solid PaintSource on a watercolor brush
-  rejects with `unsupported_feature`)
+* watercolor pipeline polish — Phase 2 (brush texture modulates the
+  watercolor deposit at sub-stamp resolution) and Phase 3 (paper /
+  document texture influences absorbency and spread). Phase 1
+  (PaintSource as initial pigment deposit) shipped — see
+  *Watercolor as a Material* in this doc.
 * acrylic / oil / smudge material simulation
 
 ### Performance optimizations

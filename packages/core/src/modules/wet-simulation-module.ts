@@ -199,11 +199,15 @@ export const createWetSimulationModule = (
       layerState.resolvedParams = resolved
 
       // Resolve pigment K,S once per stroke. PaintSource is the
-      // canonical color model; for custom-rgb pigment we pull the
-      // representative color from the resolved paint (solid → its
-      // color; the watercolor pipeline rejects non-solid PaintSource
-      // strokes at lock time, so this branch effectively only sees
-      // solid paint in practice).
+      // canonical color model; for custom-rgb pigment we pull a
+      // representative color from the resolved paint to seed the
+      // per-stroke K/S (used as a fallback when the wet-deposit
+      // pipeline doesn't sample per stamp). When the PaintSource is
+      // non-solid, the watercolor-deposit pipeline overrides this
+      // per-stamp by sampling the resolved paint at each stamp's
+      // position — so the per-stroke `ks` only governs solid
+      // PaintSource strokes (plus calibrated presets, which keep
+      // their authored K/S regardless of paint).
       let preset = getPigmentPreset(resolved.pigmentKS)
       if (preset.id === 'custom-rgb' || resolved.pigmentKS === 'custom-rgb') {
         const strokeColor = cfg.resolvedPaint

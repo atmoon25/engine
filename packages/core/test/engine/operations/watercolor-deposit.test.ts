@@ -1,0 +1,218 @@
+import { describe, expect, it } from 'vitest'
+import {
+  stampsToWetSplats,
+  paintSourceRequiresPerStampSampling,
+} from '../../../src/engine/operations/watercolor-deposit.js'
+import { resolvePaintSource } from '../../../src/engine/operations/paint-source.js'
+import { WATERCOLOR_DEFAULTS } from '../../../src/materials/watercolor-params.js'
+import type { StampCommand } from '../../../src/types/renderer.js'
+import type { PaintSource } from '../../../src/types/fill.js'
+
+const SOLID_KS = {
+  K: { r: 0.45, g: 0.25, b: 0.12 },
+  S: { r: 0.10, g: 0.15, b: 0.25 },
+} as const
+
+const makeStamp = (x: number, y: number, color = { r: 0, g: 0, b: 0, a: 1 }): StampCommand => ({
+  position: { x, y },
+  size: 10,
+  opacity: 1,
+  rotation: 0,
+  aspect: 1,
+  texStrokeSeed: 0.5,
+  color,
+})
+
+describe('paintSourceRequiresPerStampSampling', () => {
+  it('returns false for solid PaintSource', () => {
+    const r = resolvePaintSource({ kind: 'solid', color: { r: 1, g: 0, b: 0, a: 1 } })
+    if (!r.ok) throw new Error('resolve failed')
+    expect(paintSourceRequiresPerStampSampling(r.value)).toBe(false)
+  })
+  it('returns true for non-solid PaintSource', () => {
+    const cases: PaintSource[] = [
+      {
+        kind: 'linear-gradient',
+        from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+        stops: [
+          { offset: 0, color: { r: 0, g: 0, b: 1, a: 1 } },
+          { offset: 1, color: { r: 1, g: 0, b: 0, a: 1 } },
+        ],
+      },
+      {
+        kind: 'rainbow-gradient',
+        from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+      },
+    ]
+    for (const p of cases) {
+      const r = resolvePaintSource(p)
+      if (!r.ok) throw new Error('resolve failed')
+      expect(paintSourceRequiresPerStampSampling(r.value)).toBe(true)
+    }
+  })
+})
+
+describe('stampsToWetSplats — solid PaintSource (legacy fast path)', () => {
+  it('uses per-stroke K/S, pre-divided by S, scaled by dilution', () => {
+    const stamps = [makeStamp(10, 10), makeStamp(20, 10)]
+    const splats = stampsToWetSplats({
+      stamps,
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+    })
+    expect(splats).toHaveLength(2)
+    // Dilution defaults to 0.3 → dilutionScale = 0.7.
+    const dilutionScale = 1 - WATERCOLOR_DEFAULTS.dilution
+    const expectedR = (SOLID_KS.K.r / SOLID_KS.S.r) * dilutionScale
+    expect(splats[0]!.kmColor.r).toBeCloseTo(expectedR, 5)
+    expect(splats[0]!.kmColor.r).toBeCloseTo(splats[1]!.kmColor.r, 6)
+  })
+
+  it('passes through coverage alpha into kmColor.a', () => {
+    const stamp = makeStamp(0, 0, { r: 0, g: 0, b: 0, a: 0.5 })
+    const splats = stampsToWetSplats({
+      stamps: [stamp],
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+    })
+    expect(splats[0]!.kmColor.a).toBe(0.5)
+  })
+})
+
+describe('stampsToWetSplats — non-solid PaintSource (per-stamp K)', () => {
+  it('linear gradient sampled in document space yields different K per stamp position', () => {
+    // Blue at x=0, red at x=100. Sample at x=10 (mostly blue) and x=90 (mostly red).
+    const paintInput: PaintSource = {
+      kind: 'linear-gradient',
+      from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+      stops: [
+        { offset: 0, color: { r: 0, g: 0, b: 1, a: 1 } },
+        { offset: 1, color: { r: 1, g: 0, b: 0, a: 1 } },
+      ],
+    }
+    const r = resolvePaintSource(paintInput)
+    if (!r.ok) throw new Error('resolve failed')
+    const stamps = [makeStamp(10, 0), makeStamp(90, 0)]
+    const splats = stampsToWetSplats({
+      stamps,
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      paintSourceState: {
+        paint: r.value,
+        samplingSpace: 'document',
+        prevPosition: null,
+        cumulativeDistance: 0,
+      },
+    })
+    // K-M: a darker reflectance ⇒ higher K. Near x=0 (blue) the red
+    // channel reflects ~0 → high K.r, low K.b. Near x=100 (red) the
+    // blue channel reflects ~0 → high K.b, low K.r. The two stamps
+    // must therefore produce visibly different K triplets.
+    const kFirst = splats[0]!.kmColor
+    const kSecond = splats[1]!.kmColor
+    expect(kFirst.r).not.toBeCloseTo(kSecond.r, 2)
+    expect(kFirst.b).not.toBeCloseTo(kSecond.b, 2)
+    // First stamp samples mostly blue → low K.b (blue reflects), high K.r (red absorbs).
+    expect(kFirst.r).toBeGreaterThan(kFirst.b)
+    // Second stamp samples mostly red → low K.r, high K.b.
+    expect(kSecond.b).toBeGreaterThan(kSecond.r)
+  })
+
+  it('rainbow gradient with stroke-space sampling produces distinct hues along the path', () => {
+    const paintInput: PaintSource = {
+      kind: 'rainbow-gradient',
+      from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+      alpha: 1,
+    }
+    const r = resolvePaintSource(paintInput)
+    if (!r.ok) throw new Error('resolve failed')
+    // Stroke-space sampling: the two stamps are at the same document
+    // coordinate, but the stroke walked 50px between them → the
+    // second one samples 50 units further along the rainbow.
+    const stamps = [makeStamp(0, 0), makeStamp(50, 0)]
+    const splats = stampsToWetSplats({
+      stamps,
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      paintSourceState: {
+        paint: r.value,
+        samplingSpace: 'stroke',
+        prevPosition: null,
+        cumulativeDistance: 0,
+      },
+    })
+    const kFirst = splats[0]!.kmColor
+    const kSecond = splats[1]!.kmColor
+    // Rainbow has continuous hue variation; the two stamps must produce
+    // K triplets that differ on at least one channel by a clearly
+    // non-zero amount, not collapse to the same color.
+    const channelDelta = Math.max(
+      Math.abs(kFirst.r - kSecond.r),
+      Math.abs(kFirst.g - kSecond.g),
+      Math.abs(kFirst.b - kSecond.b),
+    )
+    expect(channelDelta).toBeGreaterThan(0.05)
+  })
+
+  it('non-solid PaintSource with alpha < 1 folds into per-stamp coverage weight', () => {
+    const paintInput: PaintSource = {
+      kind: 'rainbow-gradient',
+      from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+      alpha: 0.4,
+    }
+    const r = resolvePaintSource(paintInput)
+    if (!r.ok) throw new Error('resolve failed')
+    const stamps = [makeStamp(50, 0, { r: 0, g: 0, b: 0, a: 1 })]
+    const splats = stampsToWetSplats({
+      stamps,
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      paintSourceState: {
+        paint: r.value,
+        samplingSpace: 'document',
+        prevPosition: null,
+        cumulativeDistance: 0,
+      },
+    })
+    // stamp.color.a is 1 (the per-stamp coverage from stamp dynamics)
+    // and sampled.a is 0.4 (the rainbow's alpha). The product flows
+    // into kmColor.a as the deposit shader's coverage weight.
+    expect(splats[0]!.kmColor.a).toBeCloseTo(0.4, 5)
+  })
+
+  it('stroke-space cumulativeDistance accumulates across stamp batches', () => {
+    const paintInput: PaintSource = {
+      kind: 'linear-gradient',
+      from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+      stops: [
+        { offset: 0, color: { r: 0, g: 0, b: 1, a: 1 } },
+        { offset: 1, color: { r: 1, g: 0, b: 0, a: 1 } },
+      ],
+    }
+    const r = resolvePaintSource(paintInput)
+    if (!r.ok) throw new Error('resolve failed')
+    const state = {
+      paint: r.value,
+      samplingSpace: 'stroke' as const,
+      prevPosition: null,
+      cumulativeDistance: 0,
+    }
+    // Batch 1: stamps at (0,0) and (40,0). cumulativeDistance ends at 40.
+    stampsToWetSplats({
+      stamps: [makeStamp(0, 0), makeStamp(40, 0)],
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      paintSourceState: state,
+    })
+    expect(state.cumulativeDistance).toBeCloseTo(40, 5)
+    // Batch 2: stamp at (60,0). cumulativeDistance must advance by 20
+    // (the engine continues the same stroke; sampling sees U=60).
+    stampsToWetSplats({
+      stamps: [makeStamp(60, 0)],
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      paintSourceState: state,
+    })
+    expect(state.cumulativeDistance).toBeCloseTo(60, 5)
+  })
+})
