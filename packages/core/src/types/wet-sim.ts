@@ -117,6 +117,16 @@ export type WatercolorParams = {
 /**
  * Per-layer watercolor parameters. These describe the *sheet*, not the brush,
  * and are therefore not overridable by the brush at runtime.
+ *
+ * Phase 3 — paper / surface texture is a layer-scope concern. `paperId` is
+ * the document-fixed surface identifier the renderer looks up against the
+ * engine's paper-texture registry (`registerPaperTexture`). The sentinel
+ * {@link WATERCOLOR_PAPER_NONE} disables paper modulation entirely (the
+ * Phase 1/2/2B baseline). Paper texture is sampled in document coordinates
+ * so two strokes that overlap on the canvas see the same paper, and is
+ * NEVER carried by a brush — see `docs/paint-application-pipeline.md` for
+ * the PaintSource / BrushTexture / PaperTexture / WatercolorMaterial
+ * separation.
  */
 export type WatercolorLayerParams = {
   readonly absorbency?: number
@@ -124,6 +134,17 @@ export type WatercolorLayerParams = {
   readonly paperScale?: number
   readonly initialWetness?: number
 }
+
+/**
+ * Sentinel paperId that disables paper-texture sampling entirely. A
+ * watercolor layer with `paperId: WATERCOLOR_PAPER_NONE` (or with
+ * `paperGrainStrength: 0`) behaves exactly like the Phase 1/2/2B baseline
+ * — the wet-deposit shader skips its paper sampler block and `paper`
+ * stays at 1.0. Phase 3 hosts request real paper texture by setting
+ * `paperId` to the registry key of a paper they previously registered
+ * via `engine.registerPaperTexture(paperId, source)`.
+ */
+export const WATERCOLOR_PAPER_NONE = 'none' as const
 
 /**
  * Fully-resolved watercolor parameter set after merging family defaults, layer

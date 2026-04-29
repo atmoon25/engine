@@ -264,7 +264,41 @@ flood the whole page. The harness guards against this in two layers:
   See *Watercolor as a Material* in
   [`paint-application-pipeline.md`](./paint-application-pipeline.md)
   for the deposit-time semantics, the support matrix, and the
-  Phase 3 / Phase 4 roadmap.
+  Phase 4 roadmap.
+
+  **Phase 3 — paper / surface texture.** Paper texture is a
+  document/layer-fixed material input, distinct from PaintSource and
+  brush texture. Hosts register a paper height-map via
+  `engine.registerPaperTexture(paperId, source)` and reference it
+  from a watercolor layer's `materialParams.paperId`; the wet-sim
+  shaders sample the paper in document coordinates so two strokes
+  overlapping on the canvas see the same paper grain. The Phase 3
+  scenarios are integration tests under
+  `apps/demo/src/qa/watercolor-paper-qa.test.ts`:
+
+    - `watercolor-paper-none` — sentinel `'none'` paperId (Phase
+      1/2/2B baseline preserved).
+    - `watercolor-paper-rough` / `watercolor-paper-smooth` /
+      `watercolor-paper-granulating` / `watercolor-paper-synthetic-smooth-baseline`
+      — each registers a paper asset, draws a watercolor stroke,
+      and confirms the renderer received the resolved
+      `paperId` / `paperScale` / `paperGrainStrength` / `granulation`
+      on every emitted splat.
+    - `watercolor-paper-with-rainbow-paintsource` — paper composes
+      with non-solid PaintSource (Phase 1) and per-stamp K still
+      varies across stamps.
+    - `watercolor-paper-with-brush-texture` — paper texture and
+      brush texture remain architecturally distinct: paper
+      registrations don't show up in the brush-texture call log,
+      paper params stay stable across brush texture mapping
+      changes.
+    - `watercolor-paper-region-constraint` — raster constraint
+      clipping still applies on top of paper-aware deposit.
+
+  The engine-level Phase 3 contract (registry routing, capability
+  gate, document-fixed sampling, regression on Phase 1 / 2 / 2B) is
+  pinned by
+  `packages/core/test/integration/watercolor-paper-texture.test.ts`.
 * Brush texture / custom shape coverage is exercised through the
   `brush-assets` category — `textured-rainbow-stroke` (procedural
   grain), `custom-tip-solid-stroke` (custom shape mask),

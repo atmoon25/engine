@@ -169,6 +169,27 @@ export interface DrawingEngine {
   releaseBrushTexture(assetRef: string): EngineResult<void>
 
   /**
+   * Phase 3 — uploads a document-fixed paper / surface texture keyed
+   * by paperId. Watercolor `material_raster` layers reference the
+   * paper via `materialParams.paperId`; the renderer samples it in
+   * document coordinates to modulate watercolor deposit / spread /
+   * granulation under the layer's surface. Paper textures are a
+   * **document / surface** concept — they are not brush textures,
+   * not PaintSource, and never carry pigment color. See
+   * `docs/paint-application-pipeline.md` for the full separation.
+   *
+   * The engine takes a defensive copy of any RGBA pixel buffer at
+   * register time; host mutation of the original `Uint8Array`
+   * after the call does not change what later strokes sample.
+   *
+   * Re-registering the same `paperId` upserts both the engine-side
+   * tracking and the GPU upload, mirroring `registerBrushTexture`'s
+   * upsert semantics.
+   */
+  registerPaperTexture(paperId: string, source: BrushTextureSource): EngineResult<void>
+  releasePaperTexture(paperId: string): EngineResult<void>
+
+  /**
    * Registers a user-supplied RGBA asset for use as a brush shape mask
    * (referenced via `shape.assetRef` with `shape.kind: 'custom'`) or as a
    * tiling texture (referenced via `texture.assetRef` with `texture.kind:

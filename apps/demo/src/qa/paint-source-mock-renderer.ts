@@ -72,6 +72,8 @@ export class PaintSourceQAMockRenderer implements DrawingRenderer {
   }
   registerBrushTexture(_assetRef: string, _source: BrushTextureSource): void {}
   releaseBrushTexture(_assetRef: string): void {}
+  registerPaperTexture(_paperId: string, _source: BrushTextureSource): void {}
+  releasePaperTexture(_paperId: string): void {}
   getMemoryStats(): RendererMemoryStats {
     return {
       layerTextureBytes: 0, layerCount: 0, activeStrokeBytes: 0,

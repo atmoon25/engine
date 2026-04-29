@@ -205,6 +205,7 @@ export type {
   PigmentPresetId, WatercolorParams, WatercolorLayerParams, ResolvedWatercolorParams,
   WetSplatCommand, WetKeyframe, WetDebugViewChannel,
 } from './types/wet-sim.js'
+export { WATERCOLOR_PAPER_NONE } from './types/wet-sim.js'
 export {
   srgbToLinear, linearToSrgb, srgbToLinearTriplet, linearToSrgbTriplet,
   reflectanceInfinite, reflectanceOverSubstrate, ksFromReflectance, mixKS,

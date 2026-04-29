@@ -88,6 +88,33 @@ export type RendererCapabilities = {
    * only the source pigment evaluation cadence.
    */
   readonly supportsPerPixelWetPaintSourceDeposit?: boolean
+  /**
+   * Whether the renderer honours layer-scope paper / surface
+   * texture in the watercolor wet-sim path. Phase 3 watercolor:
+   * when true, the renderer's wet-deposit (and capillary / km-
+   * composite / km-bake) shaders sample a host-registered paper
+   * height-map keyed by `WatercolorLayerParams.paperId` in
+   * document coordinates and use it to modulate deposit mass,
+   * spread, and granulation according to the brush's
+   * `paperGrainStrength`, `paperTooth`, and `granulation` knobs.
+   *
+   * The engine refuses to begin a watercolor stroke that requests
+   * a real paper (resolved `paperId` is registered AND
+   * `paperGrainStrength > 0`) when this flag is not advertised —
+   * silently dropping paper influence would be the kind of hidden
+   * downgrade the spec forbids. Paper-disabled watercolor (the
+   * sentinel `paperId: 'none'` OR `paperGrainStrength === 0`)
+   * never requires the capability and behaves exactly like the
+   * Phase 1/2/2B baseline regardless of renderer support.
+   *
+   * Surface contract: paper texture is document-fixed, not brush-
+   * fixed. PaintSource still owns pigment color; brush texture /
+   * custom tip still owns deposit coverage / mass through the
+   * brush; paper texture decides how the surface receives and
+   * moves that pigment after deposit. See
+   * `docs/paint-application-pipeline.md` for the full separation.
+   */
+  readonly supportsWatercolorPaperTexture?: boolean
 }
 
 export type RendererMemoryStats = {
@@ -98,6 +125,15 @@ export type RendererMemoryStats = {
   readonly scratchSlotCount: number
   readonly brushTextureBytes: number
   readonly brushTextureCount: number
+  /**
+   * Phase 3 — paper / surface texture GPU bytes, accounted separately
+   * from brush textures because paper texture is a property of the
+   * surface / document, not of the brush. Zero on hosts that have not
+   * called `engine.registerPaperTexture` and on renderers that do not
+   * implement it.
+   */
+  readonly paperTextureBytes?: number
+  readonly paperTextureCount?: number
   /**
    * Wet-paint simulation float textures. Each active watercolor layer
    * holds pigmentA/B (RGBA16F), wetMap (RGBA16F), velocityA/B (RGBA16F),
@@ -149,6 +185,33 @@ export interface DrawingRenderer {
    */
   registerBrushTexture(assetRef: string, source: BrushTextureSource): void
   releaseBrushTexture(assetRef: string): void
+
+  /**
+   * Phase 3 — uploads a document-fixed paper / surface height-map
+   * addressable by paperId. The wet-sim pipeline samples it in
+   * document coordinates with REPEAT wrap to drive paper-grain
+   * deposit modulation, capillary flow channelisation, and
+   * granulation sedimentation according to the watercolor
+   * material's `paperGrainStrength`, `paperTooth`, and `granulation`
+   * knobs.
+   *
+   * Paper textures live in a separate registry from brush textures
+   * because they are a different architectural concept: paper
+   * texture is a property of the surface / document, not of the
+   * brush. Mixing them lets a host accidentally bind a brush
+   * grain pattern as the canvas paper or vice versa. The R channel
+   * carries the paper height field (0 = valley, 1 = peak); other
+   * channels are ignored. RGBA8 sources tile seamlessly when the
+   * source bytes themselves do.
+   *
+   * Implementations that don't support paper texture should noop
+   * both methods AND not advertise
+   * `RendererCapabilities.supportsWatercolorPaperTexture`. The
+   * engine refuses to begin a watercolor stroke that requests a
+   * real paper texture against an unsupported renderer.
+   */
+  registerPaperTexture?(paperId: string, source: BrushTextureSource): void
+  releasePaperTexture?(paperId: string): void
 
   beginActiveStroke(strokeId: StrokeId, config: LockedStrokeConfig): void
   drawStamps(strokeId: StrokeId, stamps: readonly StampCommand[]): void

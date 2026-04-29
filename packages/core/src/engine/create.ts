@@ -268,6 +268,18 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     return ok(undefined)
   }
 
+  /**
+   * Phase 3 — engine-side paper-texture registry. Keys map to host-
+   * registered paper height-maps; the engine's stroke gate consults
+   * this set so it can detect "the layer requested a paper that was
+   * actually registered" and decide whether to enforce
+   * `RendererCapabilities.supportsWatercolorPaperTexture`. The
+   * sentinel `'none'` is never inserted; layers that opt out of
+   * paper texture pass it as `paperId` and the gate skips the
+   * capability check entirely.
+   */
+  const paperTextures = new Set<string>()
+
   const docCtx = {
     get store() { return store },
     setStore(s: SnapshotStore | null) {
@@ -313,6 +325,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     regionMaps,
     paintImages,
     assets,
+    paperTextures,
     emitChanged, emitFinalized, emitDebug,
     scheduleRender: () => scheduler.request(),
     stateMachine, modules, buildModuleContext,
@@ -376,6 +389,37 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       return ok(undefined)
     },
     registerBrushAsset: input => registerBrushAssetImpl(input),
+
+    registerPaperTexture: (paperId, source) => {
+      if (typeof paperId !== 'string' || paperId.length === 0) {
+        return err('invalid_argument', 'paperId must be a non-empty string')
+      }
+      // Phase 3 — `'none'` is the sentinel meaning "no paper texture".
+      // Registering it would let a host accidentally "enable paper" by
+      // registering a height-map under the disable sentinel; reject so
+      // the layer-side opt-out semantics stay airtight.
+      if (paperId === 'none') {
+        return err('invalid_argument',
+          "paperId 'none' is the sentinel for layers that opt out of paper " +
+          'texture; pick a different id (e.g. "cold-press-140") or omit ' +
+          'the registration.')
+      }
+      const owned = cloneBrushTextureSource(source)
+      // Renderer-side registration is optional — the wet pipeline only
+      // calls into it when paper texture is actually requested by a
+      // stroke. Renderers that don't implement paper texture noop here.
+      renderer.registerPaperTexture?.(paperId, owned)
+      paperTextures.add(paperId)
+      return ok(undefined)
+    },
+    releasePaperTexture: paperId => {
+      if (typeof paperId !== 'string' || paperId.length === 0) {
+        return err('invalid_argument', 'paperId must be a non-empty string')
+      }
+      renderer.releasePaperTexture?.(paperId)
+      paperTextures.delete(paperId)
+      return ok(undefined)
+    },
 
     fillAtPoint: input => fillAtPointOp({
       get store() { return store },

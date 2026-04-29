@@ -47,6 +47,8 @@ import {
   type WatercolorPaintSourceState,
   type WatercolorStampPathState,
 } from './watercolor-deposit.js'
+import { resolveWatercolorParams } from '../../materials/watercolor-params.js'
+import { WATERCOLOR_PAPER_NONE } from '../../types/wet-sim.js'
 
 /**
  * FX hooks (bubble spawner, etc.) read a single representative color
@@ -68,6 +70,15 @@ export type StrokeOpsContext = {
   regionMaps: RegionMapRegistry
   paintImages: PaintImageRegistry
   assets: AssetRegistry
+  /**
+   * Phase 3 — engine-side set of paperIds the host has registered
+   * via {@link DrawingEngine.registerPaperTexture}. The watercolor
+   * stroke gate consults this to decide whether the layer is
+   * actually requesting paper texture (vs. holding a stale id with
+   * no asset behind it). Empty by default — strokes pay nothing for
+   * the lookup when no host has registered any paper.
+   */
+  paperTextures: ReadonlySet<string>
   emitChanged: () => void
   emitFinalized: (id: StrokeId) => void
   emitDebug: (payload: StrokeDebugEvent) => void
@@ -426,6 +437,56 @@ export const beginStrokeOp = (
           'or use a renderer that supports per-pixel wet PaintSource ' +
           'deposit.')
       }
+    }
+    // Phase 3 — paper / surface texture capability gate. Resolve the
+    // watercolor params with the merged (brush ∘ layer ∘ defaults)
+    // bag the wet-sim module would see to determine whether the
+    // stroke would actually request a real paper texture: a non-
+    // sentinel `paperId` whose asset is registered with the engine
+    // AND at least one paper-driven brush knob non-zero. Paper
+    // height drives three independent shader paths in the wet
+    // pipeline:
+    //
+    //   - `paperGrainStrength` × paperHeight in `wet-deposit-frag`
+    //     (per-pixel deposit mass modulation),
+    //   - `paperTooth` contrast-stretches paperHeight in
+    //     `wet-capillary-frag` (channelisation of capillary flow),
+    //   - `granulation` reads paperHeight at the wet front in
+    //     `wet-edge-deposit-frag` (sedimentation in paper troughs).
+    //
+    // ANY of those being non-zero on a registered paper means the
+    // renderer is expected to honour the paper texture; missing
+    // capability would silently drop a paper-dependent visible
+    // effect, which the spec forbids. All three short-circuit
+    // gates AND the sentinel / unregistered-id paths preserve the
+    // Phase 1/2/2B baseline on capability-less renderers.
+    const layerMaterialParams = (layer.kind === 'material_raster')
+      ? layer.materialParams
+      : undefined
+    const resolvedWet = resolveWatercolorParams(
+      brush.material?.params, layerMaterialParams,
+    )
+    const paperRegistered = resolvedWet.paperId !== WATERCOLOR_PAPER_NONE
+      && ctx.paperTextures.has(resolvedWet.paperId)
+    const paperKnobActive = resolvedWet.paperGrainStrength > 0
+      || resolvedWet.paperTooth > 0
+      || resolvedWet.granulation > 0
+    const wantsPaper = paperRegistered && paperKnobActive
+    if (wantsPaper && !caps.supportsWatercolorPaperTexture) {
+      return err('unsupported_feature',
+        'this renderer does not advertise watercolor paper-texture ' +
+        '(supportsWatercolorPaperTexture). The watercolor layer ' +
+        `requested paper '${resolvedWet.paperId}' with at least one ` +
+        'paper-driven knob non-zero ' +
+        `(paperGrainStrength=${resolvedWet.paperGrainStrength}, ` +
+        `paperTooth=${resolvedWet.paperTooth}, ` +
+        `granulation=${resolvedWet.granulation}), which the wet-sim ` +
+        'path cannot honor without document-fixed paper sampling in ' +
+        'the wet-deposit / capillary / edge-deposit / km-composite ' +
+        "shaders. Drop the paper (set `paperId: 'none'` or zero out " +
+        '`paperGrainStrength` / `paperTooth` / `granulation`), switch ' +
+        'to a non-watercolor brush, or use a renderer that supports ' +
+        'watercolor paper texture.')
     }
   }
   const id = strokeId(nextId('stroke'))
