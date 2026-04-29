@@ -27,3 +27,21 @@ pnpm run demo
 ```
 
 For copy/extraction instructions, see [`EXTRACTION.md`](./EXTRACTION.md).
+
+## Architecture
+
+The canonical model for every paint operation (strokes, fills, region
+fills, selected-region brushing) lives in
+[`docs/paint-application-pipeline.md`](./docs/paint-application-pipeline.md):
+
+```
+Paint Operation = Coverage × PaintSource × Constraint × Composite × History
+```
+
+Stage-specific docs:
+
+- [`docs/paint-source-strokes.md`](./docs/paint-source-strokes.md) — brush strokes
+- [`docs/fill-operations.md`](./docs/fill-operations.md) — bucket / region fills
+- [`docs/constraints.md`](./docs/constraints.md) — `RasterConstraint`, `MaskAsset`
+- [`docs/region-maps.md`](./docs/region-maps.md) — region maps
+- [`docs/paint-source-qa.md`](./docs/paint-source-qa.md) — QA harness
