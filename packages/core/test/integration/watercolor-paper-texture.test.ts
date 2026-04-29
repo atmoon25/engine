@@ -253,6 +253,137 @@ describe('watercolor — Phase 3 capability gate', () => {
     }, beginEvent(10, 10, 0))
     expect(begin.ok).toBe(true)
   })
+
+  // The next two cases pin the broader interpretation of the gate:
+  // paper height is consumed by THREE shader paths (deposit grain in
+  // `wet-deposit-frag`, capillary channelisation in `wet-capillary-frag`,
+  // granulation sedimentation in `wet-edge-deposit-frag`). Treating
+  // the gate as `paperGrainStrength > 0` only would silently drop
+  // paperTooth / granulation effects on capability-less renderers;
+  // the rejection must trip on ANY paper-driven knob.
+  it("rejects when paperTooth > 0 with a registered paper but paperGrainStrength = 0", () => {
+    const renderer = new MockRenderer({
+      supportsConstrainedWetStrokes: true,
+      supportsWatercolorPaperTexture: false,
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    engine.createDocument({
+      id: documentId('paper-tooth-gate'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    engine.registerPaperTexture('rough-300-test', ROUGH_PAPER_RGBA)
+    const brush: BrushDefinition = {
+      id: 'wc-paper-tooth', name: 'Watercolor Paper Tooth',
+      stamp: { size: 6, opacity: 1 },
+      path: { spacing: { base: 0.4, minDistance: 0 }, smoothing: { mode: 'none' } },
+      shape: { kind: 'circle' },
+      material: {
+        family: 'watercolor',
+        params: {
+          pigmentKS: 'custom-rgb',
+          paperGrainStrength: 0,
+          paperTooth: 0.7,
+        },
+      },
+    }
+    engine.registerBrush(brush)
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+      materialParams: { paperId: 'rough-300-test', paperScale: 1.5, absorbency: 0.6 },
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: brush.id, toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0.5, g: 0.5, b: 0.5, a: 1 } },
+    }, beginEvent(10, 10, 0))
+    expect(begin.ok).toBe(false)
+    if (begin.ok) return
+    expect(begin.error.code).toBe('unsupported_feature')
+    expect(begin.error.message).toMatch(/paperTooth/i)
+  })
+
+  it("rejects when granulation > 0 with a registered paper but paperGrainStrength = 0", () => {
+    const renderer = new MockRenderer({
+      supportsConstrainedWetStrokes: true,
+      supportsWatercolorPaperTexture: false,
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    engine.createDocument({
+      id: documentId('paper-gran-gate'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    engine.registerPaperTexture('rough-300-test', ROUGH_PAPER_RGBA)
+    const brush: BrushDefinition = {
+      id: 'wc-paper-gran', name: 'Watercolor Paper Granulation',
+      stamp: { size: 6, opacity: 1 },
+      path: { spacing: { base: 0.4, minDistance: 0 }, smoothing: { mode: 'none' } },
+      shape: { kind: 'circle' },
+      material: {
+        family: 'watercolor',
+        params: {
+          pigmentKS: 'custom-rgb',
+          paperGrainStrength: 0,
+          granulation: 0.6,
+        },
+      },
+    }
+    engine.registerBrush(brush)
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+      materialParams: { paperId: 'rough-300-test', paperScale: 1, absorbency: 0.6 },
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: brush.id, toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0.5, g: 0.5, b: 0.5, a: 1 } },
+    }, beginEvent(10, 10, 0))
+    expect(begin.ok).toBe(false)
+    if (begin.ok) return
+    expect(begin.error.code).toBe('unsupported_feature')
+    expect(begin.error.message).toMatch(/granulation/i)
+  })
+
+  it("accepts when ALL paper knobs are zero even with a registered paper (full opt-out)", () => {
+    const renderer = new MockRenderer({
+      supportsConstrainedWetStrokes: true,
+      supportsWatercolorPaperTexture: false,
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    engine.createDocument({
+      id: documentId('paper-allzero'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    engine.registerPaperTexture('rough-300-test', ROUGH_PAPER_RGBA)
+    const brush: BrushDefinition = {
+      id: 'wc-paper-allzero', name: 'Watercolor Paper All Zero',
+      stamp: { size: 6, opacity: 1 },
+      path: { spacing: { base: 0.4, minDistance: 0 }, smoothing: { mode: 'none' } },
+      shape: { kind: 'circle' },
+      material: {
+        family: 'watercolor',
+        params: {
+          pigmentKS: 'custom-rgb',
+          paperGrainStrength: 0,
+          paperTooth: 0,
+          granulation: 0,
+        },
+      },
+    }
+    engine.registerBrush(brush)
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+      materialParams: { paperId: 'rough-300-test', paperScale: 1, absorbency: 0.6 },
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: brush.id, toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0.5, g: 0.5, b: 0.5, a: 1 } },
+    }, beginEvent(10, 10, 0))
+    expect(begin.ok).toBe(true)
+  })
 })
 
 describe('watercolor — Phase 3 document-fixed sampling', () => {

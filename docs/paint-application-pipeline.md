@@ -744,21 +744,29 @@ sampler.
 #### Capability gating
 
 `RendererCapabilities.supportsWatercolorPaperTexture` advertises
-that the wet-sim shaders honour paper texture. The engine refuses
-to begin a watercolor stroke when:
+that the wet-sim shaders honour paper texture. Paper height is read
+by THREE shader paths — `wet-deposit-frag` (deposit grain via
+`paperGrainStrength`), `wet-capillary-frag` (channelisation via
+`paperTooth`), `wet-edge-deposit-frag` (sedimentation via
+`granulation`) — so the engine refuses to begin a watercolor stroke
+when ANY of those knobs is active on a registered paper:
 
 ```
 resolved.paperId !== 'none'
-  AND resolved.paperGrainStrength > 0
   AND the host has registered that paperId
+  AND ANY of:
+        resolved.paperGrainStrength > 0
+        resolved.paperTooth         > 0
+        resolved.granulation        > 0
   AND the renderer does NOT advertise supportsWatercolorPaperTexture.
 ```
 
 The rejection is `unsupported_feature` with a clear message — the
 engine does not silently downgrade a paper-aware watercolor stroke
-into a flat one. A host that explicitly opts out (`paperId: 'none'`
-or `paperGrainStrength: 0`) bypasses the gate and runs against any
-renderer.
+into a flat one, and it does not silently drop `paperTooth` /
+`granulation` when only `paperGrainStrength` is zero. A host that
+explicitly opts out (`paperId: 'none'`, OR all three paper knobs at
+zero) bypasses the gate and runs against any renderer.
 
 #### Behaviour summary
 
