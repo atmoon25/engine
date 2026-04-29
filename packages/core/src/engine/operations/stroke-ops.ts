@@ -376,16 +376,25 @@ export const beginStrokeOp = (
     layer.materialFamily === 'watercolor' &&
     ctx.performance.getTier() !== 'low'
   ) {
+    // Mirror the lock-time tier gating that strips `brush.texture`
+    // when `features.allowTextures` is false (low tier OR degraded
+    // mode at any tier). The stripped texture cannot reach the wet-
+    // deposit shader, so a missing capability is irrelevant for
+    // those strokes — fall through without rejecting. Custom-shape
+    // masks are NOT stripped by tier gating, so they always need the
+    // capability when set.
+    const features = ctx.performance.getFeatures()
     const tex = brush.texture?.kind
-    const hasTextureCoverage = (tex !== undefined && tex !== 'none')
-      || brush.shape.kind === 'custom'
+    const textureWillSurvive = (tex !== undefined && tex !== 'none') && features.allowTextures
+    const hasCustomShape = brush.shape.kind === 'custom'
+    const hasTextureCoverage = textureWillSurvive || hasCustomShape
     const caps = ctx.renderer.getCapabilities?.() ?? {}
     if (hasTextureCoverage) {
       if (!caps.supportsTexturedWetSplatDeposit) {
         return err('unsupported_feature',
           'this renderer does not advertise textured wet-splat deposit ' +
           '(supportsTexturedWetSplatDeposit). The watercolor stroke uses ' +
-          (brush.shape.kind === 'custom'
+          (hasCustomShape
             ? "a custom-tip shape mask"
             : `brush texture '${tex}'`) +
           ' which the wet pipeline cannot honor without per-pixel coverage ' +

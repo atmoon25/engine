@@ -1077,6 +1077,91 @@ describe('watercolor brush × stamp-local PaintSource — Phase 2B', () => {
   })
 })
 
+describe('watercolor brush × Phase 2 — feature-flag interactions', () => {
+  it('does not reject textured wet stroke when degraded mode would strip the texture', () => {
+    // Phase 2 gate must mirror lock-time tier gating: when
+    // `features.allowTextures` is false (degraded mode at any tier,
+    // or low tier) the brush.texture is stripped at lock time, so
+    // requiring `supportsTexturedWetSplatDeposit` from the renderer
+    // would be a false-positive rejection — the wet pipeline never
+    // sees the texture in that case.
+    const renderer = new MockRenderer({
+      // Phase 2 capability NOT advertised — would normally cause a
+      // textured watercolor stroke to reject.
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({
+      renderer,
+      modules: [wetSim],
+      // Force tier 'high' so the wet pipeline still runs (low tier
+      // bypasses wet-sim entirely and the gate doesn't fire).
+      performance: { forcedTier: 'high', degradationFrameMs: 30 },
+    })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    engine.registerBrush(grainTexturedBrush('wc-grain-degraded'))
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    // Drive the perf manager into degraded mode by recording one
+    // slow frame above degradationFrameMs.
+    const perf = engine.getPerformanceManager()
+    perf.recordFrameTime(50)
+    expect(perf.isDegraded()).toBe(true)
+    expect(perf.getFeatures().allowTextures).toBe(false)
+    // Begin stroke. The pre-lock gate should observe the same
+    // `allowTextures: false` lock-config will see and skip the
+    // capability check — the texture would be stripped anyway.
+    const begin = engine.beginStroke({
+      brushId: 'wc-grain-degraded', toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0.2, g: 0.3, b: 0.6, a: 1 } },
+    }, beginEvent(10, 32, 0))
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    engine.cancelStroke(begin.value.strokeId)
+  })
+
+  it('still rejects custom-tip watercolor in degraded mode (custom shape is not stripped)', () => {
+    // Counterpart to the test above. `applyTierGating` strips
+    // `brush.texture` when `allowTextures` is false but does NOT
+    // strip `brush.shape.kind === 'custom'` — the custom-tip mask
+    // survives degraded mode, so a renderer without
+    // `supportsTexturedWetSplatDeposit` must still reject.
+    const renderer = new MockRenderer({})
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({
+      renderer,
+      modules: [wetSim],
+      performance: { forcedTier: 'high', degradationFrameMs: 30 },
+    })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    engine.registerBrushAsset({ ref: 'tip-asset', kind: 'shape', source: makeRgbaAsset() })
+    engine.registerBrush(customTipBrush('wc-tip-degraded', 'tip-asset'))
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    engine.getPerformanceManager().recordFrameTime(50)
+    expect(engine.getPerformanceManager().isDegraded()).toBe(true)
+    const begin = engine.beginStroke({
+      brushId: 'wc-tip-degraded', toolMode: 'draw', layerId: lr.value.layerId,
+      paint: { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } },
+    }, beginEvent(10, 32, 0))
+    expect(begin.ok).toBe(false)
+    if (begin.ok) return
+    expect(begin.error.code).toBe('unsupported_feature')
+    expect(begin.error.message).toMatch(/custom-tip|textured wet/i)
+  })
+})
+
 describe('watercolor brush × PaintSource — cancel cleans up wet state', () => {
   it('cancelStroke discards wet layer state for both solid and gradient paints', () => {
     for (const paint of [
