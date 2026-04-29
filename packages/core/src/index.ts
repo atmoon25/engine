@@ -105,6 +105,27 @@ export type {
   RegisterPaintImageInput,
 } from './paint/paint-image-registry.js'
 export {
+  builtInDynamicPaintSourcePresets,
+  getDynamicPaintSourcePreset,
+  createRainbowTrailPaint,
+  createFireTrailPaint,
+  createOceanTrailPaint,
+  createSunsetTrailPaint,
+  createTwoToneMarkerPaint,
+  createTriColorCrayonPaint,
+  createCandyStripePaint,
+  createEdgeHighlightPaint,
+  createTwoColorStripeProceduralPaint,
+} from './paint/dynamic-paint-source-presets.js'
+export type {
+  DynamicPaintSourcePreset, DynamicPaintSourcePresetId,
+  DynamicPaintSourcePresetTag,
+  RainbowTrailPaintOptions, LinearTrailPaintOptions,
+  TwoToneMarkerOptions, TriColorCrayonOptions,
+  CandyStripeOptions, EdgeHighlightOptions,
+  ProceduralStripeAlternative,
+} from './paint/dynamic-paint-source-presets.js'
+export {
   resolvePaintSource, samplePaintSourceAtPoint,
   sampleResolvedPaintSourceAtPoint, sampleGradientStops,
   normalizeGradientStops,

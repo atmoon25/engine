@@ -168,6 +168,107 @@ Invalid values are rejected with `invalid_argument`.
 > chalky-paper feel where both color and grain stay aligned across
 > strokes.
 
+## Dynamic PaintSource brushes
+
+Dynamic PaintSource brushes are ordinary PaintSource strokes whose
+**resolved paint changes with sample coordinates**. The "magic" comes
+from picking a paint that varies in a useful coordinate system —
+along stroke distance, across the brush footprint, or around the
+stamp center — and combining it with the matching `paintSamplingSpace`.
+
+This is canonical PaintSource. It is not brush texture, not a live
+material, not fluid simulation, and not a renderer hack:
+
+* `PaintSource` controls **visible color/content**.
+* `BrushTexture` controls **coverage/alpha** only.
+* The two channels are evaluated independently per pixel —
+  `coverage = … × textureAlpha` and `color = sample(PaintSource, …)`.
+
+### Sampling spaces, recapped
+
+| `paintSamplingSpace` | What sample point is fed to the PaintSource | Use it for |
+| -------------------- | -------------------------------------------- | ---------- |
+| `'document'`         | the document-space pixel position            | static gradients / patterns fixed to canvas |
+| `'stroke'`           | `(cumulativeDistance + tangentProj, perp)`   | trails — color flows along the path |
+| `'stamp'`            | `(pixel - stampCenter)`                       | brush-local multi-color faces, edge highlights |
+
+`paintSamplingSpace` is independent from `brush.texture.mapping`. They
+can be combined freely (e.g. rainbow trail PaintSource × document
+brush texture for a chalky rainbow on canvas).
+
+### Built-in dynamic PaintSource presets
+
+The engine ships a small library of dynamic PaintSource presets in
+`packages/core/src/paint/dynamic-paint-source-presets.ts`. Each
+preset is a builder function that returns a regular `PaintSource`:
+
+| Preset                   | Builder                          | Recommended sampling space | Built on |
+| ------------------------ | -------------------------------- | -------------------------- | -------- |
+| Rainbow Trail            | `createRainbowTrailPaint`        | `'stroke'`                 | `rainbow-gradient` |
+| Fire Trail               | `createFireTrailPaint`           | `'stroke'`                 | `linear-gradient` (yellow→red, mirror) |
+| Ocean Trail              | `createOceanTrailPaint`          | `'stroke'`                 | `linear-gradient` (foam→navy, mirror) |
+| Sunset Trail             | `createSunsetTrailPaint`         | `'stroke'`                 | `linear-gradient` (gold→indigo, mirror) |
+| Two-Tone Marker          | `createTwoToneMarkerPaint`       | `'stamp'`                  | `linear-gradient` (hard mid-stop) |
+| Tri-Color Crayon         | `createTriColorCrayonPaint`      | `'stamp'`                  | `linear-gradient` (three flat bands) |
+| Candy Stripe             | `createCandyStripePaint`         | `'stroke'` *or* `'stamp'`  | `linear-gradient` (repeating bands) |
+| Edge Highlight           | `createEdgeHighlightPaint`       | `'stamp'`                  | `radial-gradient` (center → rim) |
+
+Each builder returns the canonical PaintSource type — no new kinds —
+so all existing validation, fast paths, and constraints apply
+unchanged. Hosts that prefer the procedural-pattern path for two-color
+stripes can use `createTwoColorStripeProceduralPaint` instead.
+
+```ts
+import {
+  createRainbowTrailPaint, createTwoToneMarkerPaint,
+} from '@drawtopia/engine-core'
+
+// Rainbow Trail = rainbow PaintSource + stroke sampling.
+engine.beginStroke({
+  brushId, toolMode: 'draw', layerId,
+  paint: createRainbowTrailPaint({ period: 320 }),
+  paintSamplingSpace: 'stroke',
+}, beginEvent)
+
+// Two-Tone Marker = left/right gradient PaintSource + stamp sampling.
+engine.beginStroke({
+  brushId, toolMode: 'draw', layerId,
+  paint: createTwoToneMarkerPaint(red, blue, { halfExtent: 16 }),
+  paintSamplingSpace: 'stamp',
+}, beginEvent)
+```
+
+The full registry is exposed as
+`builtInDynamicPaintSourcePresets` (with an `id`, `name`,
+`description`, `recommendedSamplingSpace`, and `tags`) so hosts can
+build a picker UI without re-deriving the list. Presets are deliberately
+*not* brush presets — they only describe **PaintSource behavior**.
+A product-facing preset like "Chalky Rainbow" is the host's
+combination of one of these dynamic PaintSource presets + a brush
+preset (shape / texture / spacing / smoothing).
+
+### Authoring guidance
+
+* **Stroke sampling for trails.** Anything that should "flow" with
+  the stroke wants `paintSamplingSpace: 'stroke'`. The `period`
+  builder option is in cumulative-stroke-distance pixels — pick a
+  value larger than the brush stamp size so the cycle reads as a
+  trail, not a per-pixel noise pattern.
+* **Stamp sampling for brush-local faces.** Anything that should
+  "live on the brush" wants `paintSamplingSpace: 'stamp'`. Match the
+  preset's `halfExtent` / `radius` to the brush stamp size so the
+  pattern fills the footprint instead of clipping at the edges.
+* **Document sampling for canvas-fixed paint.** Useful when the
+  PaintSource should anchor to the document — e.g. a radial gradient
+  centered on the canvas, sampled through the brush coverage.
+* **Determinism.** Sampling is closed-form (no `Math.random`, no
+  time-based state). The same stroke replayed against the same
+  preset produces byte-identical pixels.
+* **Preview = final.** Dynamic PaintSource presets are ordinary
+  PaintSource strokes — the engine routes them through the masked-
+  source CPU coverage path, so what you see mid-stroke is what
+  commits at finalize.
+
 ## Sparse tile storage
 
 Coverage and colored preview are sparse. Allocation tracks the brush

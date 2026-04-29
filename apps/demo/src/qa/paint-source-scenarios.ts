@@ -60,6 +60,13 @@ import {
   scenario_textureScaleSmallVsLarge,
   scenario_textureSolidVsRainbow,
 } from './scenarios/paint-source-texture-library.js'
+import {
+  scenario_dynamicPaintCandyStripe, scenario_dynamicPaintEdgeHighlight,
+  scenario_dynamicPaintFireTrail, scenario_dynamicPaintOceanTrail,
+  scenario_dynamicPaintRainbowTrail, scenario_dynamicPaintSamplingSpaceComparison,
+  scenario_dynamicPaintSunsetTrail, scenario_dynamicPaintTriColorCrayon,
+  scenario_dynamicPaintTwoToneMarker,
+} from './scenarios/paint-source-dynamic-presets.js'
 
 export type PaintSourceQAScenarioFn = () => PaintSourceQAScenarioResult
 
@@ -326,6 +333,79 @@ const REGISTRY: readonly RegistryEntry[] = [
     category: 'texture-library',
     description: 'Same `weave` brush texture under two different PaintSources (solid red vs rainbow gradient). Coverage alpha pattern matches across both — proves brush.texture is coverage-only and never colorizes.',
     run: scenario_textureSolidVsRainbow,
+  },
+  // 9. Dynamic PaintSource presets — color while drawing.
+  {
+    id: 'dynamic-paint-rainbow-trail',
+    name: 'Rainbow Trail (stroke)',
+    category: 'dynamic-paint',
+    description:
+      'Hue cycles through the rainbow along stroke distance. Stroke sampling drives U=cumulative distance. Preview/final parity exact; undo/redo stable.',
+    run: scenario_dynamicPaintRainbowTrail,
+  },
+  {
+    id: 'dynamic-paint-fire-trail',
+    name: 'Fire Trail (stroke)',
+    category: 'dynamic-paint',
+    description:
+      'Yellow → orange → red → dark red along stroke distance. Mirror repeat keeps hot core re-igniting on long sweeps.',
+    run: scenario_dynamicPaintFireTrail,
+  },
+  {
+    id: 'dynamic-paint-ocean-trail',
+    name: 'Ocean Trail (stroke)',
+    category: 'dynamic-paint',
+    description:
+      'White foam → cyan → blue → deep navy along stroke distance.',
+    run: scenario_dynamicPaintOceanTrail,
+  },
+  {
+    id: 'dynamic-paint-sunset-trail',
+    name: 'Sunset Trail (stroke)',
+    category: 'dynamic-paint',
+    description:
+      'Gold → coral → magenta → indigo along stroke distance. Mirrors so a back-and-forth stroke retraces the palette.',
+    run: scenario_dynamicPaintSunsetTrail,
+  },
+  {
+    id: 'dynamic-paint-two-tone-marker',
+    name: 'Two-Tone Marker (stamp)',
+    category: 'dynamic-paint',
+    description:
+      'Stamp-local left/right split between two colors. Stamp sampling so the split travels with each dab.',
+    run: scenario_dynamicPaintTwoToneMarker,
+  },
+  {
+    id: 'dynamic-paint-tricolor-crayon',
+    name: 'Tri-Color Crayon (stamp)',
+    category: 'dynamic-paint',
+    description:
+      'Three flat color bands across the stamp footprint. Stamp sampling — each dab carries the same three bands.',
+    run: scenario_dynamicPaintTriColorCrayon,
+  },
+  {
+    id: 'dynamic-paint-candy-stripe',
+    name: 'Candy Stripe (stroke)',
+    category: 'dynamic-paint',
+    description:
+      'Repeating red/white candy-cane bands along stroke distance.',
+    run: scenario_dynamicPaintCandyStripe,
+  },
+  {
+    id: 'dynamic-paint-edge-highlight',
+    name: 'Edge Highlight (stamp)',
+    category: 'dynamic-paint',
+    description:
+      'Center color in the middle of each dab, edge color around the rim. Built on radial-gradient + stamp sampling.',
+    run: scenario_dynamicPaintEdgeHighlight,
+  },
+  {
+    id: 'dynamic-paint-sampling-space-comparison',
+    name: 'Dynamic preset: doc / stroke / stamp differ',
+    category: 'dynamic-paint',
+    description:
+      'Fire-trail preset rendered with paintSamplingSpace=document, =stroke, and =stamp. Committed bytes must differ across all three.',
+    run: scenario_dynamicPaintSamplingSpaceComparison,
   },
 ]
 

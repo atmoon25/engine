@@ -2,6 +2,11 @@ import type {
   DrawingEngine, PaintSource, PaintSourceStrokeSamplingSpace, ColorRGBA,
   PaintImageAssetId,
 } from '@drawtopia/engine-core'
+import {
+  createCandyStripePaint, createEdgeHighlightPaint, createFireTrailPaint,
+  createOceanTrailPaint, createRainbowTrailPaint, createSunsetTrailPaint,
+  createTriColorCrayonPaint, createTwoToneMarkerPaint,
+} from '@drawtopia/engine-core'
 
 export type PaintSourceStrokeStyle =
   | 'solid'
@@ -14,6 +19,18 @@ export type PaintSourceStrokeStyle =
   | 'stars'
   | 'paper-grain'
   | 'image'
+  // Dynamic PaintSource presets (visible color/content behavior only;
+  // brush shape/texture stays the host's choice). All presets resolve
+  // to canonical PaintSource primitives — no new kinds.
+  | 'dynamic-rainbow-trail'
+  | 'dynamic-fire-trail'
+  | 'dynamic-ocean-trail'
+  | 'dynamic-sunset-trail'
+  | 'dynamic-two-tone-marker'
+  | 'dynamic-tricolor-crayon'
+  | 'dynamic-candy-stripe'
+  | 'dynamic-edge-highlight'
+
 
 export type PaintSourceStrokePanelOptions = {
   readonly engine: DrawingEngine
@@ -206,6 +223,54 @@ export const wirePaintSourceStrokePanel = (
           repeat: 'repeat',
           transform: { scaleX: 1, scaleY: 1, rotation: angleRad },
         }
+      case 'dynamic-rainbow-trail':
+        return createRainbowTrailPaint({
+          period: Math.max(32, spacingPx * 16),
+          alpha: opacityScalar,
+        })
+      case 'dynamic-fire-trail':
+        return createFireTrailPaint({ period: Math.max(32, spacingPx * 12) })
+      case 'dynamic-ocean-trail':
+        return createOceanTrailPaint({ period: Math.max(32, spacingPx * 12) })
+      case 'dynamic-sunset-trail':
+        return createSunsetTrailPaint({ period: Math.max(32, spacingPx * 12) })
+      case 'dynamic-two-tone-marker':
+        return createTwoToneMarkerPaint(
+          { ...colorA, a: colorA.a * opacityScalar },
+          { ...colorB, a: colorB.a * opacityScalar },
+          { halfExtent: Math.max(2, sizePx) },
+        )
+      case 'dynamic-tricolor-crayon': {
+        // Three colors derived from colorA, colorB, and a midpoint
+        // average. Hosts that want explicit three-color control
+        // should call `createTriColorCrayonPaint` directly.
+        const mid: ColorRGBA = {
+          r: (colorA.r + colorB.r) / 2,
+          g: (colorA.g + colorB.g) / 2,
+          b: (colorA.b + colorB.b) / 2,
+          a: 1,
+        }
+        return createTriColorCrayonPaint(
+          { ...colorA, a: colorA.a * opacityScalar },
+          { ...mid, a: opacityScalar },
+          { ...colorB, a: colorB.a * opacityScalar },
+          { halfExtent: Math.max(3, sizePx) },
+        )
+      }
+      case 'dynamic-candy-stripe':
+        return createCandyStripePaint(
+          [
+            { ...colorA, a: colorA.a * opacityScalar },
+            { ...colorB, a: colorB.a * opacityScalar },
+          ],
+          { period: Math.max(4, spacingPx) },
+        )
+      case 'dynamic-edge-highlight':
+        return createEdgeHighlightPaint(
+          { ...colorA, a: colorA.a * opacityScalar },
+          { ...colorB, a: colorB.a * opacityScalar },
+          { radius: Math.max(2, sizePx), centerStop: 0.55 },
+        )
     }
   }
 

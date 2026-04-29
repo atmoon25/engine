@@ -92,6 +92,28 @@ solid PaintSource at the engine boundary. PaintSource is not an
 "advanced" alternative to color — it is the only color input the
 engine accepts.
 
+#### Dynamic PaintSource brushes
+
+The same canonical PaintSource primitives express **stroke-time color
+dynamics** when paired with a `paintSamplingSpace`:
+
+* `paintSamplingSpace: 'document'` — sample at the document-space
+  pixel position (canvas-fixed paint).
+* `paintSamplingSpace: 'stroke'` — sample at stroke-local
+  `(cumulativeDistance + tangentProj, perpendicularProj)`. Pattern
+  flows along the stroke.
+* `paintSamplingSpace: 'stamp'` — sample at stamp-local
+  `(pixel - stampCenter)`. Pattern repeats centered on every dab.
+
+This is how the engine builds presets like *Rainbow Trail* (rainbow
+PaintSource + stroke sampling), *Two-Tone Marker* (left/right
+gradient + stamp sampling), *Edge Highlight* (radial gradient +
+stamp sampling), and *Candy Stripe* (repeating linear gradient +
+stroke or stamp sampling). They are PaintSource configurations, not
+new kinds — see `docs/paint-source-strokes.md` § *Dynamic
+PaintSource brushes* for the full preset catalogue and authoring
+guidance.
+
 ### Constraint
 
 > Where is this operation allowed to apply?
