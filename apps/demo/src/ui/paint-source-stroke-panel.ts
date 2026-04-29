@@ -31,6 +31,26 @@ export type PaintSourceStrokeStyle =
   | 'dynamic-candy-stripe'
   | 'dynamic-edge-highlight'
 
+/**
+ * Sampling space each dynamic preset assumes. Picking a Trail-style
+ * preset while the sampling dropdown is on `document` is the same
+ * footgun the engine docs warn about — the gradient lives in
+ * canvas-fixed coords instead of stroke-local U, so the brush reads
+ * a static field instead of a flowing trail. We snap the dropdown to
+ * the recommended space whenever the user picks a dynamic preset.
+ * Users can still override afterwards.
+ */
+const DYNAMIC_RECOMMENDED_SAMPLING: Readonly<Record<string, PaintSourceStrokeSamplingSpace>> = {
+  'dynamic-rainbow-trail': 'stroke',
+  'dynamic-fire-trail': 'stroke',
+  'dynamic-ocean-trail': 'stroke',
+  'dynamic-sunset-trail': 'stroke',
+  'dynamic-candy-stripe': 'stroke',
+  'dynamic-two-tone-marker': 'stamp',
+  'dynamic-tricolor-crayon': 'stamp',
+  'dynamic-edge-highlight': 'stamp',
+}
+
 
 export type PaintSourceStrokePanelOptions = {
   readonly engine: DrawingEngine
@@ -97,6 +117,29 @@ export const wirePaintSourceStrokePanel = (
   opts.patternSpacing.addEventListener('input', () => updateLabel(opts.patternSpacing, opts.patternSpacingVal))
   opts.patternAngle.addEventListener('input', () => updateLabel(opts.patternAngle, opts.patternAngleVal, '°'))
   opts.patternOpacity.addEventListener('input', () => updateLabel(opts.patternOpacity, opts.patternOpacityVal, '%'))
+
+  // Snap the sampling dropdown to a dynamic preset's recommended
+  // space when the user picks one. Without this, picking "Two-Tone
+  // Marker (stamp)" while sampling stays on "document" reads the
+  // tiny stamp-local gradient as a canvas-fixed field — the brush
+  // clamps to one half across most of the canvas, so the user sees
+  // an "all-blue" stroke. Same root cause makes Trail presets read
+  // as a scratch-off of a static gradient instead of a trail that
+  // follows the path. We dispatch a 'change' event so any listeners
+  // (status bar, etc.) re-read the new value the same way they do
+  // when the user toggles it manually.
+  const snapSamplingForDynamicStyle = (): void => {
+    const recommended = DYNAMIC_RECOMMENDED_SAMPLING[opts.styleSelect.value]
+    if (!recommended) return
+    if (opts.samplingSelect.value === recommended) return
+    opts.samplingSelect.value = recommended
+    opts.samplingSelect.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  opts.styleSelect.addEventListener('change', snapSamplingForDynamicStyle)
+  // Cover the initial-load case where a dynamic preset is the
+  // persisted default — without this, the first stroke after
+  // booting would still sample in document space.
+  snapSamplingForDynamicStyle()
 
   const onImageChange = async (): Promise<void> => {
     const file = opts.imageInput.files?.[0]
