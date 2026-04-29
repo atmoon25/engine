@@ -45,6 +45,7 @@ import { representativeColorFromResolvedPaint } from './paint-source.js'
 import {
   stampsToWetSplats, paintSourceRequiresPerStampSampling,
   type WatercolorPaintSourceState,
+  type WatercolorStampPathState,
 } from './watercolor-deposit.js'
 
 /**
@@ -123,6 +124,16 @@ const paintSourceStrokes = new WeakMap<ManagedSession, StrokeCoverageCache>()
  * batches arrive.
  */
 const wetPaintSourceState = new WeakMap<ManagedSession, WatercolorPaintSourceState>()
+/**
+ * Per-stroke path state for the wet pipeline. Tracks
+ * `cumulativeStrokeDistance` and the previous stamp position so each
+ * `WetSplatCommand` carries the same continuous stroke-axis metadata
+ * the masked-source CPU rasterizer's `StrokeStampMetadata` does.
+ * Populated for every wet stroke (independent of paint kind) because
+ * the renderer's brush-texture `'per-stroke'` mapping reads from
+ * those fields.
+ */
+const wetStampPathState = new WeakMap<ManagedSession, WatercolorStampPathState>()
 
 const isPaintSourceStroke = (managed: ManagedSession): boolean =>
   paintSourceStrokes.has(managed)
@@ -193,11 +204,13 @@ const drawStampsOrSplats = (
   // color. Solid PaintSource still fast-paths through the per-stroke
   // K/S derived from the brush's pigment preset.
   const paintSourceState = wetPaintSourceState.get(managed)
+  const stampPathState = wetStampPathState.get(managed)
   const splats = stampsToWetSplats({
     stamps,
     resolvedParams: state.resolvedParams,
     strokeKS: state.ks,
     ...(paintSourceState ? { paintSourceState } : {}),
+    ...(stampPathState ? { stampPathState } : {}),
   })
   ctx.renderer.depositWetSplat?.(layerId, splats, state.resolvedParams)
 }
@@ -345,6 +358,76 @@ export const beginStrokeOp = (
       'would silently collapse to a single-color stamp — pick a non-watercolor ' +
       'brush or a watercolor layer.')
   }
+  // Phase 2 — watercolor brush texture / custom-tip deposit. Brushes
+  // that carry a coverage-affecting feature (procedural / custom
+  // texture, or a custom-shape mask) require the renderer's wet-
+  // deposit pass to multiply that alpha into deposit mass per pixel
+  // across the footprint. Without that capability, the renderer
+  // would silently fall back to a flat soft-circle and the user
+  // would see a watercolor stroke that doesn't reflect the brush's
+  // declared coverage shape — reject explicitly. The wet-sim path
+  // is only entered when both brush and layer are watercolor and the
+  // tier isn't 'low', so we mirror those conditions here to avoid
+  // false-positive rejections for brushes that wouldn't have hit the
+  // wet pipeline anyway.
+  if (
+    brush.material?.family === 'watercolor' &&
+    layer.kind === 'material_raster' &&
+    layer.materialFamily === 'watercolor' &&
+    ctx.performance.getTier() !== 'low'
+  ) {
+    // Mirror the lock-time tier gating that strips `brush.texture`
+    // when `features.allowTextures` is false (low tier OR degraded
+    // mode at any tier). The stripped texture cannot reach the wet-
+    // deposit shader, so a missing capability is irrelevant for
+    // those strokes — fall through without rejecting. Custom-shape
+    // masks are NOT stripped by tier gating, so they always need the
+    // capability when set.
+    const features = ctx.performance.getFeatures()
+    const tex = brush.texture?.kind
+    const textureWillSurvive = (tex !== undefined && tex !== 'none') && features.allowTextures
+    const hasCustomShape = brush.shape.kind === 'custom'
+    const hasTextureCoverage = textureWillSurvive || hasCustomShape
+    const caps = ctx.renderer.getCapabilities?.() ?? {}
+    if (hasTextureCoverage) {
+      if (!caps.supportsTexturedWetSplatDeposit) {
+        return err('unsupported_feature',
+          'this renderer does not advertise textured wet-splat deposit ' +
+          '(supportsTexturedWetSplatDeposit). The watercolor stroke uses ' +
+          (hasCustomShape
+            ? "a custom-tip shape mask"
+            : `brush texture '${tex}'`) +
+          ' which the wet pipeline cannot honor without per-pixel coverage ' +
+          'modulation in the deposit shader. Drop the texture / custom ' +
+          'tip, switch to a non-watercolor brush, or use a renderer that ' +
+          'supports textured wet deposit.')
+      }
+    }
+    // Phase 2B — per-pixel PaintSource pigment across a stamp
+    // footprint. `paintSamplingSpace: 'stamp'` with non-solid
+    // PaintSource only makes sense if the renderer can sample the
+    // PaintSource per fragment; otherwise the stamp-local sample
+    // collapses to a constant K (the wet-deposit shader's per-stamp
+    // K from `kmColor`), which is the silent fallback the spec
+    // explicitly forbids. Solid PaintSource is spatially constant —
+    // sampling space is moot — so it always accepts.
+    const requestedSpace = invocation.paintSamplingSpace ?? 'document'
+    const paintIsNonSolid = invocation.paint && invocation.paint.kind !== 'solid'
+    if (requestedSpace === 'stamp' && paintIsNonSolid) {
+      if (!caps.supportsPerPixelWetPaintSourceDeposit) {
+        return err('unsupported_feature',
+          'this renderer does not advertise per-pixel wet PaintSource ' +
+          'deposit (supportsPerPixelWetPaintSourceDeposit). Watercolor ' +
+          "with non-solid PaintSource and paintSamplingSpace 'stamp' " +
+          'requires the wet-deposit shader to sample the PaintSource at ' +
+          'every pixel inside each stamp footprint — otherwise the ' +
+          'sample would collapse to a constant K across the footprint. ' +
+          "Use 'document' or 'stroke' sampling, switch to solid paint, " +
+          'or use a renderer that supports per-pixel wet PaintSource ' +
+          'deposit.')
+      }
+    }
+  }
   const id = strokeId(nextId('stroke'))
   const startedAt = now()
   const locked = lockStrokeConfig({
@@ -374,7 +457,17 @@ export const beginStrokeOp = (
   // PaintSource is the canonical input model, but the engine derives
   // a single stamp color and fast-paths through the GPU shader.
   ctx.renderer.beginActiveStroke(id, locked.value)
-  if (locked.value.resolvedBrushCoverage) {
+  // Only allocate the masked-source CPU coverage cache for strokes
+  // that actually take that path. Watercolor strokes also carry
+  // `resolvedBrushCoverage` after Phase 2 — the renderer reads it at
+  // wet-deposit time — but they must keep going through the wet
+  // pipeline, NOT the masked-source CPU rasterizer. The engine
+  // detects watercolor by brush + layer family so this stays in sync
+  // with `isWetStroke`.
+  const isWatercolorStroke = locked.value.brush.material?.family === 'watercolor'
+    && layer.kind === 'material_raster'
+    && layer.materialFamily === 'watercolor'
+  if (locked.value.resolvedBrushCoverage && !isWatercolorStroke) {
     paintSourceStrokes.set(managed, createStrokeCoverageCacheFromConfig(
       locked.value, snapshot.size,
     ))
@@ -411,13 +504,39 @@ export const beginStrokeOp = (
       // skip allocating state for it.
       const paint = locked.value.resolvedPaint
       if (paint && paintSourceRequiresPerStampSampling(paint)) {
+        const samplingSpace = locked.value.resolvedPaintSamplingSpace ?? 'document'
+        // Phase 2B — emit a per-stamp pigment footprint when the
+        // stroke uses stamp-local sampling AND the renderer
+        // advertises per-pixel wet PaintSource deposit. The engine
+        // already rejected the combination at `beginStrokeOp` for
+        // capability-less renderers, so reaching here means the
+        // renderer can consume per-pixel pigment buffers. We only
+        // turn footprints on for `'stamp'` sampling because per-
+        // stamp K is byte-stable for `'document'` and `'stroke'`
+        // sampling — turning footprints on there too would cost
+        // CPU rasterization and upload bandwidth without changing
+        // visible output.
+        const caps = ctx.renderer.getCapabilities?.() ?? {}
+        const emitFootprint = samplingSpace === 'stamp'
+          && !!caps.supportsPerPixelWetPaintSourceDeposit
         wetPaintSourceState.set(managed, {
           paint,
-          samplingSpace: locked.value.resolvedPaintSamplingSpace ?? 'document',
+          samplingSpace,
           prevPosition: null,
           cumulativeDistance: 0,
+          ...(emitFootprint ? { emitFootprint: true } : {}),
         })
       }
+      // Per-stroke stamp-path state for brush-texture UV mapping.
+      // Allocated for every wet stroke — the renderer's wet-deposit
+      // shader reads `cumulativeStrokeDistance` and `tangent` off
+      // every WetSplatCommand to drive `'per-stroke'` mapping, so the
+      // engine has to thread continuity across `appendInput` batches
+      // even for solid paint.
+      wetStampPathState.set(managed, {
+        prevPosition: null,
+        cumulativeDistance: 0,
+      })
     }
   }
   const out = managed.generator.process([validatedBegin.value.sample])
@@ -623,6 +742,7 @@ export const finalizeStrokeOp = (
     ctx.renderer.endWetLayer?.(layerId)
     wetStrokes.delete(managed)
     wetPaintSourceState.delete(managed)
+    wetStampPathState.delete(managed)
   } else if (dirty?.hasAny()) {
     const bounds = dirty.bounds()!
     const tiles = tilesForRect(bounds, snapshot.size)
@@ -699,6 +819,7 @@ export const cancelStrokeOp = (ctx: StrokeOpsContext, id: StrokeId): EngineResul
     ctx.renderer.endWetLayer?.(managed.session.config.targetLayerId)
     wetStrokes.delete(managed)
     wetPaintSourceState.delete(managed)
+    wetStampPathState.delete(managed)
   }
   ctx.sessions.setPhase(id, 'cancelled')
   ctx.modules.dispatch('onStrokeCancel', managed.session, ctx.buildModuleContext())

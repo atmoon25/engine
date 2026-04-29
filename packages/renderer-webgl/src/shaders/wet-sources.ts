@@ -25,12 +25,30 @@ in float a_size;
 in float a_rotation;
 in float a_aspect;
 in vec4 a_km;      // (Kr, Kg, Kb, concentration) pre-multiplied per stamp
+// Brush-texture UV inputs: cumulative path distance at this stamp
+// (document pixels) and the unit tangent. Both feed the per-stroke /
+// per-stamp brush-coverage UV math in the fragment shader so 'per-stroke'
+// mapping flows continuously along the path even across appendInput
+// batches. (1,0) tangent fallback mirrors the engine's behaviour for
+// the very first stamp of a stroke.
+in float a_strokeDistance;
+in vec2 a_tangent;
+// Phase 2B — per-instance index into the pigment-footprint atlas.
+// Each splat occupies one row of the atlas; the fragment shader
+// samples (localUv.x, (splatIdx + localUv.y) / batchCount).
+in float a_pigmentSplatIdx;
 
 uniform vec2 u_documentSize;
 
 out vec2 v_uv;
 out vec2 v_docPos;
 out vec4 v_km;
+flat out vec2 v_stampCenter;
+flat out float v_stampRadius;
+flat out float v_stampSize;
+flat out float v_strokeDistance;
+flat out vec2 v_tangent;
+flat out float v_pigmentSplatIdx;
 
 void main() {
   float radius = a_size * 0.5;
@@ -46,6 +64,12 @@ void main() {
   v_uv = a_corner;
   v_docPos = doc;
   v_km = a_km;
+  v_stampCenter = a_position;
+  v_stampRadius = radius;
+  v_stampSize = a_size;
+  v_strokeDistance = a_strokeDistance;
+  v_tangent = a_tangent;
+  v_pigmentSplatIdx = a_pigmentSplatIdx;
 }
 `
 
@@ -60,6 +84,12 @@ precision highp float;
 in vec2 v_uv;
 in vec2 v_docPos;
 in vec4 v_km;
+flat in vec2 v_stampCenter;
+flat in float v_stampRadius;
+flat in float v_stampSize;
+flat in float v_strokeDistance;
+flat in vec2 v_tangent;
+flat in float v_pigmentSplatIdx;
 
 uniform float u_hardness;
 uniform vec2 u_documentSize;
@@ -87,8 +117,47 @@ uniform float u_pigmentStaining; // 0..1 — resistance to being picked up (high
 // flipped Y to match v_docPos, just like u_previousPigment / u_substrate.
 uniform sampler2D u_mask;
 uniform int u_useMask;
+// Phase 2 — brush coverage shape / texture. Kept in sync with the
+// classic stamp shader so a brush feels the same on a watercolor
+// layer as on a paint_raster layer.
+//   u_brushShapeKind: 0 analytic (soft-circle / circle / rectangle /
+//     ring — falloff is the existing distance-based path), 1 custom
+//     RGBA tip (sample u_brushShapeAsset's alpha as the silhouette).
+//   u_brushTextureKind: 0 none, 1 grain, 2 paper-grain, 3 chalk,
+//     4 crayon, 5 weave, 6 canvas, 7 dots, 8 speckle, 9 sponge,
+//     10 hatch, 11 crosshatch, 12 custom (sample u_brushTextureAsset).
+//   u_brushTextureMapping: 0 per-stamp, 1 per-stroke, 2 document.
+uniform int u_brushShapeKind;
+uniform int u_brushShapeAssetReady;
+uniform sampler2D u_brushShapeAsset;
+uniform int u_brushTextureKind;
+uniform int u_brushTextureMapping;
+uniform float u_brushTextureScale;
+uniform float u_brushTextureRotation;
+uniform float u_brushTextureOpacity;
+uniform int u_brushTextureAssetReady;
+uniform vec2 u_brushTextureAssetSize; // (width, height) of the registered asset, in pixels
+uniform sampler2D u_brushTextureAsset;
+// Phase 2B per-pixel pigment atlas. Each splat occupies one row of
+// the atlas (height = batchCount × tileSize, width = tileSize). The
+// shader samples the atlas at (localUv.x, (splatIdx + localUv.y) /
+// batchCount) to look up the resolved PaintSource sample at this
+// fragment, then back-solves K via single-constant K-M before
+// re-multiplying by mass. When u_pigmentAtlasReady is 0 the shader
+// falls back to per-stamp K from v_km (the Phase 2 path).
+uniform sampler2D u_pigmentAtlas;
+uniform int u_pigmentAtlasReady;
+uniform float u_pigmentAtlasBatchCount;
+uniform float u_pigmentAtlasTileSize;
 
 ${PAPER_PITCH_SOURCE}
+
+// Doc-space pitch for procedural brush textures under document /
+// per-stroke mapping at scale=1. Matches the CPU path's
+// PROCEDURAL_TEXTURE_NATURAL_PERIOD (64 doc pixels) so a procedural
+// texture authored in the engine renders at the same scale on the
+// wet pipeline as on the masked-source CPU path.
+const float BRUSH_PROC_PITCH_PX = 64.0;
 
 out vec4 fragColor;
 
@@ -98,6 +167,232 @@ float srgbToLinearChan(float c) {
 
 vec3 linRgb3(vec3 c) {
   return vec3(srgbToLinearChan(c.r), srgbToLinearChan(c.g), srgbToLinearChan(c.b));
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 — brush coverage helpers (procedural textures + custom assets).
+// Mirrors the engine-side CPU rasterizer in
+// packages/core/src/engine/operations/brush-coverage-assets.ts so the
+// visible deposit on a watercolor layer matches what a brush would
+// produce on a paint_raster layer (preview / final / wet coherence).
+// Coverage-only contract: every helper returns a [0, 1] alpha
+// multiplier; none of them touch RGB.
+// ---------------------------------------------------------------------------
+
+float bc_clamp01(float v) { return clamp(v, 0.0, 1.0); }
+
+// Branch-free integer hash. Mirrors hash2i in the CPU rasterizer.
+float bc_hash01(vec2 ip) {
+  // Keep arithmetic in 32-bit float-equivalent range; the CPU path
+  // returns the top 24 bits of a 32-bit hash, so we mimic that with
+  // a fract on a high-frequency dot product. Order-dependent so
+  // swapping x and y gives a different hash.
+  vec2 p = floor(ip);
+  vec3 p3 = fract(vec3(p.x, p.y, p.x) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float bc_smoothstep(float e0, float e1, float x) {
+  return smoothstep(e0, e1, x);
+}
+
+float bc_fade5(float t) {
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+// 2D value noise — bilinear blend of four hash corners with a
+// quintic fade. Output in [0, 1].
+float bc_valueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = vec2(bc_fade5(p.x - i.x), bc_fade5(p.y - i.y));
+  float a = bc_hash01(i + vec2(0.0, 0.0));
+  float b = bc_hash01(i + vec2(1.0, 0.0));
+  float c = bc_hash01(i + vec2(0.0, 1.0));
+  float d = bc_hash01(i + vec2(1.0, 1.0));
+  float ab = mix(a, b, f.x);
+  float cd = mix(c, d, f.x);
+  return mix(ab, cd, f.y);
+}
+
+// 2-octave fractal value noise. Two octaves keep the per-pixel cost
+// low while breaking up the lattice.
+float bc_fbm2(vec2 p) {
+  float a = bc_valueNoise(p);
+  float b = bc_valueNoise(vec2(p.x * 2.07 + 11.3, p.y * 2.07 - 7.1));
+  return a * 0.6 + b * 0.4;
+}
+
+vec2 bc_wrap01(vec2 v) {
+  return fract(v);
+}
+
+// Compute the brush-texture UV at this fragment per
+// u_brushTextureMapping. Mirrors the CPU path's mapping math:
+//   document  — UV in raw document pixels divided by the texture's
+//               natural period × scale.
+//   per-stroke — UV in stroke-local coordinates, with U =
+//               cumulativeStrokeDistance + projection onto tangent,
+//               V = perpendicular component.
+//   per-stamp — UV in stamp-local coordinates, one full revolution
+//               per stamp footprint.
+// Returns the UV before texture rotation (rotation applied by caller).
+vec2 bc_textureUv(float naturalPeriodPx) {
+  float scale = max(u_brushTextureScale, 0.0001);
+  if (u_brushTextureMapping == 2) {
+    // document
+    float period = max(scale * naturalPeriodPx, 1e-4);
+    return v_docPos / period;
+  } else if (u_brushTextureMapping == 1) {
+    // per-stroke
+    float period = max(scale * naturalPeriodPx, 1e-4);
+    vec2 d = v_docPos - v_stampCenter;
+    float along = v_strokeDistance + (d.x * v_tangent.x + d.y * v_tangent.y);
+    float perp = -d.x * v_tangent.y + d.y * v_tangent.x;
+    return vec2(along / period, perp / period);
+  }
+  // per-stamp — stamp-local lx, ly with a 0.5 shift so [0, 1] spans
+  // the footprint without wrapping mid-dab. Stamp size doubles as the
+  // natural period for this mapping (matches the CPU path).
+  float period = max(scale * max(v_stampSize, 1.0), 1e-4);
+  // Inverse-rotate (v_docPos - center) into the stamp's local frame.
+  // The vertex shader gives v_uv in [-1, 1] aligned to the stamp's
+  // local axes already, so map via that to stay frame-consistent.
+  vec2 lx = v_uv * v_stampRadius;
+  return vec2(lx.x / period + 0.5, lx.y / period + 0.5);
+}
+
+float bc_proceduralAlpha(int kind, vec2 uv) {
+  // grain
+  if (kind == 1) {
+    float n = bc_fbm2(uv * 4.0);
+    return bc_clamp01(0.45 + 0.55 * pow(n, 1.3));
+  }
+  // paper-grain
+  if (kind == 2) {
+    float n = bc_fbm2(uv * 7.0);
+    return bc_clamp01(0.7 + 0.3 * (n - 0.5) * 2.0);
+  }
+  // chalk
+  if (kind == 3) {
+    float slow = bc_fbm2(uv * 2.0);
+    float fast = bc_valueNoise(uv * 9.0);
+    float mass = slow * 0.7 + fast * 0.3;
+    return bc_smoothstep(0.28, 0.55, mass);
+  }
+  // crayon
+  if (kind == 4) {
+    float streaks = 0.5 + 0.5 * cos(uv.x * 3.14159265 * 6.0);
+    float grain = bc_valueNoise(vec2(uv.x * 3.0, uv.y * 18.0));
+    return bc_clamp01(0.3 + 0.7 * streaks * (0.65 + 0.35 * grain));
+  }
+  // weave
+  if (kind == 5) {
+    const float TWO_PI = 6.2831853;
+    float thx = pow(0.5 + 0.5 * cos(uv.x * TWO_PI), 1.4);
+    float thy = pow(0.5 + 0.5 * cos(uv.y * TWO_PI), 1.4);
+    float ix = floor(uv.x);
+    float iy = floor(uv.y);
+    bool horizontalOnTop = mod(ix + iy, 2.0) < 0.5;
+    float top = horizontalOnTop ? thx : thy;
+    float bottom = horizontalOnTop ? thy : thx;
+    float woven = top * 0.95 + bottom * 0.55 * (1.0 - top * 0.6);
+    return bc_clamp01(woven);
+  }
+  // canvas
+  if (kind == 6) {
+    const float TWO_PI = 6.2831853;
+    float tx = 0.5 + 0.5 * cos(uv.x * TWO_PI * 2.0);
+    float ty = 0.5 + 0.5 * cos(uv.y * TWO_PI * 2.0);
+    float diag = 0.5 + 0.5 * cos((uv.x + uv.y) * TWO_PI * 2.0);
+    float tooth = (tx + ty) * 0.45 + diag * 0.1;
+    return bc_clamp01(0.55 + 0.45 * tooth);
+  }
+  // dots
+  if (kind == 7) {
+    vec2 w = bc_wrap01(uv) - 0.5;
+    float r = length(w);
+    return 1.0 - bc_smoothstep(0.30, 0.45, r);
+  }
+  // speckle
+  if (kind == 8) {
+    float cells = 24.0;
+    vec2 ic = floor(uv * cells);
+    float h = bc_hash01(ic);
+    if (h > 0.3) return 1.0;
+    return bc_smoothstep(0.0, 0.3, h) * 0.6;
+  }
+  // sponge
+  if (kind == 9) {
+    float n = bc_valueNoise(uv * 1.6);
+    return bc_smoothstep(0.30, 0.75, n);
+  }
+  // hatch
+  if (kind == 10) {
+    float phase = uv.x + uv.y * 0.6;
+    float f = phase - floor(phase);
+    float dist = abs(f - 0.5);
+    float line = bc_smoothstep(0.20, 0.42, dist);
+    return bc_clamp01(0.25 + 0.75 * line);
+  }
+  // crosshatch
+  if (kind == 11) {
+    float aPhase = uv.x + uv.y * 0.6;
+    float bPhase = uv.x - uv.y * 0.6;
+    float fa = aPhase - floor(aPhase);
+    float fb = bPhase - floor(bPhase);
+    float da = abs(fa - 0.5);
+    float db = abs(fb - 0.5);
+    float lineA = bc_smoothstep(0.20, 0.42, da);
+    float lineB = bc_smoothstep(0.20, 0.42, db);
+    return bc_clamp01(0.18 + 0.82 * lineA * lineB);
+  }
+  // unknown / passthrough
+  return 1.0;
+}
+
+float bc_brushCoverage() {
+  float alpha = 1.0;
+  // Custom-tip silhouette. v_uv is (-1, 1) corner-aligned, mapped to
+  // [0, 1] for the asset alpha sample. Outside the unit ellipse we
+  // already discarded above so [0, 1] is safe.
+  if (u_brushShapeKind == 1 && u_brushShapeAssetReady == 1) {
+    vec2 uv = v_uv * 0.5 + 0.5;
+    alpha *= texture(u_brushShapeAsset, uv).a;
+  }
+  // Brush texture / grain.
+  if (u_brushTextureKind != 0) {
+    float naturalPeriod = (u_brushTextureKind == 12)
+      ? max(u_brushTextureAssetSize.x, 1.0)
+      : BRUSH_PROC_PITCH_PX;
+    vec2 uv = bc_textureUv(naturalPeriod);
+    if (u_brushTextureRotation != 0.0) {
+      float c = cos(u_brushTextureRotation);
+      float s = sin(u_brushTextureRotation);
+      uv = vec2(uv.x * c + uv.y * s, -uv.x * s + uv.y * c);
+    }
+    float ta;
+    if (u_brushTextureKind == 12) {
+      // Custom RGBA texture: alpha channel only. Sampler uses REPEAT
+      // wrap (set by the renderer when the asset is uploaded) so a
+      // small tile naturally repeats across the footprint without
+      // edge artefacts.
+      ta = (u_brushTextureAssetReady == 1)
+        ? texture(u_brushTextureAsset, fract(uv)).a
+        : 1.0;
+    } else {
+      ta = bc_proceduralAlpha(u_brushTextureKind, uv);
+    }
+    if (u_brushTextureOpacity >= 0.999) {
+      alpha *= ta;
+    } else if (u_brushTextureOpacity > 0.001) {
+      // Lerp toward 1 by (1 - opacity): full-strength = mask alpha,
+      // zero-strength = identity. Mirrors the CPU rasterizer's
+      // texture-opacity blending.
+      alpha *= (1.0 - u_brushTextureOpacity) + u_brushTextureOpacity * ta;
+    }
+  }
+  return bc_clamp01(alpha);
 }
 
 void main() {
@@ -123,6 +418,34 @@ void main() {
   // get the bare K triplet so we can mix it with environmental pickup).
   float stampMass = max(v_km.a, 1e-4);
   vec3 stampK = v_km.rgb / stampMass;
+  // Phase 2B — when the renderer bound a per-pixel pigment atlas,
+  // replace stampK with K derived from the atlas sample at THIS
+  // fragment stamp-local UV. The atlas pixel is sRGB RGBA8 with
+  // alpha = sampled coverage; un-premultiply, linearise, and back-
+  // solve K = (1 - R)^2 / (2R) (single-constant Kubelka-Munk, the
+  // same math the engine-side ksFromReflectance uses). Sampled
+  // alpha folds into the per-stamp mass weight so a partially
+  // transparent PaintSource sample deposits proportionally less.
+  if (u_pigmentAtlasReady == 1) {
+    // Map (-1, 1) corner UV to (0, 1) stamp-local UV. The engine's
+    // CPU rasterizer wrote rows top-down inside the footprint so V
+    // flips to match the texture's y-up upload order.
+    vec2 localUv = vec2(v_uv.x * 0.5 + 0.5, 1.0 - (v_uv.y * 0.5 + 0.5));
+    float idx = v_pigmentSplatIdx;
+    float v = (idx + clamp(localUv.y, 0.0, 1.0)) / max(u_pigmentAtlasBatchCount, 1.0);
+    vec4 sampled = texture(u_pigmentAtlas, vec2(localUv.x, v));
+    float sa = sampled.a;
+    if (sa <= 0.001) discard;
+    vec3 sampledLin = linRgb3(clamp(sampled.rgb, vec3(0.001), vec3(0.999)));
+    vec3 sampledK = (1.0 - sampledLin) * (1.0 - sampledLin) / (2.0 * sampledLin);
+    stampK = sampledK;
+    // Engine-side kmColor.a is the stamp per-coverage alpha
+    // WITHOUT the PaintSource alpha pre-multiplied (Phase 2B
+    // contract); apply per-fragment sampled alpha here so a
+    // partially-transparent footprint pixel deposits proportionally
+    // less mass.
+    stampMass = stampMass * sa;
+  }
 
   // Pickup: sample previous-batch pigmentA at this fragment's doc position.
   // If wet pigment exists there, blend our K toward it scaled by u_pickup,
@@ -176,7 +499,15 @@ void main() {
   // own K through repeated rewet-bake cycles.
   const float MAX_K = 64.0;
   effectiveK = min(effectiveK, vec3(MAX_K));
-  float outMass = stampMass * coverage * paper;
+  // Phase 2 — fold brush coverage shape (custom tip) and brush
+  // texture alpha into deposit mass per-pixel. Coverage-only — the
+  // PaintSource still owns RGB; the brush just decides how much of
+  // that pigment lands at each pixel inside the footprint. The
+  // renderer-side helper mirrors the CPU rasterizer's behaviour so
+  // wet deposit and masked-source coverage stay coherent.
+  float brushCoverage = bc_brushCoverage();
+  if (brushCoverage <= 0.001) discard;
+  float outMass = stampMass * coverage * paper * brushCoverage;
   // Apply the raster constraint last, after everything else has been
   // mixed. A blocked pixel contributes zero (premul-safe, additive-blend
   // safe). The wet sim therefore never sees outside-mask pigment in

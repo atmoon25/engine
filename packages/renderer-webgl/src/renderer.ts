@@ -7,7 +7,7 @@ import type {
 } from '@drawtopia/engine-core'
 import { acquireContext, attachLossHandlers, type ContextLossHandlers } from './gl/context.js'
 import {
-  createMaskTexture2DFromBinary, disposeTexture, type Texture2D,
+  createMaskTexture2DFromBinary, createTexture2D, disposeTexture, type Texture2D,
 } from './gl/texture.js'
 import { GLState } from './gl/state.js'
 import { LayerTextureStore } from './surfaces/layer-textures.js'
@@ -78,6 +78,8 @@ const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilitie
     gpuRenderer?: string;
     maxTextureSize?: number;
     supportsConstrainedWetStrokes?: boolean;
+    supportsTexturedWetSplatDeposit?: boolean;
+    supportsPerPixelWetPaintSourceDeposit?: boolean;
   } = {}
   try {
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE)
@@ -98,6 +100,20 @@ const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilitie
   // have no source to spread across the boundary. The engine is safe
   // to begin a constrained watercolor stroke against this renderer.
   caps.supportsConstrainedWetStrokes = true
+  // Phase 2: the wet-deposit fragment shader honours brush coverage
+  // alpha (custom tip silhouette + procedural / custom RGBA texture)
+  // as a per-pixel mass modulation across the splat footprint, with
+  // the same mapping math the masked-source CPU rasterizer uses.
+  // The engine is safe to begin a textured / custom-tip watercolor
+  // stroke against this renderer.
+  caps.supportsTexturedWetSplatDeposit = true
+  // Phase 2B: the wet-deposit fragment shader can sample a per-stamp
+  // pigment atlas to derive a per-pixel K from the resolved
+  // PaintSource — unlocking `paintSamplingSpace: 'stamp'` for
+  // non-solid watercolor (two-tone / tri-color / rainbow inside one
+  // footprint). The engine is safe to begin a stamp-local pigment
+  // sampling watercolor stroke against this renderer.
+  caps.supportsPerPixelWetPaintSourceDeposit = true
   return caps
 }
 
@@ -132,6 +148,15 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   // Owned by the active stroke — created at beginActiveStroke, freed at
   // discardActiveStroke / compositeActiveStrokeIntoLayer.
   let activeMaskTexture: Texture2D | null = null
+  // Phase 2 / 2B wet-pipeline brush assets, snapshotted at
+  // beginActiveStroke so a host re-register or release mid-stroke
+  // can't change what later splat batches sample. Mirrors the
+  // engine-side AssetRegistry.fulfill swap-in-place semantics that
+  // already keep the masked-source CPU path's bytes stable for the
+  // duration of an in-flight stroke. Cleared at
+  // discardActiveStroke / compositeActiveStrokeIntoLayer.
+  let activeWetBrushTexture: Texture2D | null = null
+  let activeWetBrushShapeAsset: Texture2D | null = null
   let capabilities: RendererCapabilities = {}
 
   const requireGL = (): WebGL2RenderingContext => {
@@ -234,6 +259,12 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         wetEdgeDeposit = null
         layers = null; active = null; scratch = null; brushTextures = null
         wetSim = null
+        // Active-stroke asset snapshots reference textures that just
+        // got invalidated; null them out so the next deposit batch
+        // doesn't try to bind a dangling handle if a stroke was in
+        // flight when the context was lost.
+        activeWetBrushTexture = null
+        activeWetBrushShapeAsset = null
         state = null; gl = null
       })
       loss.onRestored(() => {
@@ -360,6 +391,29 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         disposeTexture(gl, activeMaskTexture)
         activeMaskTexture = null
       }
+      // Snapshot the wet-pipeline brush assets (Phase 2 texture +
+      // custom-tip shape) at stroke start so a host re-register or
+      // release mid-stroke can't change what later splat batches
+      // sample. The `BrushTextureStore.register` path disposes the
+      // old GPU texture before uploading the new bytes; without this
+      // snapshot, a non-trivial re-register mid-stroke would have
+      // earlier and later splats sampling different alpha. Mirrors
+      // the engine-side AssetRegistry.fulfill swap-in-place
+      // semantics that already keep the masked-source CPU path's
+      // bytes stable for the duration of an in-flight stroke.
+      const wetBrushTextureRef = config.brush.material?.family === 'watercolor'
+        ? (config.brush.texture?.assetRef ?? null)
+        : null
+      activeWetBrushTexture = wetBrushTextureRef && brushTextures
+        ? brushTextures.get(wetBrushTextureRef)
+        : null
+      const wetShapeRef = config.brush.material?.family === 'watercolor'
+        && config.brush.shape.kind === 'custom'
+        ? (config.brush.shape.assetRef ?? null)
+        : null
+      activeWetBrushShapeAsset = wetShapeRef && brushTextures
+        ? brushTextures.get(wetShapeRef)
+        : null
       if (!snapshot || !active) return
       active.ensure(snapshot.size)
       active.clear()
@@ -432,6 +486,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       composite.blit(active.getTexture(), strokeOpacity, blendMode, activeMaskTexture)
       activeConfig = null
       activeTextureRef = null
+      activeWetBrushTexture = null
+      activeWetBrushShapeAsset = null
       if (activeMaskTexture && gl) {
         disposeTexture(gl, activeMaskTexture)
         activeMaskTexture = null
@@ -441,6 +497,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       active?.clear()
       activeConfig = null
       activeTextureRef = null
+      activeWetBrushTexture = null
+      activeWetBrushShapeAsset = null
       if (activeMaskTexture && gl) {
         disposeTexture(gl, activeMaskTexture)
         activeMaskTexture = null
@@ -546,6 +604,71 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       const layerEntry = layers?.get(layerId)
       const substrate = params.rewetting > 0.001 && layerEntry ? layerEntry.texture : null
 
+      // Phase 2 brush coverage. Procedural texture kinds need no
+      // asset; custom shape / texture kinds require a registered
+      // asset and the engine resolves both at lock time, so anything
+      // that reaches here has either been validated or fall-through
+      // analytic (built-in shape + 'none' texture).
+      //
+      // Asset handles come from the per-stroke snapshots taken at
+      // beginActiveStroke, NOT from a fresh per-batch lookup against
+      // the BrushTextureStore. The per-stroke snapshot freezes
+      // whichever GPU texture the store held at stroke start so a
+      // host re-register / release mid-stroke cannot change what
+      // later splat batches sample (see
+      // `wet-deposit-asset-snapshot.test.ts`).
+      const brushTex = activeConfig?.brush.texture
+      const brushTextureAsset = activeWetBrushTexture
+      const shapeKind = activeConfig?.brush.shape.kind
+      const shapeAsset = shapeKind === 'custom' ? activeWetBrushShapeAsset : null
+      const brushCoverage = (brushTex && brushTex.kind !== 'none') || shapeKind === 'custom'
+        ? {
+            ...(shapeKind !== undefined ? {
+              shape: { kind: shapeKind, asset: shapeAsset ?? null },
+            } : {}),
+            ...(brushTex && brushTex.kind !== 'none' ? {
+              texture: {
+                kind: brushTex.kind,
+                mapping: brushTex.mapping,
+                scale: brushTex.scale ?? 1,
+                rotation: brushTex.rotation ?? 0,
+                opacity: 1,
+                asset: brushTextureAsset ?? null,
+              },
+            } : {}),
+          }
+        : null
+
+      // Phase 2B — per-pixel pigment atlas. When every splat in the
+      // batch carries a `pigmentFootprint` (the engine emits them
+      // uniformly per stroke, gated on
+      // `supportsPerPixelWetPaintSourceDeposit`), pack them into one
+      // tall RGBA8 atlas and hand it to the deposit program. The
+      // shader samples by (localUv.x, (splatIdx + localUv.y) /
+      // batchCount) to look up each fragment's pigment color.
+      const firstFootprint = splats[0]?.pigmentFootprint
+      let pigmentAtlas: import('./gl/texture.js').Texture2D | null = null
+      let pigmentAtlasTileSize = 0
+      if (firstFootprint) {
+        pigmentAtlasTileSize = firstFootprint.width
+        const tile = pigmentAtlasTileSize
+        const atlasW = tile
+        const atlasH = tile * splats.length
+        const atlasBuf = new Uint8Array(atlasW * atlasH * 4)
+        let writeOk = true
+        for (let i = 0; i < splats.length; i++) {
+          const fp = splats[i]!.pigmentFootprint
+          if (!fp || fp.width !== tile || fp.height !== tile) {
+            writeOk = false
+            break
+          }
+          atlasBuf.set(fp.pixels, i * tile * tile * 4)
+        }
+        if (writeOk) {
+          pigmentAtlas = createTexture2D(gl, atlasW, atlasH, atlasBuf)
+        }
+      }
+
       entry.pigmentAFbo.bind()
       gl.viewport(0, 0, entry.size.width, entry.size.height)
       wetDeposit.draw(splats, {
@@ -567,7 +690,16 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         // zero outside, which keeps diffusion + capillary from
         // spreading across the boundary in subsequent ticks.
         mask: activeMaskTexture,
+        brushCoverage,
+        pigmentAtlas,
+        pigmentAtlasBatchCount: splats.length,
+        pigmentAtlasTileSize,
       })
+      // Atlas textures are single-use per batch — dispose immediately
+      // so we don't accumulate GPU memory across many deposit calls.
+      if (pigmentAtlas) {
+        disposeTexture(gl, pigmentAtlas)
+      }
       // Seed wetMap from the mass DELTA (pigmentA - pigmentB snapshot)
       // so only texels this batch actually painted receive the current
       // brush's wetness / flow. MAX blend still lets overlapping

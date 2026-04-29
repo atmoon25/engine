@@ -260,6 +260,93 @@ const watercolorDetail: BrushDefinition = {
   },
 }
 
+// Phase 2 — textured wet deposit. The same `texture` block the
+// masked-source CPU rasterizer honours now feeds the wet-deposit
+// shader as per-pixel mass modulation, so a "watercolor on toothy
+// paper" preset is just a watercolor brush with a paper-grain
+// texture. The eye sees broken-up, dry-feeling pigment instead of
+// a flat soft-circle deposit, but the K-M pigment math is unchanged
+// — the brush controls coverage, the PaintSource still owns RGB.
+const watercolorGrain: BrushDefinition = {
+  id: 'preset-watercolor-grain',
+  name: 'Grain',
+  family: 'watercolor',
+  description: 'Toothy watercolor — brush texture breaks up the wet deposit (Phase 2).',
+  stamp: { size: 28, opacity: 1 },
+  path: {
+    spacing: { base: 0.14, minDistance: 0.5 },
+    smoothing: { mode: 'ema', amount: 0.45 },
+  },
+  shape: { kind: 'soft-circle', hardness: 0.5, aspectRatio: 0.92 },
+  texture: {
+    kind: 'paper-grain',
+    mapping: 'document',
+    scale: 1.1,
+  },
+  dynamics: {
+    pressure: { sizeInfluence: 0.4, opacityInfluence: 0.5 },
+    jitter: { position: 1.0, size: 0.08, rotation: 0.15 },
+  },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      ...watercolorBaselineParams,
+      // Slightly drier than Round so the broken-coverage effect reads
+      // strongly: less bleed + reduced flow keeps the texture's gaps
+      // visible after the diffusion pass.
+      flow: 0.65,
+      dilution: 0.2,
+      depositRate: 0.85,
+      bleed: 0.4,
+      capillaryRadius: 1.2,
+      paperGrainStrength: 0.4,
+      paperTooth: 0.25,
+    },
+  },
+}
+
+// Phase 2B — per-pixel PaintSource pigment. Stamp-local sampling
+// lets a single dab carry multiple pigment zones (two-tone, tri-
+// color, edge-highlight). The brush definition is otherwise
+// identical to Round; the difference shows up only when the
+// caller passes a non-solid PaintSource with
+// `paintSamplingSpace: 'stamp'`. Slightly higher pigmentLoad and
+// lower bleed so the per-pixel pigment variation reads through the
+// diffusion pass instead of bleeding into a single average colour.
+const watercolorTwoTone: BrushDefinition = {
+  id: 'preset-watercolor-two-tone',
+  name: 'Two-Tone',
+  family: 'watercolor',
+  description: 'Stamp-local pigment sampling — two-tone, tri-color, or rainbow within one dab (Phase 2B).',
+  stamp: { size: 30, opacity: 1 },
+  path: {
+    spacing: { base: 0.18, minDistance: 0.6 },
+    smoothing: { mode: 'ema', amount: 0.45 },
+  },
+  shape: { kind: 'soft-circle', hardness: 0.55, aspectRatio: 0.95 },
+  dynamics: {
+    pressure: { sizeInfluence: 0.4, opacityInfluence: 0.45 },
+    jitter: { position: 0.8, size: 0.05, rotation: 0.1 },
+  },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      ...watercolorBaselineParams,
+      // Tighter spread, higher pigment density so the per-pixel
+      // pigment zones don't smear into a single hue after the
+      // diffusion pass.
+      pigmentLoad: 1.0,
+      pigmentDensity: 1.2,
+      depositRate: 0.85,
+      bleed: 0.3,
+      capillaryRadius: 0.9,
+      backrunStrength: 0.25,
+    },
+  },
+}
+
 const watercolorBloom: BrushDefinition = {
   id: 'preset-watercolor-bloom',
   name: 'Bloom',
@@ -323,7 +410,7 @@ export const brushFamilies: readonly BrushFamily[] = [
     id: 'watercolor',
     label: 'Watercolor',
     description: 'Kubelka–Munk pigment simulation — color mixes the way real paint mixes.',
-    presets: [watercolorRound, watercolorFlat, watercolorWash, watercolorDetail, watercolorBloom],
+    presets: [watercolorRound, watercolorFlat, watercolorWash, watercolorDetail, watercolorGrain, watercolorTwoTone, watercolorBloom],
   },
 ]
 

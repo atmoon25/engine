@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   stampsToWetSplats,
   paintSourceRequiresPerStampSampling,
+  PIGMENT_FOOTPRINT_RESOLUTION,
 } from '../../../src/engine/operations/watercolor-deposit.js'
 import { resolvePaintSource } from '../../../src/engine/operations/paint-source.js'
 import { WATERCOLOR_DEFAULTS } from '../../../src/materials/watercolor-params.js'
@@ -214,5 +215,247 @@ describe('stampsToWetSplats — non-solid PaintSource (per-stamp K)', () => {
       paintSourceState: state,
     })
     expect(state.cumulativeDistance).toBeCloseTo(60, 5)
+  })
+})
+
+describe('stampsToWetSplats — Phase 2 stamp path metadata', () => {
+  it('emits cumulativeStrokeDistance and tangent on every splat', () => {
+    const stamps = [
+      makeStamp(10, 10),
+      makeStamp(30, 10),
+      makeStamp(30, 40),
+    ]
+    const splats = stampsToWetSplats({
+      stamps,
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+    })
+    expect(splats).toHaveLength(3)
+    // First stamp falls back to (1, 0) tangent and zero distance —
+    // there's no previous stamp to derive a tangent from.
+    expect(splats[0]!.cumulativeStrokeDistance).toBeCloseTo(0, 5)
+    expect(splats[0]!.tangent.dx).toBeCloseTo(1, 5)
+    expect(splats[0]!.tangent.dy).toBeCloseTo(0, 5)
+    // Second stamp moved 20px along +x — tangent is (1, 0), distance 20.
+    expect(splats[1]!.cumulativeStrokeDistance).toBeCloseTo(20, 5)
+    expect(splats[1]!.tangent.dx).toBeCloseTo(1, 5)
+    expect(splats[1]!.tangent.dy).toBeCloseTo(0, 5)
+    // Third stamp turned 90° to +y, walked 30px more — tangent (0, 1),
+    // distance 50.
+    expect(splats[2]!.cumulativeStrokeDistance).toBeCloseTo(50, 5)
+    expect(splats[2]!.tangent.dx).toBeCloseTo(0, 5)
+    expect(splats[2]!.tangent.dy).toBeCloseTo(1, 5)
+  })
+
+  it('cumulativeStrokeDistance carries across batches via stampPathState', () => {
+    const state = { prevPosition: null, cumulativeDistance: 0 }
+    const splatsA = stampsToWetSplats({
+      stamps: [makeStamp(0, 0), makeStamp(40, 0)],
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      stampPathState: state,
+    })
+    expect(splatsA[1]!.cumulativeStrokeDistance).toBeCloseTo(40, 5)
+    expect(state.cumulativeDistance).toBeCloseTo(40, 5)
+    // Batch 2 — distance keeps advancing; tangent matches the segment
+    // from the prior batch's last stamp.
+    const splatsB = stampsToWetSplats({
+      stamps: [makeStamp(40, 30)],
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      stampPathState: state,
+    })
+    expect(splatsB[0]!.cumulativeStrokeDistance).toBeCloseTo(70, 5)
+    expect(splatsB[0]!.tangent.dx).toBeCloseTo(0, 5)
+    expect(splatsB[0]!.tangent.dy).toBeCloseTo(1, 5)
+    expect(state.cumulativeDistance).toBeCloseTo(70, 5)
+  })
+
+  it('omits pigmentFootprint when emitFootprint is not requested', () => {
+    const paintInput: PaintSource = {
+      kind: 'linear-gradient',
+      from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+      stops: [
+        { offset: 0, color: { r: 0, g: 0, b: 1, a: 1 } },
+        { offset: 1, color: { r: 1, g: 0, b: 0, a: 1 } },
+      ],
+    }
+    const r = resolvePaintSource(paintInput)
+    if (!r.ok) throw new Error('resolve failed')
+    const splats = stampsToWetSplats({
+      stamps: [makeStamp(50, 50)],
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      paintSourceState: {
+        paint: r.value,
+        samplingSpace: 'document',
+        prevPosition: null,
+        cumulativeDistance: 0,
+      },
+    })
+    expect(splats[0]!.pigmentFootprint).toBeUndefined()
+  })
+
+  it('non-solid PaintSource still emits stamp path metadata for brush-texture mapping', () => {
+    // Phase 2: every wet splat carries cumulativeStrokeDistance and
+    // tangent regardless of paint kind, so the renderer's brush-
+    // texture 'per-stroke' UV math has the data it needs even when
+    // PaintSource sampling is also active.
+    const paintInput: PaintSource = {
+      kind: 'rainbow-gradient',
+      from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+      alpha: 1,
+    }
+    const r = resolvePaintSource(paintInput)
+    if (!r.ok) throw new Error('resolve failed')
+    const stamps = [makeStamp(0, 0), makeStamp(50, 0)]
+    const splats = stampsToWetSplats({
+      stamps,
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      paintSourceState: {
+        paint: r.value,
+        samplingSpace: 'stroke',
+        prevPosition: null,
+        cumulativeDistance: 0,
+      },
+    })
+    expect(splats[0]!.cumulativeStrokeDistance).toBeCloseTo(0, 5)
+    expect(splats[1]!.cumulativeStrokeDistance).toBeCloseTo(50, 5)
+    expect(splats[1]!.tangent.dx).toBeCloseTo(1, 5)
+    expect(splats[1]!.tangent.dy).toBeCloseTo(0, 5)
+  })
+})
+
+describe('stampsToWetSplats — Phase 2B per-pixel pigment footprint', () => {
+  it('emits a pigmentFootprint per splat when emitFootprint is true', () => {
+    const paintInput: PaintSource = {
+      kind: 'linear-gradient',
+      from: { x: 0, y: 0 }, to: { x: 100, y: 0 },
+      stops: [
+        { offset: 0, color: { r: 0, g: 0, b: 1, a: 1 } },
+        { offset: 1, color: { r: 1, g: 0, b: 0, a: 1 } },
+      ],
+    }
+    const r = resolvePaintSource(paintInput)
+    if (!r.ok) throw new Error('resolve failed')
+    const stamps = [makeStamp(50, 50)]
+    const splats = stampsToWetSplats({
+      stamps,
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      paintSourceState: {
+        paint: r.value,
+        samplingSpace: 'stamp',
+        prevPosition: null,
+        cumulativeDistance: 0,
+        emitFootprint: true,
+      },
+    })
+    const fp = splats[0]!.pigmentFootprint
+    expect(fp).toBeDefined()
+    if (!fp) return
+    expect(fp.width).toBe(PIGMENT_FOOTPRINT_RESOLUTION)
+    expect(fp.height).toBe(PIGMENT_FOOTPRINT_RESOLUTION)
+    expect(fp.pixels.length).toBe(PIGMENT_FOOTPRINT_RESOLUTION * PIGMENT_FOOTPRINT_RESOLUTION * 4)
+  })
+
+  it('stamp-local pigment footprint varies left-to-right for a horizontal gradient', () => {
+    // Stamp-local linear gradient mapped from x=-radius (blue) to
+    // x=+radius (red). Sampling at row y=resolution/2:
+    //   - far left  → almost pure blue (high B, low R)
+    //   - far right → almost pure red  (low B, high R)
+    // Confirms the engine correctly evaluates the resolved
+    // PaintSource per pixel inside the footprint.
+    const stampSize = 20
+    const halfSize = stampSize / 2
+    const paintInput: PaintSource = {
+      kind: 'linear-gradient',
+      from: { x: -halfSize, y: 0 }, to: { x: halfSize, y: 0 },
+      stops: [
+        { offset: 0, color: { r: 0, g: 0, b: 1, a: 1 } },
+        { offset: 1, color: { r: 1, g: 0, b: 0, a: 1 } },
+      ],
+    }
+    const r = resolvePaintSource(paintInput)
+    if (!r.ok) throw new Error('resolve failed')
+    const stamp = {
+      position: { x: 100, y: 100 },
+      size: stampSize,
+      opacity: 1,
+      rotation: 0,
+      aspect: 1,
+      texStrokeSeed: 0,
+      color: { r: 0, g: 0, b: 0, a: 1 },
+    }
+    const splats = stampsToWetSplats({
+      stamps: [stamp],
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      paintSourceState: {
+        paint: r.value,
+        samplingSpace: 'stamp',
+        prevPosition: null,
+        cumulativeDistance: 0,
+        emitFootprint: true,
+      },
+    })
+    const fp = splats[0]!.pigmentFootprint
+    expect(fp).toBeDefined()
+    if (!fp) return
+    const w = fp.width
+    const midRow = Math.floor(fp.height / 2)
+    // Sample a near-left and near-right column at the middle row.
+    const leftIdx = (midRow * w + 1) * 4
+    const rightIdx = (midRow * w + (w - 2)) * 4
+    const leftR = fp.pixels[leftIdx]!
+    const leftB = fp.pixels[leftIdx + 2]!
+    const rightR = fp.pixels[rightIdx]!
+    const rightB = fp.pixels[rightIdx + 2]!
+    // Left edge sees the blue stop dominantly; right edge sees red
+    // dominantly. Allow some headroom for the stamp's UV center
+    // shift and PaintSource clamp endpoints.
+    expect(leftB).toBeGreaterThan(leftR + 50)
+    expect(rightR).toBeGreaterThan(rightB + 50)
+  })
+
+  it('document-space sampling produces a stable footprint based on stamp position', () => {
+    // Two stamps placed at distinct doc x positions on a doc-space
+    // gradient blue→red should produce DIFFERENT footprints — the
+    // first stamp sits near blue, the second near red.
+    const paintInput: PaintSource = {
+      kind: 'linear-gradient',
+      from: { x: 0, y: 0 }, to: { x: 200, y: 0 },
+      stops: [
+        { offset: 0, color: { r: 0, g: 0, b: 1, a: 1 } },
+        { offset: 1, color: { r: 1, g: 0, b: 0, a: 1 } },
+      ],
+    }
+    const r = resolvePaintSource(paintInput)
+    if (!r.ok) throw new Error('resolve failed')
+    const stamps = [makeStamp(20, 0), makeStamp(180, 0)]
+    const splats = stampsToWetSplats({
+      stamps,
+      resolvedParams: WATERCOLOR_DEFAULTS,
+      strokeKS: SOLID_KS,
+      paintSourceState: {
+        paint: r.value,
+        samplingSpace: 'document',
+        prevPosition: null,
+        cumulativeDistance: 0,
+        emitFootprint: true,
+      },
+    })
+    const fpA = splats[0]!.pigmentFootprint!
+    const fpB = splats[1]!.pigmentFootprint!
+    // Center pixel of each footprint reflects the doc-space sample
+    // at that stamp's center.
+    const center = Math.floor(fpA.height / 2) * fpA.width + Math.floor(fpA.width / 2)
+    const aR = fpA.pixels[center * 4]!
+    const aB = fpA.pixels[center * 4 + 2]!
+    const bR = fpB.pixels[center * 4]!
+    const bB = fpB.pixels[center * 4 + 2]!
+    expect(aB).toBeGreaterThan(aR)
+    expect(bR).toBeGreaterThan(bB)
   })
 })

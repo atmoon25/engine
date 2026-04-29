@@ -34,6 +34,30 @@ export type MockRendererOptions = {
    * watercolor strokes against a default mock.
    */
   readonly supportsConstrainedWetStrokes?: boolean
+  /**
+   * When true, the mock advertises `supportsTexturedWetSplatDeposit`
+   * via {@link DrawingRenderer.getCapabilities} — needed for engine
+   * tests that exercise watercolor strokes with brush texture or
+   * custom-tip coverage. Without this flag the engine refuses
+   * textured / custom-tip watercolor strokes at `beginStroke` so
+   * the host can't accidentally ship a watercolor brush whose
+   * texture quietly disappears on a renderer that doesn't honour it.
+   * Defaults to false so the existing test that asserts the engine
+   * rejects textured wet deposit against a default mock keeps working.
+   */
+  readonly supportsTexturedWetSplatDeposit?: boolean
+  /**
+   * When true, the mock advertises
+   * `supportsPerPixelWetPaintSourceDeposit` via
+   * {@link DrawingRenderer.getCapabilities} — needed for engine
+   * tests that exercise watercolor + non-solid PaintSource +
+   * `paintSamplingSpace: 'stamp'`. The engine emits a per-stamp
+   * pigment footprint when this is advertised so the wet-deposit
+   * shader can derive per-pixel K. Defaults to false so the
+   * existing rejection test for stamp-local sampling continues to
+   * pass.
+   */
+  readonly supportsPerPixelWetPaintSourceDeposit?: boolean
 }
 
 export type MockWetSplatLog = {
@@ -70,6 +94,12 @@ export class MockRenderer implements DrawingRenderer {
     return {
       ...(this.options.supportsConstrainedWetStrokes !== undefined
         ? { supportsConstrainedWetStrokes: this.options.supportsConstrainedWetStrokes }
+        : {}),
+      ...(this.options.supportsTexturedWetSplatDeposit !== undefined
+        ? { supportsTexturedWetSplatDeposit: this.options.supportsTexturedWetSplatDeposit }
+        : {}),
+      ...(this.options.supportsPerPixelWetPaintSourceDeposit !== undefined
+        ? { supportsPerPixelWetPaintSourceDeposit: this.options.supportsPerPixelWetPaintSourceDeposit }
         : {}),
     }
   }
@@ -215,6 +245,17 @@ export class MockRenderer implements DrawingRenderer {
         pigmentLoad: s.pigmentLoad,
         kmColor: { ...s.kmColor },
         texStrokeSeed: s.texStrokeSeed,
+        cumulativeStrokeDistance: s.cumulativeStrokeDistance,
+        tangent: { ...s.tangent },
+        ...(s.pigmentFootprint ? {
+          pigmentFootprint: {
+            width: s.pigmentFootprint.width,
+            height: s.pigmentFootprint.height,
+            // Defensive copy: tests can introspect bytes without
+            // worrying about the engine reusing buffers across batches.
+            pixels: new Uint8Array(s.pigmentFootprint.pixels),
+          },
+        } : {}),
       })),
       params,
     })

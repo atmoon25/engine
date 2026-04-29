@@ -198,43 +198,76 @@ const validateAndResolvePaintSourceBrushFeatures = (
 }
 
 /**
- * Phase 1 watercolor + PaintSource feature gate. Watercolor consumes
- * PaintSource as the initial pigment deposit (sampled per stamp by
- * the wet-deposit pipeline), so all resolved PaintSource kinds are
- * accepted in principle. The rejected combinations are the ones
- * where Phase 1 cannot honor the user's intent without silently
- * approximating it:
+ * Phase 2 / Phase 2B watercolor + PaintSource feature gate. Watercolor
+ * consumes PaintSource as the initial pigment deposit (sampled per
+ * stamp by the wet-deposit pipeline; per-pixel by the renderer when
+ * Phase 2B is active), so every resolved PaintSource kind is accepted
+ * at lock time. The renderer-capability gate for
+ * `paintSamplingSpace: 'stamp'` lives in `stroke-ops.ts`'s
+ * `beginStrokeOp` because it depends on
+ * `supportsPerPixelWetPaintSourceDeposit`, which isn't visible at
+ * lock time.
  *
- *   - `paintSamplingSpace: 'stamp'` with non-solid PaintSource. The
- *     wet pipeline deposits a single K per stamp footprint; per-pixel
- *     variation across the footprint is gated on Phase 2 (brush
- *     texture deposition affecting watercolor deposit). Stamp-local
- *     sampling would collapse to a constant K per stamp — exactly
- *     the silent fallback the spec forbids.
+ * Solid PaintSource accepts every sampling space — solid color is
+ * spatially constant, so sampling space doesn't change the result.
  *
- * Solid PaintSource accepts every sampling space (solid color is
- * spatially constant — sampling space doesn't change the result).
- *
- * Other feature gates (renderer wet-mask support for constrained
- * strokes; wet-sim module / GPU support for the layer at all) live
- * in `stroke-ops.ts`'s `beginStrokeOp` rather than here, because
- * they depend on runtime capabilities not visible at lock time.
+ * Lock time still validates structural constraints — invalid
+ * sampling-space strings reject earlier in `validatePaintSamplingSpace`.
  */
 const validateWatercolorPaintSourceFeatures = (
   paint: ResolvedPaintSource,
   samplingSpace: PaintSourceStrokeSamplingSpace,
 ): EngineResult<undefined> => {
-  if (paint.kind === 'solid') return ok(undefined)
-  if (samplingSpace === 'stamp') {
-    return err('unsupported_feature',
-      "watercolor with non-solid PaintSource does not yet support " +
-      "paintSamplingSpace 'stamp' — each wet splat deposits a single K per " +
-      "stamp footprint, so stamp-local sampling would collapse to a " +
-      "constant K (silent fallback). Use 'document' or 'stroke' instead; " +
-      'Phase 2 will add per-stamp footprint variation via brush texture ' +
-      'deposition.')
-  }
+  void paint; void samplingSpace
   return ok(undefined)
+}
+
+/**
+ * Phase 2 watercolor brush-coverage feature gate.
+ *
+ * Watercolor brushes used to bypass {@link resolveBrushCoverage}
+ * entirely — the wet pipeline rendered every splat as a flat soft-
+ * circle regardless of `brush.texture` / `brush.shape.kind`. Phase 2
+ * lets brush texture / custom-tip modulate deposit mass per pixel
+ * across the footprint, so we now resolve the same bundle
+ * `resolveBrushCoverage` produces for masked-source strokes and
+ * stash it on the locked config for the renderer to consume.
+ *
+ * The resolver is the source of truth for what the engine can honor:
+ *
+ *   - Built-in analytic shapes (`circle`, `soft-circle`, `ring`,
+ *     `rectangle`) resolve to `shapeAlpha: null` — the renderer's
+ *     existing hardness falloff still owns silhouette.
+ *   - `shape.kind === 'custom'` requires a registered RGBA asset.
+ *     Missing or non-CPU-decodable assets reject with
+ *     `unsupported_feature`.
+ *   - `texture.kind !== 'none'` is honored. Procedural kinds
+ *     (`grain`, `chalk`, `weave`, ...) sample via the renderer's
+ *     deposit shader; `'custom'` requires a registered asset.
+ *   - `texture.mapping === 'rolling'` rejects (same icebox as the
+ *     masked-source path — the renderer's rolling sampler is
+ *     bound to classic stamps and would diverge from the wet
+ *     deposit's UV space).
+ *
+ * Strokes with no coverage features (built-in shape, no texture)
+ * resolve to the empty bundle and the renderer's wet-deposit pass
+ * stays on its existing fast path. Strokes with coverage features
+ * land here at lock time and get the same byte-stable, copy-owned
+ * bundle PaintSource strokes already see — host re-register of an
+ * asset mid-stroke will not retarget in-flight pigment.
+ */
+const validateAndResolveWatercolorBrushFeatures = (
+  brush: BrushDefinition,
+  registry: AssetRegistry | undefined,
+): EngineResult<ResolvedBrushCoverage> => {
+  return resolveBrushCoverage(brush, registry)
+}
+
+const watercolorBrushNeedsCoverageBundle = (brush: BrushDefinition): boolean => {
+  if (brush.shape.kind === 'custom') return true
+  const tex = brush.texture?.kind
+  if (tex && tex !== 'none') return true
+  return false
 }
 
 const validatePaintSamplingSpace = (
@@ -322,12 +355,24 @@ export const lockStrokeConfig = (input: LockStrokeConfigInput): EngineResult<Loc
     if (!featureCheck.ok) return featureCheck
     resolvedBrushCoverage = featureCheck.value
   } else if (isWatercolor && resolvedPaint !== undefined && resolvedSamplingSpace !== undefined) {
-    // Phase 1 watercolor + PaintSource feature gate. Validates the
+    // Phase 2 watercolor + PaintSource feature gate. Validates the
     // sampling space against what the wet pipeline can honor without
     // silently downgrading. Solid paint accepts every sampling space
     // (the result is identical).
     const wcCheck = validateWatercolorPaintSourceFeatures(resolvedPaint, resolvedSamplingSpace)
     if (!wcCheck.ok) return wcCheck
+    // Phase 2 watercolor brush coverage. Brush texture / custom-tip
+    // is now honored as deposit-mass modulation by the wet-deposit
+    // shader. Resolve it once at lock time (copy-owned bundle, like
+    // the masked-source path) so a host re-register of the asset
+    // mid-stroke can't retarget in-flight pigment. The resolver
+    // rejects `texture.mapping === 'rolling'` and missing custom
+    // assets with `unsupported_feature`.
+    if (watercolorBrushNeedsCoverageBundle(tiered)) {
+      const wcCoverage = validateAndResolveWatercolorBrushFeatures(tiered, input.assetRegistry)
+      if (!wcCoverage.ok) return wcCoverage
+      resolvedBrushCoverage = wcCoverage.value
+    }
   }
 
   return ok({
