@@ -160,14 +160,19 @@ Future-compatible (not implemented today; do not depend on them):
 * additional blend modes (multiply, screen, …)
 * explicit `destination-out` exposed as a generic composite mode
 * material simulation hooks (acrylic / oil / smudge)
-* watercolor PaintSource integration (Phase 1 shipped: every resolved
-  PaintSource kind — solid, linear / radial / rainbow gradient,
-  procedural / image pattern — is consumed as the initial pigment
-  deposit by the wet pipeline; per-stamp K is back-solved from the
-  sampled color via single-constant K-M when the paint is non-solid.
-  Phase 2 will let brush textures modulate that deposit at sub-stamp
-  resolution; Phase 3 adds paper / document texture absorbency. See
-  *Watercolor as a Material* below.)
+* watercolor PaintSource integration (Phase 1 + Phase 2 + Phase 2B
+  shipped: every resolved PaintSource kind — solid, linear / radial /
+  rainbow gradient, procedural / image pattern — is consumed as the
+  initial pigment deposit by the wet pipeline; per-stamp K is
+  back-solved from the sampled color via single-constant K-M when the
+  paint is non-solid. Phase 2 lets brush textures / custom-tip
+  modulate deposit mass per pixel across the splat footprint, gated
+  on `supportsTexturedWetSplatDeposit`. Phase 2B unlocks
+  `paintSamplingSpace: 'stamp'` for non-solid PaintSource via a
+  per-stamp pigment footprint sampled per fragment in the wet-deposit
+  shader, gated on `supportsPerPixelWetPaintSourceDeposit`. Phase 3
+  will add paper / document texture absorbency. See *Watercolor as a
+  Material* below.)
 
 ### Preview
 
@@ -819,11 +824,14 @@ These are new behaviors at the **Composite** stage:
 
 * additional blend modes (multiply, screen, …)
 * explicit `destination-out` exposed as a generic composite mode
-* watercolor pipeline polish — Phase 2 (brush texture modulates the
-  watercolor deposit at sub-stamp resolution) and Phase 3 (paper /
-  document texture influences absorbency and spread). Phase 1
-  (PaintSource as initial pigment deposit) shipped — see
-  *Watercolor as a Material* in this doc.
+* watercolor pipeline polish — Phase 1 (PaintSource as initial pigment
+  deposit), Phase 2 (brush texture modulates the watercolor deposit
+  at sub-stamp resolution), and Phase 2B (`paintSamplingSpace: 'stamp'`
+  with per-stamp pigment footprints sampled per fragment) have all
+  shipped. Phase 3 (paper / document texture influences absorbency and
+  spread) and Phase 4 (bleed / edge bloom / granulation / drying
+  refinements) are future work. See *Watercolor as a Material* in
+  this doc.
 * acrylic / oil / smudge material simulation
 
 ### Performance optimizations

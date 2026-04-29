@@ -228,14 +228,15 @@ flood the whole page. The harness guards against this in two layers:
   any given mode.
 * Wet / watercolor strokes are deliberately out of scope of this
   PaintSource QA harness, which targets the masked-source CPU
-  coverage path. The watercolor + PaintSource Phase 1 + Phase 2
-  contract (per-stamp K from sampled color, brush texture / custom-
-  tip modulating wet deposit mass, sampling-space and capability
-  rejections, brush+layer mismatch rejection) is covered by
+  coverage path. The watercolor + PaintSource Phase 1 + Phase 2 +
+  Phase 2B contract (per-stamp K from sampled color, brush texture /
+  custom-tip modulating wet deposit mass, per-pixel pigment K from
+  per-stamp footprints, sampling-space and capability rejections,
+  brush+layer mismatch rejection) is covered by
   `packages/core/test/integration/watercolor-paint-source.test.ts`
   and the unit tests in
   `packages/core/test/engine/operations/watercolor-deposit.test.ts`.
-  Phase 2 specifically asserts:
+  Phase 2 / Phase 2B specifically assert:
 
     - `watercolor-textured-solid-grain` — solid PaintSource through a
       procedural grain texture is accepted when the renderer

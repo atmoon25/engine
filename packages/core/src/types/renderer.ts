@@ -59,8 +59,9 @@ export type RendererCapabilities = {
    * modulation, not pigment color. PaintSource still owns RGB; the
    * brush texture / custom tip just decides how much of that pigment
    * lands at each pixel inside the footprint. Per-pixel PaintSource
-   * sampling across the footprint (Phase 2B / Phase 3) is gated on
-   * a separate capability and is not implied by this flag.
+   * sampling across the footprint is Phase 2B and is gated on a
+   * separate capability ({@link supportsPerPixelWetPaintSourceDeposit}),
+   * not implied by this flag.
    */
   readonly supportsTexturedWetSplatDeposit?: boolean
   /**

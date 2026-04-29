@@ -11,14 +11,14 @@
  *
  * PaintSource is the canonical input — solid color is just
  * `{ kind: 'solid', color }`, but gradients / rainbow / patterns are
- * also accepted. This module samples the resolved PaintSource at each
- * stamp's deposit position and derives a per-stamp Kubelka–Munk K
- * triplet from the sampled color via single-constant K-M
- * back-solving (see `materials/kubelka-munk.ts`). The K is fed into
- * `kmColor` so the renderer's deposit shader (which assumes S=1 and
- * pre-divided K) sees the same effective absorption it would for a
- * 'custom-rgb' pigment preset — except that the absorption now varies
- * per stamp.
+ * also accepted. For non-solid PaintSource this module samples the
+ * resolved PaintSource at each stamp's deposit position and derives a
+ * per-stamp Kubelka–Munk K triplet from the sampled color via single-
+ * constant K-M back-solving (see `materials/kubelka-munk.ts`). The K
+ * is fed into `kmColor` so the renderer's deposit shader (which
+ * assumes S=1 and pre-divided K) sees the same effective absorption
+ * it would for a 'custom-rgb' pigment preset — except that the
+ * absorption now varies per stamp.
  *
  * Solid PaintSource preserves the existing behaviour: the brush's
  * pigment preset (`pigmentKS: 'ultramarine'` etc.) supplies the K/S
@@ -37,30 +37,45 @@
  *    `'per-stamp'` mapping). Brush texture / custom tip affects
  *    deposit mass only — never RGB. PaintSource is still the
  *    canonical color model.
- *  - To honor `'per-stroke'` mapping, every wet splat now carries
- *    its `cumulativeStrokeDistance` and unit tangent — the same
- *    metadata the masked-source CPU rasterizer records — so the
- *    renderer's UV math matches the masked-source path's. The
- *    cumulative distance updates here whether or not the stroke is
- *    sampling PaintSource, so brush-texture mapping is consistent
- *    even for solid paint.
+ *  - To honor `'per-stroke'` mapping, every wet splat carries its
+ *    `cumulativeStrokeDistance` and unit tangent — the same metadata
+ *    the masked-source CPU rasterizer records — so the renderer's UV
+ *    math matches the masked-source path's. The cumulative distance
+ *    updates whether or not the stroke is sampling PaintSource, so
+ *    brush-texture mapping is consistent even for solid paint.
+ *  - `texture.mapping === 'rolling'` still rejects at lock time, same
+ *    as the masked-source PaintSource path.
  *
- * Phase 2 limitations (documented in `docs/paint-application-pipeline.md`
- * and `docs/paint-source-strokes.md`):
+ * Phase 2B — per-pixel PaintSource pigment across a stamp footprint:
  *
- *  - PaintSource sampling is still per-stamp (one K per footprint).
- *    Per-pixel pigment K across the footprint is Phase 2B / Phase 3.
- *  - `paintSamplingSpace: 'stamp'` is therefore still rejected at
- *    lock time for watercolor + non-solid PaintSource — accepting it
- *    would silently collapse to a constant K. The error message has
- *    been updated to call out that brush-texture deposition is
- *    supported even though stamp-local pigment sampling isn't.
- *  - `texture.mapping === 'rolling'` rejects at lock time, same as
- *    the masked-source PaintSource path.
- *  - Paper / document texture absorbency is Phase 3.
- *  - Constraint clipping happens at the renderer's deposit shader
- *    (it multiplies the mask into deposit mass). Diffusion behaviour
- *    after deposit is unchanged.
+ *  - When the resolved PaintSource is non-solid AND the stroke uses
+ *    `paintSamplingSpace: 'stamp'` AND the renderer advertises
+ *    `RendererCapabilities.supportsPerPixelWetPaintSourceDeposit`,
+ *    the engine pre-rasterizes a `PIGMENT_FOOTPRINT_RESOLUTION ×
+ *    PIGMENT_FOOTPRINT_RESOLUTION` RGBA8 buffer per stamp carrying
+ *    the resolved PaintSource sampled at every pixel of the
+ *    footprint, in stamp-local UV. The renderer atlases those
+ *    buffers and the wet-deposit shader samples per fragment to
+ *    derive a per-pixel K via single-constant K-M back-solving —
+ *    unlocking two-tone / tri-color / rainbow pigment within one
+ *    stamp footprint. Per-fragment sampled alpha multiplies per-
+ *    stamp mass.
+ *  - The `'stamp'` capability gate lives at `beginStrokeOp` time in
+ *    `stroke-ops.ts` because it depends on a runtime renderer flag.
+ *    Without the capability, watercolor + non-solid +
+ *    `paintSamplingSpace: 'stamp'` rejects with `unsupported_feature`.
+ *  - `'document'` and `'stroke'` sampling stay per-stamp K — per-
+ *    fragment sampling there only repeats work without changing
+ *    visible output, so the engine doesn't pay the CPU rasterization
+ *    cost.
+ *  - Solid PaintSource never gets a footprint regardless of sampling
+ *    space; its per-stamp K is spatially constant and the existing
+ *    fast path through `kmColor` is byte-stable and cheaper.
+ *
+ * Constraint clipping still happens at the renderer's deposit shader
+ * (it multiplies the mask into deposit mass). Diffusion behaviour
+ * after deposit is unchanged. Paper / document texture absorbency
+ * remains Phase 3.
  */
 
 import type { ColorRGBA } from '../../types/primitives.js'
@@ -213,10 +228,22 @@ const toByte = (v: number): number => {
  * stamp's pre-rotation, pre-aspect bounding square).
  *
  * The footprint covers `[-stampRadius, +stampRadius]` × `[-stampRadius,
- * +stampRadius]` in stamp-local coordinates: its UV `(u, v) ∈ [0, 1]²`
- * maps to local `(lx, ly) = ((u - 0.5) × stampSize, (v - 0.5) × stampSize)`,
- * matching the wet-deposit fragment shader's `v_uv * 0.5 + 0.5` mapping
- * after rotation/aspect have been undone in the vertex shader.
+ * +stampRadius]` in **centered** stamp-local coordinates — `(0, 0)`
+ * is the stamp center, the left edge is `-radius`, the right edge is
+ * `+radius`. Its UV `(u, v) ∈ [0, 1]²` maps to local `(lx, ly) =
+ * ((u - 0.5) × stampSize, (v - 0.5) × stampSize)`, matching the
+ * wet-deposit fragment shader's `v_uv * 0.5 + 0.5` mapping after
+ * rotation/aspect have been undone in the vertex shader.
+ *
+ * Centered stamp-local coordinates match `sampleAtPixelForStamp` in
+ * the masked-source CPU rasterizer (`stroke-coverage.ts`), so the wet
+ * pipeline and the masked-source pipeline see the same PaintSource
+ * value at every pixel — preview / final / wet stay byte-coherent.
+ *
+ * Authoring note: a left-to-right ramp inside one stamp footprint is
+ * a gradient from `{ x: -size/2, y: 0 }` to `{ x: size/2, y: 0 }`,
+ * NOT from `(0, 0)` to `(size, 0)`. The same holds for radial /
+ * rainbow gradients — the origin is the stamp center.
  *
  * The footprint pixels carry **stamp-local** sampled color regardless of
  * sampling space — for `'document'` and `'stroke'` sampling we still
@@ -270,10 +297,16 @@ const rasterizeStampPigmentFootprint = (
           y: stamp.position.y + docDy,
         })
       } else if (samplingSpace === 'stamp') {
-        // Stamp-local: U = lx, V = ly. The PaintSource sees its
-        // origin at the stamp center, so a linear gradient from
-        // {x:0,y:0} → {x:size,y:0} produces a U-axis ramp inside
-        // the footprint.
+        // Stamp-local: U = lx, V = ly. Centered coordinates match the
+        // masked-source CPU rasterizer's `sampleAtPixelForStamp`
+        // convention — stamp-local x runs from `-radius` (left edge)
+        // through 0 (center) to `+radius` (right edge), and y runs
+        // similarly through `-halfY .. +halfY` after aspect squash.
+        // Authors writing a left-to-right ramp inside the footprint
+        // therefore use a gradient from `{ x: -size/2, y: 0 }` to
+        // `{ x: size/2, y: 0 }`, NOT from origin to (size, 0). Same
+        // convention as `paint-source-stroke.ts` for masked-source
+        // strokes — keep the two paths byte-coherent.
         sampled = sampleResolvedPaintSourceAtPoint(paint, { x: lx, y: ly })
       } else {
         // 'stroke': project (docDx, docDy) onto the stamp's tangent

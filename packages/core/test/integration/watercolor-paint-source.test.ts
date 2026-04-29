@@ -1,11 +1,16 @@
 /**
- * Watercolor brush × PaintSource — Phase 1 + Phase 2 integration tests.
+ * Watercolor brush × PaintSource — Phase 1 + Phase 2 + Phase 2B
+ * integration tests.
  *
  * Covers:
  *  - Solid PaintSource still feeds the wet pipeline (regression).
  *  - Linear / radial / rainbow / procedural-pattern PaintSource each
  *    deposit per-stamp varying K through the wet-deposit pipeline.
- *  - paintSamplingSpace 'stamp' rejects with `unsupported_feature`.
+ *  - paintSamplingSpace 'stamp' with non-solid PaintSource is gated
+ *    on `supportsPerPixelWetPaintSourceDeposit`: rejects with
+ *    `unsupported_feature` when the renderer doesn't advertise the
+ *    capability, and is accepted (Phase 2B path with per-stamp
+ *    pigment footprints) when it does.
  *  - Constraint check still rejects when the renderer doesn't
  *    advertise constrained-wet support — for both solid and gradient
  *    PaintSource (regression).
@@ -17,6 +22,12 @@
  *    a renderer that advertises supportsTexturedWetSplatDeposit;
  *    reject otherwise. Constrained textured watercolor still works.
  *    Stamp path metadata reaches the renderer.
+ *  - Phase 2B: when the renderer advertises
+ *    `supportsPerPixelWetPaintSourceDeposit`, every splat in a
+ *    non-solid + 'stamp' watercolor stroke carries a 32×32 RGBA
+ *    pigment footprint with pigment that varies across the footprint;
+ *    solid PaintSource and non-stamp sampling spaces continue to
+ *    skip footprint allocation.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -696,9 +707,100 @@ describe('watercolor brush × brush texture — Phase 2', () => {
 })
 
 describe('watercolor brush × stamp-local PaintSource — Phase 2B', () => {
-  it('accepts non-solid PaintSource + stamp sampling when renderer advertises per-pixel deposit', () => {
+  it('accepts non-solid PaintSource + stamp sampling end-to-end when renderer advertises per-pixel deposit', () => {
+    // End-to-end Phase 2B contract:
+    //  - a renderer that advertises supportsPerPixelWetPaintSourceDeposit
+    //    accepts watercolor + non-solid PaintSource + 'stamp' sampling,
+    //  - every emitted WetSplatCommand carries a 32×32 RGBA8 pigment
+    //    footprint (PIGMENT_FOOTPRINT_RESOLUTION),
+    //  - the footprint pixel buffer has the expected byte length, and
+    //  - left vs right columns of the centered stamp-local linear
+    //    gradient differ as expected (blue → red along +x).
+    // A renderer that does NOT advertise the capability still rejects
+    // the same combination — the rejection covered by a separate
+    // describe('watercolor brush × PaintSource — rejection') test.
     const renderer = new MockRenderer({
       supportsPerPixelWetPaintSourceDeposit: true,
+    })
+    const wetSim = createWetSimulationModule()
+    const engine = createDrawingEngine({ renderer, modules: [wetSim] })
+    const created = engine.createDocument({
+      id: documentId('d'), name: 'D',
+      size: { width: SIZE, height: SIZE }, background: 'transparent',
+    })
+    expect(created.ok).toBe(true)
+    // Use a 20px stamp so the centered stamp-local gradient
+    // (-10 .. +10 along x) spans the footprint.
+    const brush: BrushDefinition = {
+      ...WATERCOLOR_BRUSH,
+      id: 'wc-phase2b-acceptance',
+      stamp: { size: 20, opacity: 1 },
+    }
+    engine.registerBrush(brush)
+    const lr = engine.addLayer({
+      kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
+    })
+    if (!lr.ok) throw new Error('addLayer failed')
+    const begin = engine.beginStroke({
+      brushId: 'wc-phase2b-acceptance', toolMode: 'draw', layerId: lr.value.layerId,
+      paint: {
+        kind: 'linear-gradient',
+        from: { x: -10, y: 0 }, to: { x: 10, y: 0 },
+        stops: [
+          { offset: 0, color: { r: 0, g: 0, b: 1, a: 1 } },
+          { offset: 1, color: { r: 1, g: 0, b: 0, a: 1 } },
+        ],
+      },
+      paintSamplingSpace: 'stamp',
+    }, beginEvent(20, 32, 0))
+    expect(begin.ok).toBe(true)
+    if (!begin.ok) return
+    expect(engine.appendInput(begin.value.strokeId,
+      moveEvent([{ x: 30, y: 32, t: 5 }, { x: 40, y: 32, t: 10 }])).ok).toBe(true)
+    expect(engine.finalizeStroke(begin.value.strokeId, endEvent(40, 32, 15)).ok).toBe(true)
+    const splats = renderer.getWetSplatLog().flatMap(b => b.splats)
+    expect(splats.length).toBeGreaterThan(0)
+    // Every splat in a Phase 2B stroke carries a per-pixel pigment
+    // footprint — the renderer reads it, the masked-source CPU
+    // path is bypassed, and the wet pipeline still runs.
+    for (const s of splats) {
+      const fp = s.pigmentFootprint
+      expect(fp).toBeDefined()
+      if (!fp) continue
+      // PIGMENT_FOOTPRINT_RESOLUTION is 32. Check explicitly so a
+      // future bump to the constant is visible in the test diff
+      // rather than being silently forgiven by importing the
+      // constant.
+      expect(fp.width).toBe(32)
+      expect(fp.height).toBe(32)
+      expect(fp.pixels.byteLength).toBe(32 * 32 * 4)
+    }
+    // Pigment varies left → right as the stamp-local gradient
+    // expects: leftmost columns lean blue, rightmost columns lean
+    // red. Sample mid-row at the leftmost / rightmost interior
+    // pixels (column 1 and column 30) so the smoothstep at the
+    // exact gradient endpoints doesn't dominate.
+    const fp = splats[0]!.pigmentFootprint!
+    const w = fp.width
+    const midRow = Math.floor(fp.height / 2)
+    const leftIdx = (midRow * w + 1) * 4
+    const rightIdx = (midRow * w + (w - 2)) * 4
+    const leftR = fp.pixels[leftIdx]!
+    const leftB = fp.pixels[leftIdx + 2]!
+    const rightR = fp.pixels[rightIdx]!
+    const rightB = fp.pixels[rightIdx + 2]!
+    expect(leftB).toBeGreaterThan(leftR + 50)
+    expect(rightR).toBeGreaterThan(rightB + 50)
+  })
+
+  it('rejects watercolor + non-solid PaintSource + stamp sampling when renderer lacks per-pixel deposit', () => {
+    // Phase 2B negative-path counterpart to the acceptance test
+    // above. A renderer that advertises Phase 2 textured deposit
+    // but NOT Phase 2B per-pixel deposit must still reject 'stamp'
+    // sampling with non-solid paint, and the error message must
+    // identify the missing capability so the host can wire it up.
+    const renderer = new MockRenderer({
+      supportsTexturedWetSplatDeposit: true,
     })
     const wetSim = createWetSimulationModule()
     const engine = createDrawingEngine({ renderer, modules: [wetSim] })
@@ -724,19 +826,10 @@ describe('watercolor brush × stamp-local PaintSource — Phase 2B', () => {
       },
       paintSamplingSpace: 'stamp',
     }, beginEvent(20, 32, 0))
-    expect(begin.ok).toBe(true)
-    if (!begin.ok) return
-    expect(engine.appendInput(begin.value.strokeId,
-      moveEvent([{ x: 30, y: 32, t: 5 }, { x: 40, y: 32, t: 10 }])).ok).toBe(true)
-    expect(engine.finalizeStroke(begin.value.strokeId, endEvent(40, 32, 15)).ok).toBe(true)
-    const splats = renderer.getWetSplatLog().flatMap(b => b.splats)
-    expect(splats.length).toBeGreaterThan(0)
-    // Every splat in a Phase 2B stroke carries a per-pixel pigment
-    // footprint — the renderer reads it, the masked-source CPU
-    // path is bypassed, and the wet pipeline still runs.
-    for (const s of splats) {
-      expect(s.pigmentFootprint).toBeDefined()
-    }
+    expect(begin.ok).toBe(false)
+    if (begin.ok) return
+    expect(begin.error.code).toBe('unsupported_feature')
+    expect(begin.error.message).toMatch(/per-pixel|supportsPerPixelWetPaintSourceDeposit/i)
   })
 
   it("two-tone gradient + 'stamp' sampling produces distinct pigment across the footprint", () => {

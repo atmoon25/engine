@@ -749,8 +749,9 @@ The watercolor-specific rejections are:
 
 See *Watercolor as a Material* in
 [`paint-application-pipeline.md`](./paint-application-pipeline.md)
-for the deposit-time semantics, the per-stamp K derivation, and the
-Phase 2 / Phase 3 / Phase 4 roadmap.
+for the deposit-time semantics, the per-stamp K derivation, the
+Phase 2B per-pixel pigment footprint mechanism, and the Phase 3 /
+Phase 4 roadmap.
 
 ## Brush-asset ownership and snapshot safety
 
