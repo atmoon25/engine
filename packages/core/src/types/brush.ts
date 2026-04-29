@@ -3,7 +3,49 @@ export type BrushSmoothingMode = 'none' | 'ema' | 'catmull' | 'bezier' | 'hybrid
 export type BrushShapeKind =
   | 'circle' | 'soft-circle' | 'ring' | 'rectangle' | 'custom'
 
-export type BrushTextureKind = 'none' | 'grain' | 'weave' | 'dots' | 'custom'
+/**
+ * Built-in brush texture procedural kinds, plus the `'custom'` slot for
+ * externally supplied RGBA alpha bitmaps. Brush textures are coverage-
+ * only — they multiply the per-pixel alpha and never supply color. The
+ * authoring contract is:
+ *
+ *   PaintSource = what color/gradient/pattern/image appears
+ *   Brush texture = coverage / alpha breakup only
+ *
+ * Procedural kinds are evaluated by a deterministic closed-form sampler
+ * (see `sampleProceduralTextureAlpha`). The `'custom'` kind reads the
+ * registered `assetRef`'s alpha channel.
+ *
+ * Library kinds (v1 + texture-library pass):
+ *
+ *   - `none`         — texture disabled (alpha multiplier is 1)
+ *   - `grain`        — fine organic lattice noise; bristly speckle
+ *   - `paper-grain`  — subtler, denser fractal noise; cold-press paper
+ *   - `chalk`        — broken chunky dropouts with powdery edges
+ *   - `crayon`       — directional wax-streak striation
+ *   - `weave`        — woven horizontal/vertical thread structure
+ *   - `canvas`       — finer regular cross-fiber tooth
+ *   - `dots`         — repeated soft disc lattice
+ *   - `speckle`      — sparse hash-driven pinprick dropouts
+ *   - `sponge`       — large irregular organic cells
+ *   - `hatch`        — parallel line breakup
+ *   - `crosshatch`   — two crossed hatch layers
+ *   - `custom`       — RGBA alpha bitmap from `assetRef`
+ */
+export type BrushTextureKind =
+  | 'none'
+  | 'grain'
+  | 'paper-grain'
+  | 'chalk'
+  | 'crayon'
+  | 'weave'
+  | 'canvas'
+  | 'dots'
+  | 'speckle'
+  | 'sponge'
+  | 'hatch'
+  | 'crosshatch'
+  | 'custom'
 
 /**
  * Brush texture coverage mapping. Decides which coordinate space the

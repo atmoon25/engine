@@ -524,6 +524,7 @@ const psQaStatus = document.getElementById('ps-qa-status') as HTMLElement | null
 const psQaRunOne = document.getElementById('ps-qa-run-one') as HTMLButtonElement | null
 const psQaRunAll = document.getElementById('ps-qa-run-all') as HTMLButtonElement | null
 const psQaCopyJson = document.getElementById('ps-qa-copy-json') as HTMLButtonElement | null
+const psQaTextureLib = document.getElementById('ps-qa-texture-library') as HTMLButtonElement | null
 const paintSourceQAPanel = (
   psQaList && psQaDetail && psQaSummary && psQaStatus
   && psQaRunOne && psQaRunAll && psQaCopyJson
@@ -536,6 +537,7 @@ const paintSourceQAPanel = (
       runAllButton: psQaRunAll,
       runOneButton: psQaRunOne,
       copyJsonButton: psQaCopyJson,
+      ...(psQaTextureLib ? { textureLibraryButton: psQaTextureLib } : {}),
     })
   : null
 // Always install the browser global, even if the panel DOM elements

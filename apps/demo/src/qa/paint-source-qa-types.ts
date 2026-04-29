@@ -24,6 +24,7 @@ export type PaintSourceQACategory =
   | 'bucket-fill'
   | 'cancel'
   | 'brush-assets'
+  | 'texture-library'
 
 export type PaintSourceQAAssertionResult = {
   readonly name: string

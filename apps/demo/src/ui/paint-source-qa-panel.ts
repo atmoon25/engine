@@ -32,6 +32,13 @@ export type PaintSourceQAPanelDeps = {
   readonly runAllButton: HTMLButtonElement
   readonly runOneButton: HTMLButtonElement
   readonly copyJsonButton: HTMLButtonElement
+  /**
+   * Optional. When wired, clicking this button runs every
+   * `texture-library`-category scenario back-to-back and renders a
+   * preview grid in the detail pane. Lets a reviewer eyeball every
+   * built-in texture without hunting through the brush settings panel.
+   */
+  readonly textureLibraryButton?: HTMLButtonElement
 }
 
 export type PaintSourceQAPanel = {
@@ -46,6 +53,8 @@ const labelCategory: Record<string, string> = {
   'selected-region': 'Selected region',
   'bucket-fill': 'Bucket / fill',
   'cancel': 'Cancel',
+  'brush-assets': 'Brush assets',
+  'texture-library': 'Texture library',
 }
 
 /**
@@ -295,9 +304,87 @@ export const wirePaintSourceQAPanel = (deps: PaintSourceQAPanelDeps): PaintSourc
     }
   }
 
+  /**
+   * Replaces the detail pane with a grid of texture-library cards —
+   * one per `texture-library`-category scenario — each showing the
+   * scenario's name, pass/fail badge, and committed-layer thumbnail.
+   * Provides the visual review path the texture-library pass exists
+   * for ("open the demo, see every texture at a glance").
+   */
+  const renderTextureLibraryGrid = (results: readonly PaintSourceQAScenarioResult[]): void => {
+    deps.detailEl.innerHTML = ''
+    const title = document.createElement('h3')
+    title.textContent = 'Brush texture library'
+    deps.detailEl.appendChild(title)
+    const desc = document.createElement('p')
+    desc.className = 'ps-qa-description'
+    desc.textContent =
+      'Each card runs a horizontal stroke through one built-in procedural texture under document mapping. '
+      + 'Brush textures are coverage-only — color comes from the PaintSource (solid red here for visual contrast).'
+    deps.detailEl.appendChild(desc)
+    const grid = document.createElement('div')
+    grid.className = 'ps-qa-texture-grid'
+    for (const r of results) {
+      const card = document.createElement('div')
+      card.className = 'ps-qa-texture-card' + (r.passed ? '' : ' fail')
+      const cardTitle = document.createElement('div')
+      cardTitle.className = 'ps-qa-texture-card-title'
+      const verdict = document.createElement('span')
+      verdict.className = r.passed ? 'ps-qa-verdict pass' : 'ps-qa-verdict fail'
+      verdict.textContent = r.passed ? '✓' : '✗'
+      cardTitle.appendChild(verdict)
+      const name = document.createElement('span')
+      // Strip the "Texture library: " prefix to keep card titles compact.
+      name.textContent = r.name.replace(/^Texture library:\s*/, '')
+      cardTitle.appendChild(name)
+      card.appendChild(cardTitle)
+      if (r.thumbnail) {
+        const canvas = document.createElement('canvas')
+        canvas.className = 'ps-qa-texture-thumb'
+        drawThumbnail(canvas, r)
+        card.appendChild(canvas)
+      }
+      const meta = document.createElement('div')
+      meta.className = 'ps-qa-texture-card-meta'
+      meta.textContent = `${(r.metrics?.changedPixelCount ?? 0).toLocaleString()} px · ${r.durationMs.toFixed(0)} ms`
+      card.appendChild(meta)
+      // Click-through: focus the scenario in the sidebar so the user
+      // can drill into its assertions.
+      card.addEventListener('click', () => {
+        selectedId = r.id
+        renderSidebar()
+        renderDetail()
+      })
+      grid.appendChild(card)
+    }
+    deps.detailEl.appendChild(grid)
+  }
+
+  const handleTextureLibrary = (): void => {
+    const libraryScenarios = scenarios.filter(s => s.category === 'texture-library')
+    if (libraryScenarios.length === 0) {
+      setStatus('no texture-library scenarios registered')
+      return
+    }
+    setStatus(`running ${libraryScenarios.length} texture scenarios…`)
+    requestAnimationFrame(() => {
+      const results: PaintSourceQAScenarioResult[] = []
+      for (const meta of libraryScenarios) {
+        const r = runScenario(meta.id)
+        resultsById.set(meta.id, r)
+        results.push(r)
+      }
+      const failed = results.filter(r => !r.passed).length
+      setStatus(failed === 0 ? 'texture library: all passed' : `texture library: ${failed} failed`)
+      renderSidebar()
+      renderTextureLibraryGrid(results)
+    })
+  }
+
   deps.runAllButton.addEventListener('click', handleRunAll)
   deps.runOneButton.addEventListener('click', handleRunOne)
   deps.copyJsonButton.addEventListener('click', handleCopyJson)
+  deps.textureLibraryButton?.addEventListener('click', handleTextureLibrary)
 
   renderSidebar()
   renderDetail()
@@ -313,6 +400,7 @@ export const wirePaintSourceQAPanel = (deps: PaintSourceQAPanelDeps): PaintSourc
       deps.runAllButton.removeEventListener('click', handleRunAll)
       deps.runOneButton.removeEventListener('click', handleRunOne)
       deps.copyJsonButton.removeEventListener('click', handleCopyJson)
+      deps.textureLibraryButton?.removeEventListener('click', handleTextureLibrary)
     },
   }
 }

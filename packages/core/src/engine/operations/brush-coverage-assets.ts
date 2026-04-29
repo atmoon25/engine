@@ -144,7 +144,19 @@ const lookupAssetData = (
 }
 
 const VALID_TEXTURE_KINDS: ReadonlySet<BrushTextureKind> = new Set([
-  'none', 'grain', 'weave', 'dots', 'custom',
+  'none',
+  'grain',
+  'paper-grain',
+  'chalk',
+  'crayon',
+  'weave',
+  'canvas',
+  'dots',
+  'speckle',
+  'sponge',
+  'hatch',
+  'crosshatch',
+  'custom',
 ])
 
 const VALID_TEXTURE_MAPPINGS: ReadonlySet<BrushTextureMapping> = new Set([
@@ -323,68 +335,242 @@ export const sampleAlphaSourceWrapped = (
   return a / 255
 }
 
+// ---------------------------------------------------------------------------
+// Deterministic noise helpers
+// ---------------------------------------------------------------------------
+//
+// Every helper below is closed-form, branch-free past validation, and
+// allocation-free on the hot path. No `Math.random`, no time- or
+// platform-dependent state. Texture sampling re-evaluates these per
+// pixel, so the cost ceiling is "a handful of multiplies and one or
+// two trig/sqrt calls" — anything heavier needs a precompute layer.
+
 /**
- * Deterministic procedural alpha for the `grain`, `weave`, and `dots`
- * texture kinds. UV is in stamp-local or stroke-local coordinates;
- * the result is `[0, 1]`.
+ * Branch-free integer hash. Maps two integer lattice coords to a
+ * 32-bit integer; downstream callers normalize to `[0, 1]`. Picked
+ * for being order-independent (swapping ix/iy gives a different hash)
+ * and well-mixed across small inputs — the previous samplers used a
+ * weaker variant that produced banding near the origin.
+ */
+const hash2i = (ix: number, iy: number): number => {
+  let h = ((ix | 0) * 374761393) ^ ((iy | 0) * 668265263)
+  h = (h ^ (h >>> 13)) >>> 0
+  h = Math.imul(h, 1274126177) >>> 0
+  return (h ^ (h >>> 16)) >>> 0
+}
+
+/** `[0, 1)` deterministic hash on an integer lattice. */
+const hash01 = (ix: number, iy: number): number =>
+  (hash2i(ix, iy) & 0xffffff) / 0x1000000
+
+/** Smoothstep — Hermite interpolation, no allocation. */
+const smoothstep = (edge0: number, edge1: number, x: number): number => {
+  const t = (x - edge0) / Math.max(1e-9, edge1 - edge0)
+  const c = t < 0 ? 0 : t > 1 ? 1 : t
+  return c * c * (3 - 2 * c)
+}
+
+/** Smooth fade `6t^5 - 15t^4 + 10t^3` — Perlin's quintic ease curve. */
+const fade5 = (t: number): number => t * t * t * (t * (t * 6 - 15) + 10)
+
+/**
+ * 2-D value noise on an integer lattice. Bilinear blend of four hash
+ * corners with a quintic fade. Output `[0, 1]`. The lattice spacing is
+ * one unit in `(u, v)`, so callers control feature size by scaling
+ * UV before the call.
+ */
+const valueNoise2 = (u: number, v: number): number => {
+  const x0 = Math.floor(u)
+  const y0 = Math.floor(v)
+  const fx = fade5(u - x0)
+  const fy = fade5(v - y0)
+  const a = hash01(x0, y0)
+  const b = hash01(x0 + 1, y0)
+  const c = hash01(x0, y0 + 1)
+  const d = hash01(x0 + 1, y0 + 1)
+  const ab = a + (b - a) * fx
+  const cd = c + (d - c) * fx
+  return ab + (cd - ab) * fy
+}
+
+/**
+ * 2-octave fractal value noise. Two octaves is enough to break up the
+ * value-noise lattice without making each pixel sample expensive. The
+ * output is renormalized into `[0, 1]`.
+ */
+const fbm2 = (u: number, v: number): number => {
+  const a = valueNoise2(u, v)
+  const b = valueNoise2(u * 2.07 + 11.3, v * 2.07 - 7.1)
+  // 0.6 + 0.4 weight (sums to 1) keeps the result in [0, 1].
+  return a * 0.6 + b * 0.4
+}
+
+/**
+ * Deterministic procedural alpha for every built-in non-`'custom'`
+ * texture kind. UV is the texture-local coordinate produced by the
+ * mapping mode; the result is `[0, 1]`.
  *
- * The procedural generators are intentionally simple closed-form
- * functions so they produce byte-stable output across runs and
- * machines without any runtime-init step.
- *
- *   - `grain` — value-noise-ish hash on a 1×1 lattice; coarse,
- *     bristle-like dropouts. Pattern repeats with `wrap01` so the
- *     'per-stamp' / 'per-stroke' samplers tile cleanly.
- *   - `weave` — diagonal cross-hatch generated from a low-frequency
- *     `cos(u*2π) * cos(v*2π)` field. Strong directional structure that
- *     reads like burlap when stretched along the stroke.
- *   - `dots`  — radial falloff inside a fixed `0.7` radius around each
- *     unit cell center. Holes between dabs reveal the underlying
- *     PaintSource.
+ * Closed-form, allocation-free, and platform-independent — every kind
+ * here is byte-stable across runs and machines without any runtime
+ * init step.
  *
  * For unknown kinds (defensive — validation rejects them earlier) we
  * return 1.0 so the texture acts as a passthrough.
+ *
+ * Coverage-only contract: every result is interpreted as an alpha
+ * multiplier the rasterizer applies AFTER PaintSource sampling. None
+ * of these functions touch RGB.
  */
 export const sampleProceduralTextureAlpha = (
   kind: BrushTextureKind, u: number, v: number,
 ): number => {
   switch (kind) {
     case 'grain': {
-      const wu = wrap01(u)
-      const wv = wrap01(v)
-      // Hash a 16×16 lattice — fine enough to look bristly at typical
-      // stamp scales, coarse enough that wrapping produces a visible
-      // structure rather than salt-and-pepper noise.
-      const cells = 16
-      const ix = Math.floor(wu * cells)
-      const iy = Math.floor(wv * cells)
-      // 32-bit integer hash, deterministic and order-independent.
-      let h = ((ix * 374761393) ^ (iy * 668265263)) >>> 0
-      h ^= h >>> 13
-      h = Math.imul(h, 1274126177) >>> 0
-      h ^= h >>> 16
-      const cell = (h & 0xffff) / 0xffff
-      // Soften with a smoothstep across the cell so adjacent cells
-      // don't produce hard 1-pixel edges.
-      const fx = wu * cells - ix
-      const fy = wv * cells - iy
-      const fade = (fx) * (1 - fx) * (fy) * (1 - fy) * 16
-      return clamp01(Math.pow(cell, 1.6) * (0.4 + 0.6 * fade))
+      // Fractal value noise, biased toward the upper end so most pixels
+      // stay painted but visible bristly dropouts come through. Two
+      // octaves give organic structure without per-pixel cost spikes.
+      const n = fbm2(u * 4, v * 4)
+      // Center on ~0.7 so the texture leaves coverage mostly intact and
+      // adds noticeable but non-destructive variation.
+      return clamp01(0.45 + 0.55 * Math.pow(n, 1.3))
+    }
+    case 'paper-grain': {
+      // Finer, denser noise with shallower contrast — cold-press paper
+      // tooth rather than bristly grain. Higher frequency, gentler
+      // bias, smaller dynamic range.
+      const n = fbm2(u * 7, v * 7)
+      return clamp01(0.7 + 0.3 * (n - 0.5) * 2)
+    }
+    case 'chalk': {
+      // Broken chunky breakup: low-frequency noise creates large
+      // chalk-streak bands; a higher-frequency hash punches the
+      // powdery dropouts. The combination reads as dry chalk on
+      // toothy paper.
+      const slow = fbm2(u * 2, v * 2)
+      const fast = valueNoise2(u * 9, v * 9)
+      const mass = slow * 0.7 + fast * 0.3
+      // Hard-but-soft threshold — anything above 0.35 is full chalk;
+      // below that ramps to zero. Smoothstep keeps edges painterly.
+      return smoothstep(0.28, 0.55, mass)
+    }
+    case 'crayon': {
+      // Directional streaks: dominant variation along U (the stroke's
+      // local x-axis under per-stamp/per-stroke mappings) gives the
+      // wax-streak feel. A faint cross-axis noise component prevents
+      // the streaks from looking like ruled lines.
+      const streaks = 0.5 + 0.5 * Math.cos(u * Math.PI * 6)
+      const grain = valueNoise2(u * 3, v * 18)
+      // Multiply so dark streak troughs visibly drop coverage; add a
+      // small floor so streaks never fully dropout at typical scales.
+      return clamp01(0.3 + 0.7 * streaks * (0.65 + 0.35 * grain))
     }
     case 'weave': {
+      // Woven horizontal + vertical thread structure with an
+      // alternating over/under modulation per cell parity. Each axis
+      // has a clear bright thread and a dark gap; the two axes
+      // multiply so the gaps form visible holes between threads.
+      // Cell parity decides which axis sits on top so the weave reads
+      // like an actual interlace, not a uniform grid.
       const TWO_PI = Math.PI * 2
-      const sx = 0.5 + 0.5 * Math.cos(u * TWO_PI)
-      const sy = 0.5 + 0.5 * Math.cos(v * TWO_PI)
-      // Multiply so the threads visibly cross.
-      return clamp01(0.25 + 0.75 * sx * sy)
+      // Thread profile: bright in the middle of each unit cell,
+      // dark at the cell boundary (the "gap" between threads).
+      // Raise to a power to sharpen the thread vs. gap contrast.
+      const thx = Math.pow(0.5 + 0.5 * Math.cos(u * TWO_PI), 1.4)
+      const thy = Math.pow(0.5 + 0.5 * Math.cos(v * TWO_PI), 1.4)
+      const ix = Math.floor(u)
+      const iy = Math.floor(v)
+      // Over/under: on (ix+iy) even cells the horizontal thread is on
+      // top; on odd cells the vertical one is. Modulate the LOSER
+      // thread down so the weave reads as interlaced, not crossed.
+      const horizontalOnTop = ((ix + iy) & 1) === 0
+      const top = horizontalOnTop ? thx : thy
+      const bottom = horizontalOnTop ? thy : thx
+      // Combine: the on-top thread carries near-full alpha; the
+      // under thread is dimmed but still visible (so the weave looks
+      // continuous). Where neither thread is bright, gaps form holes.
+      const woven = top * 0.95 + bottom * 0.55 * (1 - top * 0.6)
+      return clamp01(woven)
+    }
+    case 'canvas': {
+      // Finer, more regular than weave — canvas tooth rather than
+      // burlap thread. Two high-frequency cosines along x and y, with
+      // a faint diagonal modulation that keeps it from looking like a
+      // perfect grid. No over/under cell parity; canvas threads sit
+      // at the same level.
+      const TWO_PI = Math.PI * 2
+      const tx = 0.5 + 0.5 * Math.cos(u * TWO_PI * 2)
+      const ty = 0.5 + 0.5 * Math.cos(v * TWO_PI * 2)
+      const diag = 0.5 + 0.5 * Math.cos((u + v) * TWO_PI * 2)
+      const tooth = (tx + ty) * 0.45 + diag * 0.1
+      return clamp01(0.55 + 0.45 * tooth)
     }
     case 'dots': {
+      // Repeated soft-disc lattice. One disc per unit cell, centered;
+      // discs cover ~70% of each cell's footprint so the "holes" are
+      // visible at common brush sizes. Smoothstep edge keeps the disk
+      // boundary from aliasing on tile wrap.
       const wu = wrap01(u) - 0.5
       const wv = wrap01(v) - 0.5
       const r = Math.sqrt(wu * wu + wv * wv)
-      // Soft disk, full alpha at r=0, zero past r=0.4.
-      if (r >= 0.4) return 0
-      return clamp01(1 - r / 0.4)
+      // Outer radius 0.45, inner solid radius 0.30 → soft disk that
+      // covers most of the cell but leaves a clear gap at the corners.
+      return 1 - smoothstep(0.30, 0.45, r)
+    }
+    case 'speckle': {
+      // Sparse pinprick dropouts: hash a fine lattice, threshold so
+      // ~30% of cells become low-alpha pinpricks while the rest stay
+      // painted. Useful for spray/splatter feel layered on a stroke.
+      // Two-cell granularity keeps speckles distinct from grain.
+      const cells = 24
+      const ix = Math.floor(u * cells)
+      const iy = Math.floor(v * cells)
+      const h = hash01(ix, iy)
+      // Roughly 30% of cells punch a hole; others stay full alpha. A
+      // narrow ramp around the threshold avoids hard 1-pixel speckle
+      // edges when the texture is sampled near a cell boundary.
+      if (h > 0.3) return 1
+      return smoothstep(0.0, 0.3, h) * 0.6
+    }
+    case 'sponge': {
+      // Large irregular organic cells. Single-octave value noise on a
+      // coarse lattice with an aggressive contrast curve produces the
+      // blobby "holes you can see through" look without per-pixel
+      // cost from extra octaves.
+      const n = valueNoise2(u * 1.6, v * 1.6)
+      // Smoothstep tightens cells without making them hard-edged; the
+      // result is a soft sponge mask with visible holes.
+      return smoothstep(0.30, 0.75, n)
+    }
+    case 'hatch': {
+      // Parallel diagonal lines. The line equation is
+      // `phase = u + v * slopeFactor`; smoothstep around each line's
+      // center carves a narrow stripe. Slope is gentle so the line
+      // direction reads as "/" rather than perfectly horizontal.
+      // Rotation, when set, is applied upstream to (u, v) — we don't
+      // duplicate the math here.
+      const phase = u + v * 0.6
+      const f = phase - Math.floor(phase)
+      // Line band: full alpha when phase is far from the line center
+      // (0.5), darkening down to ~0.25 at the line itself. Width of
+      // the dark band is ~0.18 of one period.
+      const dist = Math.abs(f - 0.5)
+      const line = smoothstep(0.20, 0.42, dist)
+      return clamp01(0.25 + 0.75 * line)
+    }
+    case 'crosshatch': {
+      // Two hatch layers crossed. Multiplying the two layers darkens
+      // every pixel that sits on EITHER line, so the result is a
+      // denser dark grid than a single hatch — exactly what
+      // crosshatch is supposed to read as.
+      const aPhase = u + v * 0.6
+      const bPhase = u - v * 0.6
+      const fa = aPhase - Math.floor(aPhase)
+      const fb = bPhase - Math.floor(bPhase)
+      const da = Math.abs(fa - 0.5)
+      const db = Math.abs(fb - 0.5)
+      const lineA = smoothstep(0.20, 0.42, da)
+      const lineB = smoothstep(0.20, 0.42, db)
+      return clamp01(0.18 + 0.82 * lineA * lineB)
     }
     default:
       return 1

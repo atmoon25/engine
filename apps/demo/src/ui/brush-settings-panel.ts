@@ -53,8 +53,16 @@ const SMOOTHING_MODES: readonly { value: BrushSmoothingMode; label: string }[] =
 
 const TEXTURE_KINDS: readonly { value: Exclude<BrushTextureKind, 'none'>; label: string }[] = [
   { value: 'grain', label: 'Grain' },
+  { value: 'paper-grain', label: 'Paper grain' },
+  { value: 'chalk', label: 'Chalk' },
+  { value: 'crayon', label: 'Crayon' },
   { value: 'weave', label: 'Weave' },
+  { value: 'canvas', label: 'Canvas' },
   { value: 'dots', label: 'Dots' },
+  { value: 'speckle', label: 'Speckle' },
+  { value: 'sponge', label: 'Sponge' },
+  { value: 'hatch', label: 'Hatch' },
+  { value: 'crosshatch', label: 'Crosshatch' },
   { value: 'custom', label: 'Custom (demo-noise)' },
 ]
 
