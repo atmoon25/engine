@@ -50,6 +50,14 @@ import {
   scenario_documentTextureTwoStrokeAlignment,
   scenario_rollingTextureRejected,
 } from './scenarios/paint-source-document-texture.js'
+import {
+  TEXTURE_LIBRARY_SCENARIO_META,
+  scenario_textureDocumentAlignment,
+  scenario_texturePerStrokeDivergence,
+  scenario_textureRegionClipping,
+  scenario_textureScaleSmallVsLarge,
+  scenario_textureSolidVsRainbow,
+} from './scenarios/paint-source-texture-library.js'
 
 export type PaintSourceQAScenarioFn = () => PaintSourceQAScenarioResult
 
@@ -259,6 +267,49 @@ const REGISTRY: readonly RegistryEntry[] = [
     category: 'brush-assets',
     description: 'PaintSource stroke with rolling brush texture mapping returns unsupported_feature; error message lists the supported alternatives.',
     run: scenario_rollingTextureRejected,
+  },
+  // 8. Brush texture library + visual quality pass
+  ...TEXTURE_LIBRARY_SCENARIO_META.map(({ meta, run }) => ({
+    id: meta.id,
+    name: meta.name,
+    category: meta.category,
+    description: meta.description,
+    run,
+  })),
+  {
+    id: 'texture-scale-small-vs-large',
+    name: 'Texture scale: small vs large',
+    category: 'texture-library',
+    description: 'Same brush, scale=0.5 vs scale=4. Lower scale produces denser features (more alpha transitions per row); higher scale produces coarser features.',
+    run: scenario_textureScaleSmallVsLarge,
+  },
+  {
+    id: 'texture-document-alignment',
+    name: 'Document mapping: cross-stroke alignment',
+    category: 'texture-library',
+    description: 'Two separate document-mapped strokes (using a procedural canvas texture) line up to the same canvas alpha field — a hole the first stroke left stays a hole under the second.',
+    run: scenario_textureDocumentAlignment,
+  },
+  {
+    id: 'texture-per-stroke-divergence',
+    name: 'Per-stroke mapping: cross-stroke divergence',
+    category: 'texture-library',
+    description: 'Two separate per-stroke-mapped strokes painting the same doc band do NOT line up to the same canvas-fixed pattern. Pattern phase resets per stroke.',
+    run: scenario_texturePerStrokeDivergence,
+  },
+  {
+    id: 'texture-region-clipping',
+    name: 'Texture + region clipping',
+    category: 'texture-library',
+    description: 'A textured PaintSource stroke (chalk + solid red) inside a selected-region constraint paints visible textured pixels inside the region and zero pixels outside.',
+    run: scenario_textureRegionClipping,
+  },
+  {
+    id: 'texture-solid-vs-rainbow',
+    name: 'Texture: solid vs rainbow PaintSource',
+    category: 'texture-library',
+    description: 'Same `weave` brush texture under two different PaintSources (solid red vs rainbow gradient). Coverage alpha pattern matches across both — proves brush.texture is coverage-only and never colorizes.',
+    run: scenario_textureSolidVsRainbow,
   },
 ]
 

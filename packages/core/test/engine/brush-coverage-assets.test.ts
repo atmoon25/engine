@@ -116,46 +116,232 @@ describe('sampleAlphaSourceClamped / Wrapped', () => {
 })
 
 describe('sampleProceduralTextureAlpha', () => {
-  it('grain produces deterministic non-zero alpha bands', () => {
-    const a = sampleProceduralTextureAlpha('grain', 0.123, 0.456)
-    const b = sampleProceduralTextureAlpha('grain', 0.123, 0.456)
-    expect(a).toBe(b)
-    expect(a).toBeGreaterThanOrEqual(0)
-    expect(a).toBeLessThanOrEqual(1)
-  })
+  // Procedural texture library. The contract every built-in kind
+  // shares — alpha bounds, determinism, non-flatness, and frequency
+  // response to scale — is exercised here by parameterized tests so
+  // adding a new kind only needs one new entry.
+  const PROCEDURAL_KINDS = [
+    'grain', 'paper-grain', 'chalk', 'crayon', 'weave', 'canvas',
+    'dots', 'speckle', 'sponge', 'hatch', 'crosshatch',
+  ] as const
+
+  // Samples a representative grid for non-flatness / determinism checks.
+  const sampleGrid = (
+    kind: typeof PROCEDURAL_KINDS[number], scale = 1, n = 16,
+  ): number[] => {
+    const out: number[] = []
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const u = (i / n) * scale
+        const v = (j / n) * scale
+        out.push(sampleProceduralTextureAlpha(kind, u, v))
+      }
+    }
+    return out
+  }
+
+  for (const kind of PROCEDURAL_KINDS) {
+    it(`${kind}: alpha is always in [0,1]`, () => {
+      for (const a of sampleGrid(kind, 3)) {
+        expect(a).toBeGreaterThanOrEqual(0)
+        expect(a).toBeLessThanOrEqual(1)
+      }
+    })
+
+    it(`${kind}: deterministic for the same coordinate`, () => {
+      const u = 0.314, v = 0.271
+      const a = sampleProceduralTextureAlpha(kind, u, v)
+      const b = sampleProceduralTextureAlpha(kind, u, v)
+      expect(a).toBe(b)
+    })
+
+    it(`${kind}: not flat across a representative grid`, () => {
+      const samples = sampleGrid(kind, 4, 24)
+      const lo = Math.min(...samples)
+      const hi = Math.max(...samples)
+      // A flat texture is useless — every kind must show measurable
+      // alpha variation across a 24×24 grid.
+      expect(hi - lo).toBeGreaterThan(0.05)
+    })
+  }
 
   it('grain bytes vary across uv', () => {
     const samples = new Set<number>()
     for (let i = 0; i < 50; i++) samples.add(sampleProceduralTextureAlpha('grain', i / 50, 0.5))
-    // At least a handful of distinct alpha values across the slice.
     expect(samples.size).toBeGreaterThan(5)
   })
 
-  it('weave covers full unit range', () => {
-    let lo = 1, hi = 0
-    for (let i = 0; i < 32; i++) {
-      const v = sampleProceduralTextureAlpha('weave', i / 32, i / 32)
-      if (v < lo) lo = v
-      if (v > hi) hi = v
+  it('paper-grain is denser/finer than grain at the same UV span', () => {
+    // Count distinct sample values across a 1×1 UV span; finer texture
+    // → more independent values per span.
+    const grainValues = new Set<number>()
+    const paperValues = new Set<number>()
+    for (let i = 0; i < 64; i++) {
+      grainValues.add(Math.round(sampleProceduralTextureAlpha('grain', i / 64, 0.3) * 100))
+      paperValues.add(Math.round(sampleProceduralTextureAlpha('paper-grain', i / 64, 0.3) * 100))
     }
-    expect(lo).toBeLessThan(0.5)
-    expect(hi).toBeGreaterThan(0.5)
+    // Paper grain has higher base frequency (×7 vs ×4), so its slice
+    // should produce at least as many distinct buckets as grain — and
+    // typically more.
+    expect(paperValues.size).toBeGreaterThanOrEqual(grainValues.size)
   })
 
-  it('dots produces holes between disks', () => {
-    // Center of cell — full alpha; far corner — zero.
+  it('weave: alpha varies along x and along y (band structure)', () => {
+    // Hold v fixed, vary u → should see alpha swing.
+    let xLo = 1, xHi = 0
+    for (let i = 0; i < 64; i++) {
+      const a = sampleProceduralTextureAlpha('weave', i / 64, 0.25)
+      if (a < xLo) xLo = a
+      if (a > xHi) xHi = a
+    }
+    expect(xHi - xLo).toBeGreaterThan(0.2)
+
+    // Hold u fixed, vary v → should also see alpha swing.
+    let yLo = 1, yHi = 0
+    for (let i = 0; i < 64; i++) {
+      const a = sampleProceduralTextureAlpha('weave', 0.25, i / 64)
+      if (a < yLo) yLo = a
+      if (a > yHi) yHi = a
+    }
+    expect(yHi - yLo).toBeGreaterThan(0.2)
+  })
+
+  it('weave: cell parity flips over/under (two adjacent cells differ)', () => {
+    // Pick a point where one thread is bright and the other is mid-
+    // strength. In an even-parity cell the bright thread sits "on
+    // top" (×0.95 weight); in an odd-parity cell the same bright
+    // thread sits "under" (×0.55 weight, further attenuated). So the
+    // same local (u%1, v%1) reads different coverage depending on
+    // which cell parity it lands in — proves the parity term is wired.
+    const a = sampleProceduralTextureAlpha('weave', 0.0, 0.2) // even cell
+    const b = sampleProceduralTextureAlpha('weave', 1.0, 0.2) // odd cell, same local UV
+    expect(Math.abs(a - b)).toBeGreaterThan(0.01)
+  })
+
+  it('weave: scale changes thread spacing', () => {
+    // Higher UV span over the same scan length packs more dark/light
+    // alternations. Use a low-alpha-run counter: the smoothstep gives
+    // a plateau at line minima, so plain "local minimum" counting
+    // misses some crossings. Run-counting detects exactly one event
+    // per period, which is what scale frequency tests want to see.
+    const lowRuns = countLowRuns((u) => sampleProceduralTextureAlpha('weave', u, 0.1), 0, 1, 96, 0.55)
+    const highRuns = countLowRuns((u) => sampleProceduralTextureAlpha('weave', u * 4, 0.1), 0, 1, 96, 0.55)
+    expect(highRuns).toBeGreaterThan(lowRuns)
+  })
+
+  it('dots: cell center is full alpha; cell corner is zero', () => {
     expect(sampleProceduralTextureAlpha('dots', 0.5, 0.5)).toBeCloseTo(1, 6)
     expect(sampleProceduralTextureAlpha('dots', 0.0, 0.0)).toBe(0)
   })
 
+  it('dots / speckle: sample distribution has both low and high alphas', () => {
+    for (const kind of ['dots', 'speckle'] as const) {
+      const samples = sampleGrid(kind, 4, 32)
+      const low = samples.filter(a => a < 0.3).length
+      const high = samples.filter(a => a > 0.7).length
+      expect(low).toBeGreaterThan(0)
+      expect(high).toBeGreaterThan(0)
+    }
+  })
+
+  it('hatch: directional structure differs from crosshatch', () => {
+    // Compare the per-row variance of hatch and crosshatch on the same
+    // grid. Crosshatch's two-line product produces a pattern with a
+    // different global histogram than hatch's single-direction stripes,
+    // so even a coarse "are these the same set of bytes?" check
+    // separates them.
+    let same = 0
+    let diff = 0
+    for (let j = 0; j < 16; j++) {
+      for (let i = 0; i < 16; i++) {
+        const u = (i / 16) * 4
+        const v = (j / 16) * 4
+        const h = sampleProceduralTextureAlpha('hatch', u, v)
+        const c = sampleProceduralTextureAlpha('crosshatch', u, v)
+        if (Math.abs(h - c) < 1e-3) same++
+        else diff++
+      }
+    }
+    expect(diff).toBeGreaterThan(same)
+  })
+
+  it('hatch: scale changes line spacing', () => {
+    const lowRuns = countLowRuns((u) => sampleProceduralTextureAlpha('hatch', u, 0.1), 0, 1, 96, 0.6)
+    const highRuns = countLowRuns((u) => sampleProceduralTextureAlpha('hatch', u * 5, 0.1), 0, 1, 96, 0.6)
+    expect(highRuns).toBeGreaterThan(lowRuns)
+  })
+
+  it('canvas: scale changes tooth period', () => {
+    // Canvas dynamic range is intentionally narrow (it's a tooth, not a
+    // line), so use a threshold near the upper end of the range to
+    // pick up the tooth troughs.
+    const lowRuns = countLowRuns((u) => sampleProceduralTextureAlpha('canvas', u, 0.1), 0, 1, 96, 0.85)
+    const highRuns = countLowRuns((u) => sampleProceduralTextureAlpha('canvas', u * 4, 0.1), 0, 1, 96, 0.85)
+    expect(highRuns).toBeGreaterThan(lowRuns)
+  })
+
+  it('crayon: dominant variation is along U (streak axis)', () => {
+    // Variance along U at fixed V should exceed variance along V at
+    // fixed U — that's what makes the texture read as streaks.
+    const uSlice: number[] = []
+    const vSlice: number[] = []
+    for (let i = 0; i < 64; i++) {
+      uSlice.push(sampleProceduralTextureAlpha('crayon', i / 64, 0.3))
+      vSlice.push(sampleProceduralTextureAlpha('crayon', 0.3, i / 64))
+    }
+    expect(variance(uSlice)).toBeGreaterThan(variance(vSlice))
+  })
+
+  it('chalk: produces a mix of full-alpha and dropout cells', () => {
+    const samples = sampleGrid('chalk', 5, 32)
+    const high = samples.filter(a => a > 0.7).length
+    const low = samples.filter(a => a < 0.2).length
+    expect(high).toBeGreaterThan(samples.length * 0.1)
+    expect(low).toBeGreaterThan(samples.length * 0.05)
+  })
+
+  it('sponge: produces visible holes (some samples below 0.1)', () => {
+    const samples = sampleGrid('sponge', 4, 32)
+    const holes = samples.filter(a => a < 0.1).length
+    expect(holes).toBeGreaterThan(samples.length * 0.05)
+  })
+
   it('unknown kind passes through (defensive identity)', () => {
-    // Validation rejects unknown kinds upstream; sampler returns 1.
-    const v = sampleProceduralTextureAlpha(
-      'mystery' as never, 0.3, 0.3,
-    )
+    const v = sampleProceduralTextureAlpha('mystery' as never, 0.3, 0.3)
     expect(v).toBe(1)
   })
 })
+
+/**
+ * Counts contiguous "runs" of samples below `threshold` along a 1-D
+ * scan. Each run = one period of pattern feature spacing. Robust to
+ * smoothstep plateaus at the minimum (where strict local-min counting
+ * misses the floor).
+ */
+const countLowRuns = (
+  sampler: (u: number) => number, u0: number, u1: number, n: number,
+  threshold: number,
+): number => {
+  let count = 0
+  let inRun = false
+  for (let i = 0; i < n; i++) {
+    const u = u0 + (u1 - u0) * (i / (n - 1))
+    const a = sampler(u)
+    if (a < threshold) {
+      if (!inRun) { count++; inRun = true }
+    } else {
+      inRun = false
+    }
+  }
+  return count
+}
+
+const variance = (xs: readonly number[]): number => {
+  const mean = xs.reduce((s, x) => s + x, 0) / xs.length
+  let v = 0
+  for (const x of xs) v += (x - mean) * (x - mean)
+  return v / xs.length
+}
 
 describe('isSupportedTextureMapping', () => {
   it('document, per-stamp, per-stroke supported; rolling not', () => {

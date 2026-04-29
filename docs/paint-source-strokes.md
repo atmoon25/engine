@@ -275,15 +275,73 @@ Custom shape sampling:
 * RGB channels are ignored — color always comes from the PaintSource;
 * out-of-range UV is clamped to the texture edge.
 
-### Supported texture kinds
+### Brush texture library
 
-| `texture.kind` | CPU coverage source                                |
-| -------------- | -------------------------------------------------- |
-| `none`         | no texture                                         |
-| `grain`        | deterministic procedural lattice noise             |
-| `weave`        | deterministic procedural cosine cross-hatch        |
-| `dots`         | deterministic procedural radial disks              |
-| `custom`       | sampled from `texture.assetRef` registered as `kind: 'rgba'` |
+Brush texture modifies coverage only. It does not supply color. The
+canonical mental model is:
+
+```
+PaintSource    = what visible color / gradient / pattern / image appears
+brush.texture  = coverage / alpha breakup only
+```
+
+The library ships a focused set of deterministic procedural kinds
+plus the `custom` slot for externally supplied RGBA alpha bitmaps.
+Every procedural kind is closed-form and platform-independent; the
+sampler lives in `sampleProceduralTextureAlpha`
+(`packages/core/src/engine/operations/brush-coverage-assets.ts`).
+
+| `texture.kind` | Visual character                                              | Best mapping        |
+| -------------- | ------------------------------------------------------------- | ------------------- |
+| `none`         | texture disabled (alpha multiplier is 1)                      | —                   |
+| `grain`        | fine organic lattice noise; bristly speckle                   | per-stamp / document |
+| `paper-grain`  | denser, finer fractal noise; cold-press paper tooth           | document            |
+| `chalk`        | broken chunky dropouts with powdery edges                     | per-stamp / document |
+| `crayon`       | directional wax-streak striation along U                      | per-stamp           |
+| `weave`        | woven horizontal/vertical thread structure with over/under    | document            |
+| `canvas`       | finer regular cross-fiber tooth                               | document            |
+| `dots`         | repeated soft-disc lattice                                    | per-stamp / document |
+| `speckle`      | sparse hash-driven pinprick dropouts                          | document            |
+| `sponge`       | large irregular organic cells                                 | per-stroke          |
+| `hatch`        | parallel diagonal line breakup                                | document            |
+| `crosshatch`   | two crossed hatch layers — denser than hatch                  | document            |
+| `custom`       | sampled from `texture.assetRef` registered as `kind: 'rgba'`  | any                 |
+
+Procedural rules every kind shares:
+
+* alpha output is in `[0, 1]` and applied as a coverage multiplier;
+* sampling is allocation-free — no `Math.random`, no time-based or
+  platform-dependent state, no per-pixel array allocations;
+* output is byte-stable for the same `(u, v, kind)` tuple across runs
+  and machines.
+
+A procedural kind that *also* names a CPU-decodable `assetRef` uses
+the asset bytes instead (matching the renderer convention). RGB is
+ignored; only alpha modulates coverage.
+
+The renderer-side stamp shader continues to honor the original three
+GPU procedural kinds (`grain`, `weave`, `dots`); new library kinds map
+to the closest existing shader enum so the eraser path (which may
+bypass the masked-source CPU rasterizer) still produces a textured
+look. The CPU path is the canonical implementation — preview / final
+parity is byte-exact on the CPU side regardless of new-kind GPU
+fallback approximations.
+
+#### Usage examples
+
+```ts
+// Solid color through chalk coverage:
+paint: { kind: 'solid', color: red }
+brush.texture: { kind: 'chalk', mapping: 'document', scale: 1.5 }
+
+// Rainbow gradient through canvas coverage:
+paint: { kind: 'rainbow-gradient', from, to, alpha: 1 }
+brush.texture: { kind: 'canvas', mapping: 'document', scale: 1 }
+
+// Image pattern through hatch coverage:
+paint: { kind: 'image-pattern', imageId, /* … */ }
+brush.texture: { kind: 'hatch', mapping: 'document', scale: 1 }
+```
 
 A procedural kind that *also* names a CPU-decodable `assetRef` uses
 the asset bytes (matching the renderer convention). RGB is ignored;
@@ -355,15 +413,26 @@ direction, so:
 This is the right mode for chalky / weave / paper-grain feels where
 the user expects strokes to align to the underlying canvas.
 
-`per-stroke` samples the *same canvas-fixed UV as `document`*, plus
-a stable per-stroke phase offset derived from the stamp's
-`texStrokeSeed` (identical for every stamp emitted by a single
-stroke). Each stroke sees a continuous canvas-anchored pattern at
-the same scale as `document`, but adjacent strokes land on different
-parts of the texture so they don't visibly stack. Architecturally
-this is the "precompute one texture field across the document and
-just blend it as you draw" model — no stroke-direction UV transform
-on the hot path, only a constant offset.
+`per-stroke` samples in **stroke-local UV**:
+
+```
+dx = docX - stamp.position.x
+dy = docY - stamp.position.y
+along = stamp.cumulativeStrokeDistance + (dx · tdx + dy · tdy)
+perp  = -dx · tdy + dy · tdx
+u     = (along + phaseU) / period
+v     = (perp  + phaseV) / period
+```
+
+`stamp.tangent = (tdx, tdy)` is the stamp's own direction along
+the stroke; `cumulativeStrokeDistance` resets to 0 each
+`beginStroke`, so two separate strokes carry independent U origins
+and do **not** line up to the same canvas-fixed pattern (that's
+what `document` is for). The pattern flows continuously along the
+stroke axis: turning the brush rotates the U axis, drawing in
+reverse reverses U. A stable `texStrokeSeed`-derived phase offset
+keeps two strokes that happen to share `cumulative=0` at pen-down
+from accidentally landing on identical bytes.
 
 `per-stamp` keeps its stamp-relative period (`tex.scale × stamp.size`
 — one full texture revolution per dab), since the whole point of
@@ -481,7 +550,7 @@ without affecting the registry.
 | Non-solid `paint` + custom shape (asset missing)   | `missing_target`      |
 | Non-solid `paint` + custom shape (image-bitmap)    | `unsupported_feature` |
 | Non-solid `paint` + custom shape (rgba asset)      | accepted              |
-| Non-solid `paint` + grain / weave / dots texture   | accepted (procedural) |
+| Non-solid `paint` + any built-in procedural texture | accepted (procedural; library kinds: grain / paper-grain / chalk / crayon / weave / canvas / dots / speckle / sponge / hatch / crosshatch) |
 | Non-solid `paint` + custom texture (rgba asset)    | accepted              |
 | Non-solid `paint` + texture mapping `document`     | accepted              |
 | Non-solid `paint` + texture mapping `per-stroke`   | accepted              |

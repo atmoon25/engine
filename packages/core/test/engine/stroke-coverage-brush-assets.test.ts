@@ -500,22 +500,106 @@ describe('brush texture mapping produces visually distinct outputs', () => {
     expect(countDifferingPixels(strokeBytes, stampBytes)).toBeGreaterThan(50)
   })
 
-  it('per-stroke at seed=0 collapses to document (intentional baseline)', () => {
-    // Per-stroke is `document UV + per-stroke phase`. With a zero
-    // seed, the phase vanishes and per-stroke samples exactly the
-    // same texture cells as document — that's the contract that lets
-    // a stroke "land on" the canvas pattern when no per-stroke
-    // randomness is applied.
-    expect(buildOnce('per-stroke', 0)).toEqual(buildOnce('document'))
+  it('per-stroke is stroke-local, not document-aligned (even at seed=0)', () => {
+    // Per-stroke samples in stroke-local UV (cumulative stroke
+    // distance + tangent projection) — not in document UV. So even
+    // with seed=0 (no phase offset) per-stroke should differ from
+    // document mapping; a textured stroke lays its own continuous
+    // pattern along its path rather than revealing the canvas-fixed
+    // pattern.
+    expect(countDifferingPixels(buildOnce('per-stroke', 0), buildOnce('document')))
+      .toBeGreaterThan(50)
   })
 
-  it('per-stroke shifts pattern by seed without changing structure', () => {
-    // Different seeds produce different bytes (different phase) but
-    // both are valid "same scratch-off pattern, different phase"
-    // samples — neither matches document at non-zero seed.
+  it('per-stroke shifts pattern by seed', () => {
+    // Different seeds produce different bytes — proves the per-stroke
+    // phase term is wired and that two strokes which would otherwise
+    // share `cumulative=0` at pen-down see different parts of the
+    // pattern.
     const seedA = buildOnce('per-stroke', 0.31)
     const seedB = buildOnce('per-stroke', 0.74)
     expect(countDifferingPixels(seedA, seedB)).toBeGreaterThan(50)
-    expect(countDifferingPixels(seedA, buildOnce('document'))).toBeGreaterThan(50)
+  })
+
+  it('per-stroke does NOT line up across separate strokes (vs document)', () => {
+    // Cumulative stroke distance restarts at 0 each `addStamps`-as-
+    // stroke build, so two separate "strokes" painted at the same
+    // doc positions diverge under per-stroke. Document mapping must
+    // match exactly across the two strokes (canvas-fixed); per-stroke
+    // must not.
+    const docA = buildOnce('document', 0)
+    const docB = buildOnce('document', 0)
+    // Identical settings, identical inputs → same scratch-off bytes.
+    expect(countDifferingPixels(docA, docB)).toBe(0)
+
+    const strokeA = buildOnce('per-stroke', 0.31)
+    const strokeB = buildOnce('per-stroke', 0.74)
+    // Two strokes at different seeds carry different stroke-local
+    // pattern phases — they are NOT byte-identical.
+    expect(countDifferingPixels(strokeA, strokeB)).toBeGreaterThan(50)
+  })
+})
+
+describe('StrokeCoverageCache per-stroke is direction-aware', () => {
+  // Two strokes that visit the SAME doc pixels but with different
+  // tangents (e.g. left-to-right vs right-to-left) must produce
+  // different per-stroke bytes — the texture rolls along the stroke
+  // axis, so reversing the path reverses U.
+  const buildStrokeWithStamps = (
+    stamps: readonly StampCommand[],
+    mapping: 'document' | 'per-stroke',
+  ): Uint8Array => {
+    const coverage: ResolvedBrushCoverage = {
+      shapeAlpha: null,
+      texture: {
+        kind: 'grain', mapping, scale: 1, rotation: 0, opacity: 1, alpha: null,
+      },
+    }
+    const cache = new StrokeCoverageCache(
+      { width: 256, height: 256 }, COVERAGE_TILE_SIZE, 1, 1,
+      null, 'document', { kind: 'none' }, coverage,
+    )
+    cache.addStamps(stamps)
+    const tile = cache.getTile(0, 0)
+    if (!tile) throw new Error('no tile')
+    return new Uint8Array(tile.alpha)
+  }
+
+  const countDifferingPixels = (a: Uint8Array, b: Uint8Array): number => {
+    let n = 0
+    for (let i = 0; i < a.length; i++) {
+      if ((a[i] ?? 0) !== (b[i] ?? 0)) n++
+    }
+    return n
+  }
+
+  it('per-stroke depends on stamp tangent direction', () => {
+    // Forward stroke: pen-down at (30, 50), then sweep right.
+    const forward = [
+      stamp({ position: { x: 30, y: 50 }, size: 12, texStrokeSeed: 0 }),
+      stamp({ position: { x: 50, y: 50 }, size: 12, texStrokeSeed: 0 }),
+      stamp({ position: { x: 70, y: 50 }, size: 12, texStrokeSeed: 0 }),
+      stamp({ position: { x: 90, y: 50 }, size: 12, texStrokeSeed: 0 }),
+    ]
+    // Reverse stroke: same doc positions visited in opposite order.
+    // The stamp tangents flip sign, and cumulative distance increases
+    // along the new direction — stroke-local U is genuinely different.
+    const reverse = [
+      stamp({ position: { x: 90, y: 50 }, size: 12, texStrokeSeed: 0 }),
+      stamp({ position: { x: 70, y: 50 }, size: 12, texStrokeSeed: 0 }),
+      stamp({ position: { x: 50, y: 50 }, size: 12, texStrokeSeed: 0 }),
+      stamp({ position: { x: 30, y: 50 }, size: 12, texStrokeSeed: 0 }),
+    ]
+    const fwdBytes = buildStrokeWithStamps(forward, 'per-stroke')
+    const revBytes = buildStrokeWithStamps(reverse, 'per-stroke')
+    // Direction-aware: byte set differs.
+    expect(countDifferingPixels(fwdBytes, revBytes)).toBeGreaterThan(50)
+
+    // Sanity: under document mapping, forward and reverse paint the
+    // same doc pixels with the same alpha (modulo overlap order, but
+    // here all stamps overwrite each other's centers identically).
+    const fwdDoc = buildStrokeWithStamps(forward, 'document')
+    const revDoc = buildStrokeWithStamps(reverse, 'document')
+    expect(countDifferingPixels(fwdDoc, revDoc)).toBe(0)
   })
 })

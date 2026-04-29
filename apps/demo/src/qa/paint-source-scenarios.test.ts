@@ -30,6 +30,24 @@ const REQUIRED_SCENARIO_IDS: readonly PaintSourceQAScenarioId[] = [
   'document-texture-two-stroke-alignment',
   'document-texture-region-brush',
   'rolling-texture-rejected',
+  // Brush texture library + visual quality pass — one scenario per
+  // procedural built-in, plus four cross-cutting scenarios.
+  'texture-library-grain',
+  'texture-library-paper-grain',
+  'texture-library-chalk',
+  'texture-library-crayon',
+  'texture-library-weave',
+  'texture-library-canvas',
+  'texture-library-dots',
+  'texture-library-speckle',
+  'texture-library-sponge',
+  'texture-library-hatch',
+  'texture-library-crosshatch',
+  'texture-scale-small-vs-large',
+  'texture-document-alignment',
+  'texture-per-stroke-divergence',
+  'texture-region-clipping',
+  'texture-solid-vs-rainbow',
 ]
 
 describe('paint-source QA scenario registry', () => {

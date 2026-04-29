@@ -39,6 +39,7 @@ one scenario; many have several. Each scenario produces:
 | `bucket-fill`     | `bucket-fill-region-lock-on`, `bucket-fill-region-lock-off`, `bucket-fill-outside-region-blocks` |
 | `cancel`          | `paint-source-stroke-cancel`, `region-brush-cancel`                    |
 | `brush-assets`    | `textured-rainbow-stroke`, `custom-tip-solid-stroke`, `custom-tip-image-texture-stroke`, `textured-region-brush`, `document-texture-rainbow-stroke`, `document-texture-two-stroke-alignment`, `document-texture-region-brush`, `rolling-texture-rejected` |
+| `texture-library` | `texture-library-grain`, `texture-library-paper-grain`, `texture-library-chalk`, `texture-library-crayon`, `texture-library-weave`, `texture-library-canvas`, `texture-library-dots`, `texture-library-speckle`, `texture-library-sponge`, `texture-library-hatch`, `texture-library-crosshatch`, `texture-scale-small-vs-large`, `texture-document-alignment`, `texture-region-clipping`, `texture-solid-vs-rainbow` |
 
 The full list comes from `listScenarios()` (or look at
 `apps/demo/src/qa/paint-source-scenarios.ts`).
@@ -53,6 +54,10 @@ The full list comes from `listScenarios()` (or look at
 3. Click the **PaintSource QA** tab.
 4. Click **Run all** (or pick a scenario in the sidebar and click
    **Run scenario**).
+5. Click **Texture library** to run every `texture-library`-category
+   scenario back-to-back and render the results as a thumbnail grid.
+   Use this for a quick visual review of every built-in procedural
+   texture without hunting through the brush settings panel.
 
 The summary in the sidebar shows passed/failed counts. Each scenario
 in the list shows a check / cross badge once it has run.

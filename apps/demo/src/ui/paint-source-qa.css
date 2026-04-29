@@ -201,3 +201,46 @@ section#paint-source-qa {
   font-size: 11px;
   white-space: pre-wrap;
 }
+
+/* Texture library preview grid — one card per built-in procedural
+ * texture kind. Sized so a typical desktop window shows 3-4 columns. */
+.ps-qa-texture-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.ps-qa-texture-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #1a1a1a;
+  cursor: pointer;
+}
+.ps-qa-texture-card:hover {
+  background: #222;
+}
+.ps-qa-texture-card.fail {
+  border-color: #aa3333;
+}
+.ps-qa-texture-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12px;
+}
+.ps-qa-texture-thumb {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  background: #0f0f0f;
+  image-rendering: pixelated;
+}
+.ps-qa-texture-card-meta {
+  font-size: 10px;
+  color: var(--text-muted);
+}
