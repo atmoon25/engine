@@ -63,6 +63,30 @@ export type RendererCapabilities = {
    * a separate capability and is not implied by this flag.
    */
   readonly supportsTexturedWetSplatDeposit?: boolean
+  /**
+   * Whether the renderer's wet-deposit pass evaluates PaintSource
+   * pigment **per pixel** across each splat footprint, instead of
+   * per stamp. Phase 2B watercolor: when true, a watercolor stroke
+   * with non-solid PaintSource and `paintSamplingSpace: 'stamp'`
+   * deposits pigment whose K varies inside one footprint — two-tone
+   * dabs, tri-color dabs, stamp-local rainbows, edge-highlight
+   * pigment. The engine pre-rasterizes a per-stamp footprint
+   * pigment buffer (`WetSplatCommand.pigmentFootprint`) and the
+   * renderer uploads it as an atlas / texture array the deposit
+   * shader samples per fragment.
+   *
+   * The engine refuses to begin a watercolor stroke that requires
+   * per-pixel pigment K when this flag is not advertised. Without
+   * this flag, `paintSamplingSpace: 'stamp'` continues to reject
+   * for non-solid PaintSource (per-stamp K would collapse to a
+   * constant pigment across the footprint, exactly the silent
+   * fallback the spec forbids).
+   *
+   * Coverage-only contract is unchanged: brush texture / custom
+   * tip still affects deposit mass, never RGB. This flag governs
+   * only the source pigment evaluation cadence.
+   */
+  readonly supportsPerPixelWetPaintSourceDeposit?: boolean
 }
 
 export type RendererMemoryStats = {

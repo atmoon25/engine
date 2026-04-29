@@ -16,8 +16,8 @@ const QUAD_CORNERS = new Float32Array([
 ])
 
 // pos.xy(2) + size(1) + rotation(1) + aspect(1) + km.rgba(4) +
-// strokeDistance(1) + tangent.xy(2) = 12
-const FLOATS_PER_INSTANCE = 12
+// strokeDistance(1) + tangent.xy(2) + pigmentSplatIdx(1) = 13
+const FLOATS_PER_INSTANCE = 13
 
 // Texture-kind enum mirrored in the wet-deposit fragment shader.
 // Kept in sync with WET_DEPOSIT_FRAG: 0 none, 1 grain, 2 paper-grain,
@@ -86,6 +86,35 @@ export type WetDepositOptions = {
    * deposit mass unchanged.
    */
   readonly brushCoverage?: WetDepositBrushCoverage | null
+  /**
+   * Phase 2B per-pixel pigment atlas. When supplied, the wet-deposit
+   * shader samples the atlas per fragment to derive a per-pixel K
+   * via single-constant Kubelka–Munk back-solving — replacing the
+   * per-stamp K from `kmColor`. The atlas is laid out vertically:
+   * splat `i` occupies rows `[i*tileSize, (i+1)*tileSize)` of the
+   * texture. The vertex shader carries each splat's index along the
+   * `a_pigmentSplatIdx` attribute (set by the renderer caller from
+   * the per-instance pigment-footprint indices).
+   *
+   * Pass `null` to disable per-pixel sampling — the shader falls
+   * back to per-stamp `kmColor` (the Phase 2 path). Texture must be
+   * RGBA8 with NEAREST/LINEAR filtering and CLAMP_TO_EDGE wrap.
+   */
+  readonly pigmentAtlas?: import('../gl/texture.js').Texture2D | null
+  /**
+   * Number of splats represented in `pigmentAtlas`. Must match the
+   * `splats.length` passed in for this draw call. Used by the
+   * shader to convert the splat index into a normalized atlas V
+   * coordinate.
+   */
+  readonly pigmentAtlasBatchCount?: number
+  /**
+   * Tile size used in the atlas (square; same width and per-splat
+   * height). Must match
+   * `WetSplatCommand.pigmentFootprint.width === height` for every
+   * splat in the batch.
+   */
+  readonly pigmentAtlasTileSize?: number
 }
 
 export type WetDepositBrushCoverage = {
@@ -131,6 +160,7 @@ export const createWetDepositProgram = (gl: WebGL2RenderingContext): WetDepositP
   const kmLoc = program.attribute('a_km')
   const strokeDistLoc = program.attribute('a_strokeDistance')
   const tangentLoc = program.attribute('a_tangent')
+  const pigmentIdxLoc = program.attribute('a_pigmentSplatIdx')
 
   const setupAttribs = (): void => {
     gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuf)
@@ -155,6 +185,9 @@ export const createWetDepositProgram = (gl: WebGL2RenderingContext): WetDepositP
     gl.enableVertexAttribArray(tangentLoc)
     gl.vertexAttribPointer(tangentLoc, 2, gl.FLOAT, false, stride, 40)
     gl.vertexAttribDivisor(tangentLoc, 1)
+    gl.enableVertexAttribArray(pigmentIdxLoc)
+    gl.vertexAttribPointer(pigmentIdxLoc, 1, gl.FLOAT, false, stride, 48)
+    gl.vertexAttribDivisor(pigmentIdxLoc, 1)
   }
   setupAttribs()
   gl.bindVertexArray(null)
@@ -175,6 +208,7 @@ export const createWetDepositProgram = (gl: WebGL2RenderingContext): WetDepositP
       ensureCapacity(splats.length)
       const data = new Float32Array(splats.length * FLOATS_PER_INSTANCE)
       let o = 0
+      let splatIdx = 0
       for (const s of splats) {
         data[o++] = s.position.x
         data[o++] = s.position.y
@@ -192,6 +226,12 @@ export const createWetDepositProgram = (gl: WebGL2RenderingContext): WetDepositP
         data[o++] = s.cumulativeStrokeDistance
         data[o++] = s.tangent.dx
         data[o++] = s.tangent.dy
+        // Atlas row index for Phase 2B pigment sampling. The renderer
+        // supplies splats in the same order it loaded the atlas with,
+        // so a monotonically-increasing index maps each splat's quad
+        // to its row of the atlas.
+        data[o++] = splatIdx
+        splatIdx++
       }
       program.use()
       gl.bindVertexArray(vao)
@@ -263,6 +303,26 @@ export const createWetDepositProgram = (gl: WebGL2RenderingContext): WetDepositP
       const texAssetW = bc?.texture?.asset?.width ?? 0
       const texAssetH = bc?.texture?.asset?.height ?? 0
       gl.uniform2f(program.uniform('u_brushTextureAssetSize'), texAssetW, texAssetH)
+      // Phase 2B per-pixel pigment atlas. TEXTURE6 is the atlas;
+      // null-bind to the substrate so the sampler stays well-defined
+      // when no pigment buffer is supplied. `u_pigmentAtlasReady`
+      // gates whether the shader actually samples it; the splat-index
+      // attribute is still uploaded so an existing per-instance
+      // pointer stays valid when the atlas is unbound.
+      const pigmentAtlas = options.pigmentAtlas ?? null
+      const pigmentBatchCount = options.pigmentAtlasBatchCount ?? 0
+      const pigmentTileSize = options.pigmentAtlasTileSize ?? 0
+      gl.activeTexture(gl.TEXTURE6)
+      gl.bindTexture(
+        gl.TEXTURE_2D,
+        pigmentAtlas?.handle ?? (options.substrate?.handle ?? null),
+      )
+      gl.uniform1i(program.uniform('u_pigmentAtlas'), 6)
+      gl.uniform1i(program.uniform('u_pigmentAtlasReady'), pigmentAtlas ? 1 : 0)
+      gl.uniform1f(program.uniform('u_pigmentAtlasBatchCount'),
+        pigmentAtlas ? Math.max(1, pigmentBatchCount) : 1)
+      gl.uniform1f(program.uniform('u_pigmentAtlasTileSize'),
+        pigmentAtlas ? Math.max(1, pigmentTileSize) : 1)
       // Additive blending so overlapping stamps accumulate pigment mass + K·mass.
       gl.enable(gl.BLEND)
       gl.blendEquation(gl.FUNC_ADD)

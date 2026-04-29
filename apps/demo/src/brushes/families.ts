@@ -306,6 +306,47 @@ const watercolorGrain: BrushDefinition = {
   },
 }
 
+// Phase 2B — per-pixel PaintSource pigment. Stamp-local sampling
+// lets a single dab carry multiple pigment zones (two-tone, tri-
+// color, edge-highlight). The brush definition is otherwise
+// identical to Round; the difference shows up only when the
+// caller passes a non-solid PaintSource with
+// `paintSamplingSpace: 'stamp'`. Slightly higher pigmentLoad and
+// lower bleed so the per-pixel pigment variation reads through the
+// diffusion pass instead of bleeding into a single average colour.
+const watercolorTwoTone: BrushDefinition = {
+  id: 'preset-watercolor-two-tone',
+  name: 'Two-Tone',
+  family: 'watercolor',
+  description: 'Stamp-local pigment sampling — two-tone, tri-color, or rainbow within one dab (Phase 2B).',
+  stamp: { size: 30, opacity: 1 },
+  path: {
+    spacing: { base: 0.18, minDistance: 0.6 },
+    smoothing: { mode: 'ema', amount: 0.45 },
+  },
+  shape: { kind: 'soft-circle', hardness: 0.55, aspectRatio: 0.95 },
+  dynamics: {
+    pressure: { sizeInfluence: 0.4, opacityInfluence: 0.45 },
+    jitter: { position: 0.8, size: 0.05, rotation: 0.1 },
+  },
+  composite: { strokeOpacity: 1 },
+  material: {
+    family: 'watercolor',
+    params: {
+      ...watercolorBaselineParams,
+      // Tighter spread, higher pigment density so the per-pixel
+      // pigment zones don't smear into a single hue after the
+      // diffusion pass.
+      pigmentLoad: 1.0,
+      pigmentDensity: 1.2,
+      depositRate: 0.85,
+      bleed: 0.3,
+      capillaryRadius: 0.9,
+      backrunStrength: 0.25,
+    },
+  },
+}
+
 const watercolorBloom: BrushDefinition = {
   id: 'preset-watercolor-bloom',
   name: 'Bloom',
@@ -369,7 +410,7 @@ export const brushFamilies: readonly BrushFamily[] = [
     id: 'watercolor',
     label: 'Watercolor',
     description: 'Kubelka–Munk pigment simulation — color mixes the way real paint mixes.',
-    presets: [watercolorRound, watercolorFlat, watercolorWash, watercolorDetail, watercolorGrain, watercolorBloom],
+    presets: [watercolorRound, watercolorFlat, watercolorWash, watercolorDetail, watercolorGrain, watercolorTwoTone, watercolorBloom],
   },
 ]
 

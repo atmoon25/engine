@@ -250,9 +250,12 @@ flood the whole page. The harness guards against this in two layers:
       watercolor still emits splats when both
       `supportsConstrainedWetStrokes` and
       `supportsTexturedWetSplatDeposit` are advertised.
-    - `watercolor-stamp-two-tone-pigment` — `paintSamplingSpace:
-      'stamp'` rejection still applies to non-solid PaintSource, with
-      the updated message that calls out per-pixel K (Phase 2B / 3).
+    - `watercolor-stamp-two-tone-pigment` — Phase 2B accepts
+      `paintSamplingSpace: 'stamp'` with non-solid PaintSource
+      when the renderer advertises
+      `supportsPerPixelWetPaintSourceDeposit`. Splats carry a
+      per-stamp pigment footprint that varies across the footprint
+      (left edge / right edge demonstrably distinct).
     - rejection paths: missing capability, missing custom-tip asset,
       `texture.mapping === 'rolling'` all return
       `unsupported_feature` / `missing_target` clearly.

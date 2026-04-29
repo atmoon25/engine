@@ -379,8 +379,8 @@ export const beginStrokeOp = (
     const tex = brush.texture?.kind
     const hasTextureCoverage = (tex !== undefined && tex !== 'none')
       || brush.shape.kind === 'custom'
+    const caps = ctx.renderer.getCapabilities?.() ?? {}
     if (hasTextureCoverage) {
-      const caps = ctx.renderer.getCapabilities?.() ?? {}
       if (!caps.supportsTexturedWetSplatDeposit) {
         return err('unsupported_feature',
           'this renderer does not advertise textured wet-splat deposit ' +
@@ -392,6 +392,30 @@ export const beginStrokeOp = (
           'modulation in the deposit shader. Drop the texture / custom ' +
           'tip, switch to a non-watercolor brush, or use a renderer that ' +
           'supports textured wet deposit.')
+      }
+    }
+    // Phase 2B — per-pixel PaintSource pigment across a stamp
+    // footprint. `paintSamplingSpace: 'stamp'` with non-solid
+    // PaintSource only makes sense if the renderer can sample the
+    // PaintSource per fragment; otherwise the stamp-local sample
+    // collapses to a constant K (the wet-deposit shader's per-stamp
+    // K from `kmColor`), which is the silent fallback the spec
+    // explicitly forbids. Solid PaintSource is spatially constant —
+    // sampling space is moot — so it always accepts.
+    const requestedSpace = invocation.paintSamplingSpace ?? 'document'
+    const paintIsNonSolid = invocation.paint && invocation.paint.kind !== 'solid'
+    if (requestedSpace === 'stamp' && paintIsNonSolid) {
+      if (!caps.supportsPerPixelWetPaintSourceDeposit) {
+        return err('unsupported_feature',
+          'this renderer does not advertise per-pixel wet PaintSource ' +
+          'deposit (supportsPerPixelWetPaintSourceDeposit). Watercolor ' +
+          "with non-solid PaintSource and paintSamplingSpace 'stamp' " +
+          'requires the wet-deposit shader to sample the PaintSource at ' +
+          'every pixel inside each stamp footprint — otherwise the ' +
+          'sample would collapse to a constant K across the footprint. ' +
+          "Use 'document' or 'stroke' sampling, switch to solid paint, " +
+          'or use a renderer that supports per-pixel wet PaintSource ' +
+          'deposit.')
       }
     }
   }
@@ -471,11 +495,27 @@ export const beginStrokeOp = (
       // skip allocating state for it.
       const paint = locked.value.resolvedPaint
       if (paint && paintSourceRequiresPerStampSampling(paint)) {
+        const samplingSpace = locked.value.resolvedPaintSamplingSpace ?? 'document'
+        // Phase 2B — emit a per-stamp pigment footprint when the
+        // stroke uses stamp-local sampling AND the renderer
+        // advertises per-pixel wet PaintSource deposit. The engine
+        // already rejected the combination at `beginStrokeOp` for
+        // capability-less renderers, so reaching here means the
+        // renderer can consume per-pixel pigment buffers. We only
+        // turn footprints on for `'stamp'` sampling because per-
+        // stamp K is byte-stable for `'document'` and `'stroke'`
+        // sampling — turning footprints on there too would cost
+        // CPU rasterization and upload bandwidth without changing
+        // visible output.
+        const caps = ctx.renderer.getCapabilities?.() ?? {}
+        const emitFootprint = samplingSpace === 'stamp'
+          && !!caps.supportsPerPixelWetPaintSourceDeposit
         wetPaintSourceState.set(managed, {
           paint,
-          samplingSpace: locked.value.resolvedPaintSamplingSpace ?? 'document',
+          samplingSpace,
           prevPosition: null,
           cumulativeDistance: 0,
+          ...(emitFootprint ? { emitFootprint: true } : {}),
         })
       }
       // Per-stroke stamp-path state for brush-texture UV mapping.

@@ -90,13 +90,38 @@ export type WatercolorStrokeKS = {
  * the masked-source path uses for non-watercolor PaintSource strokes.
  * Tangent is computed from the last two stamps; for the first stamp
  * (no previous reference), we fall back to (1, 0).
+ *
+ * `emitFootprint` is the Phase 2B switch — when true, every stamp
+ * batch builds a per-stamp footprint pigment buffer (the resolved
+ * PaintSource sampled at every pixel of the stamp footprint, in
+ * stamp-local UV) and attaches it to the WetSplatCommand. The
+ * renderer atlases those buffers and the wet-deposit shader samples
+ * per fragment to derive a per-pixel K. The engine sets this flag
+ * iff the renderer advertises
+ * `supportsPerPixelWetPaintSourceDeposit` AND the stroke uses non-
+ * solid PaintSource. Solid paint never gets a footprint — the
+ * per-stamp K from the brush's pigment preset is byte-stable and
+ * cheaper.
  */
 export type WatercolorPaintSourceState = {
   readonly paint: ResolvedPaintSource
   readonly samplingSpace: PaintSourceStrokeSamplingSpace
   prevPosition: { x: number; y: number } | null
   cumulativeDistance: number
+  readonly emitFootprint?: boolean
 }
+
+/**
+ * Phase 2B per-stamp pigment footprint resolution. Every footprint is
+ * `PIGMENT_FOOTPRINT_RESOLUTION × PIGMENT_FOOTPRINT_RESOLUTION` pixels
+ * regardless of the actual stamp size — small enough to keep the
+ * per-batch upload bounded (~1MB for 100 stamps × 64×64 × 4 bytes is
+ * a worst case; default 32 keeps this at ~400KB), large enough for
+ * two-tone / tri-color / rainbow gradients to read distinctly inside
+ * the footprint. Tied to a power of two so the renderer can pack the
+ * atlas without padding.
+ */
+export const PIGMENT_FOOTPRINT_RESOLUTION = 32 as const
 
 /**
  * Per-stroke stamp metadata used for brush-texture UV mapping in the
@@ -173,6 +198,101 @@ const advanceStrokeDistance = (
     state.cumulativeDistance += segDist
   }
   state.prevPosition = { x: stamp.position.x, y: stamp.position.y }
+}
+
+const toByte = (v: number): number => {
+  if (v <= 0) return 0
+  if (v >= 1) return 255
+  return Math.round(v * 255)
+}
+
+/**
+ * Rasterize the resolved PaintSource at every pixel of one stamp's
+ * footprint and pack the result as RGBA8 in stamp-local UV order
+ * (row-major, y-down inside the footprint, [0,1] spanning the
+ * stamp's pre-rotation, pre-aspect bounding square).
+ *
+ * The footprint covers `[-stampRadius, +stampRadius]` × `[-stampRadius,
+ * +stampRadius]` in stamp-local coordinates: its UV `(u, v) ∈ [0, 1]²`
+ * maps to local `(lx, ly) = ((u - 0.5) × stampSize, (v - 0.5) × stampSize)`,
+ * matching the wet-deposit fragment shader's `v_uv * 0.5 + 0.5` mapping
+ * after rotation/aspect have been undone in the vertex shader.
+ *
+ * The footprint pixels carry **stamp-local** sampled color regardless of
+ * sampling space — for `'document'` and `'stroke'` sampling we still
+ * project the local pixel back to its document position (using the
+ * stamp's rotation/aspect/center) and ask the resolved PaintSource for
+ * its color there. The renderer never needs to know which sampling
+ * space was used; it just samples this buffer.
+ *
+ * Constraint clipping is *not* applied here — the renderer's deposit
+ * shader still multiplies the mask into deposit mass, which is the
+ * established Phase 1 / Phase 2 contract.
+ */
+const rasterizeStampPigmentFootprint = (
+  paint: ResolvedPaintSource,
+  samplingSpace: PaintSourceStrokeSamplingSpace,
+  stamp: { position: { x: number; y: number }; size: number; rotation: number; aspect: number },
+  cumulativeStrokeDistance: number,
+  tangent: { dx: number; dy: number },
+  resolution: number,
+): Uint8Array => {
+  const out = new Uint8Array(resolution * resolution * 4)
+  const radius = Math.max(0.5, stamp.size * 0.5)
+  const aspect = stamp.aspect <= 0 ? 1 : stamp.aspect
+  const cos = Math.cos(stamp.rotation)
+  const sin = Math.sin(stamp.rotation)
+  // Stamp-local axes: x along the brush's local X (length = radius),
+  // y along the brush's local Y squashed by 1/aspect — same convention
+  // as `StrokeCoverageCache.rasterizeStamp` and the wet-deposit shader.
+  const halfX = radius
+  const halfY = radius / Math.max(1e-6, aspect)
+  for (let py = 0; py < resolution; py++) {
+    // UV in [0, 1] maps to local [-radius, +radius] in pre-rotation
+    // stamp space. We sample at pixel centers (py + 0.5) for a
+    // stable midpoint mapping that matches the shader's `v_uv`
+    // (corner-aligned, [-1, 1]) once the renderer applies its
+    // `v_uv * 0.5 + 0.5` shift.
+    const v = (py + 0.5) / resolution
+    const ly = (v - 0.5) * 2 * halfY
+    for (let px = 0; px < resolution; px++) {
+      const u = (px + 0.5) / resolution
+      const lx = (u - 0.5) * 2 * halfX
+      // Rotate stamp-local (lx, ly) back into document space —
+      // this is where the PaintSource samples for `'document'`
+      // and `'stroke'` modes need to read.
+      const docDx = lx * cos - ly * sin
+      const docDy = lx * sin + ly * cos
+      let sampled: ColorRGBA
+      if (samplingSpace === 'document') {
+        sampled = sampleResolvedPaintSourceAtPoint(paint, {
+          x: stamp.position.x + docDx,
+          y: stamp.position.y + docDy,
+        })
+      } else if (samplingSpace === 'stamp') {
+        // Stamp-local: U = lx, V = ly. The PaintSource sees its
+        // origin at the stamp center, so a linear gradient from
+        // {x:0,y:0} → {x:size,y:0} produces a U-axis ramp inside
+        // the footprint.
+        sampled = sampleResolvedPaintSourceAtPoint(paint, { x: lx, y: ly })
+      } else {
+        // 'stroke': project (docDx, docDy) onto the stamp's tangent
+        // for U, perpendicular for V. Add the stamp's cumulative
+        // distance so the pattern phase progresses along the stroke.
+        const tdx = tangent.dx
+        const tdy = tangent.dy
+        const along = cumulativeStrokeDistance + (docDx * tdx + docDy * tdy)
+        const perp = -docDx * tdy + docDy * tdx
+        sampled = sampleResolvedPaintSourceAtPoint(paint, { x: along, y: perp })
+      }
+      const idx = (py * resolution + px) * 4
+      out[idx] = toByte(sampled.r)
+      out[idx + 1] = toByte(sampled.g)
+      out[idx + 2] = toByte(sampled.b)
+      out[idx + 3] = toByte(sampled.a)
+    }
+  }
+  return out
 }
 
 /**
@@ -316,6 +436,43 @@ export const stampsToWetSplats = (
         myDistance = localPath.cumulativeDistance + segDist
       }
     }
+    // Phase 2B — per-stamp pigment footprint. When the renderer
+    // advertises per-pixel wet PaintSource deposit and the stroke
+    // uses non-solid paint, pre-rasterize the resolved PaintSource
+    // at every pixel of the footprint so the wet-deposit shader can
+    // sample it per fragment. Solid paint never gets a footprint —
+    // its per-stamp K is spatially constant, so the existing fast
+    // path through `kmColor` is byte-stable and cheaper.
+    //
+    // When a footprint is present, `kmColor.a` is the per-stamp
+    // coverage weight WITHOUT the PaintSource alpha pre-multiplied —
+    // the shader multiplies per-fragment alpha from the footprint
+    // sample so partially-transparent regions deposit proportionally
+    // less mass. The Phase 1 / Phase 2 path still pre-multiplies
+    // sampled alpha into `kmColor.a` because there is no per-fragment
+    // sample to mix in.
+    let pigmentFootprint: WetSplatCommand['pigmentFootprint']
+    let kmAlpha = sampledA
+    if (paintSourceState && paintSourceState.emitFootprint) {
+      const pixels = rasterizeStampPigmentFootprint(
+        paintSourceState.paint,
+        paintSourceState.samplingSpace,
+        s,
+        myDistance,
+        { dx: tdx, dy: tdy },
+        PIGMENT_FOOTPRINT_RESOLUTION,
+      )
+      pigmentFootprint = {
+        width: PIGMENT_FOOTPRINT_RESOLUTION,
+        height: PIGMENT_FOOTPRINT_RESOLUTION,
+        pixels,
+      }
+      // Don't pre-multiply by representative paint alpha — the shader
+      // applies per-fragment alpha from the footprint sample. We keep
+      // the stamp's own coverage alpha (`s.color.a`) so opacity
+      // dynamics still flow into mass.
+      kmAlpha = s.color.a
+    }
     out.push({
       position: s.position,
       size: s.size,
@@ -327,10 +484,11 @@ export const stampsToWetSplats = (
       // kmColor carries per-stamp K triplet and coverage weight (alpha).
       // The deposit shader multiplies by shape falloff and opacity / flow
       // / pigmentLoad for the final additive mass.
-      kmColor: { r: kEff.r, g: kEff.g, b: kEff.b, a: sampledA },
+      kmColor: { r: kEff.r, g: kEff.g, b: kEff.b, a: kmAlpha },
       texStrokeSeed: s.texStrokeSeed,
       cumulativeStrokeDistance: myDistance,
       tangent: { dx: tdx, dy: tdy },
+      ...(pigmentFootprint ? { pigmentFootprint } : {}),
     })
     // Advance after emitting so the FIRST stamp samples at U=0 (the
     // pattern's start), matching `WatercolorPaintSourceState.advance`.

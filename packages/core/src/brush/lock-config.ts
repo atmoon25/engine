@@ -198,45 +198,27 @@ const validateAndResolvePaintSourceBrushFeatures = (
 }
 
 /**
- * Phase 2 watercolor + PaintSource feature gate. Watercolor consumes
- * PaintSource as the initial pigment deposit (sampled per stamp by
- * the wet-deposit pipeline), so all resolved PaintSource kinds are
- * accepted in principle. The remaining rejected combination is the
- * one where Phase 2 still cannot honor the user's intent without
- * silently approximating it:
+ * Phase 2 / Phase 2B watercolor + PaintSource feature gate. Watercolor
+ * consumes PaintSource as the initial pigment deposit (sampled per
+ * stamp by the wet-deposit pipeline; per-pixel by the renderer when
+ * Phase 2B is active), so every resolved PaintSource kind is accepted
+ * at lock time. The renderer-capability gate for
+ * `paintSamplingSpace: 'stamp'` lives in `stroke-ops.ts`'s
+ * `beginStrokeOp` because it depends on
+ * `supportsPerPixelWetPaintSourceDeposit`, which isn't visible at
+ * lock time.
  *
- *   - `paintSamplingSpace: 'stamp'` with non-solid PaintSource.
- *     Phase 2 lets brush texture / custom-tip modulate deposit mass
- *     per pixel inside the footprint, but the renderer's wet-deposit
- *     shader still evaluates PaintSource at a single K per stamp.
- *     Per-pixel pigment K (stamp-local two-tone / rainbow / edge-
- *     highlight) is gated on Phase 2B / Phase 3 — until then,
- *     accepting stamp-local sampling would collapse to a constant K
- *     across the footprint, exactly the silent fallback the spec
- *     forbids.
+ * Solid PaintSource accepts every sampling space — solid color is
+ * spatially constant, so sampling space doesn't change the result.
  *
- * Solid PaintSource accepts every sampling space (solid color is
- * spatially constant — sampling space doesn't change the result).
- *
- * Other feature gates (renderer wet-mask support for constrained
- * strokes; wet-sim module / GPU support for the layer at all) live
- * in `stroke-ops.ts`'s `beginStrokeOp` rather than here, because
- * they depend on runtime capabilities not visible at lock time.
+ * Lock time still validates structural constraints — invalid
+ * sampling-space strings reject earlier in `validatePaintSamplingSpace`.
  */
 const validateWatercolorPaintSourceFeatures = (
   paint: ResolvedPaintSource,
   samplingSpace: PaintSourceStrokeSamplingSpace,
 ): EngineResult<undefined> => {
-  if (paint.kind === 'solid') return ok(undefined)
-  if (samplingSpace === 'stamp') {
-    return err('unsupported_feature',
-      "watercolor with non-solid PaintSource does not yet support " +
-      "paintSamplingSpace 'stamp'. Phase 2 brush texture / custom-tip " +
-      'deposition is supported, but stamp-local PaintSource pigment ' +
-      'sampling still requires per-pixel K inside the wet deposit ' +
-      "shader (Phase 2B / Phase 3). Use 'document' or 'stroke' " +
-      'instead — they sample once per stamp position.')
-  }
+  void paint; void samplingSpace
   return ok(undefined)
 }
 

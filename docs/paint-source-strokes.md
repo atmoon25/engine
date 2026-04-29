@@ -714,14 +714,21 @@ deposit. The watercolor pipeline now resolves
 (same `ResolvedBrushCoverage` bundle the masked-source path sees)
 and the wet-deposit shader multiplies that coverage alpha into mass
 per pixel across the footprint. Coverage-only contract: the brush
-only changes deposit mass, never RGB. The watercolor-specific
-rejections are:
+only changes deposit mass, never RGB.
 
-* `paintSamplingSpace: 'stamp'` with non-solid paint
-  (`unsupported_feature`) — Phase 2 brush-texture deposition is
-  supported, but stamp-local PaintSource pigment sampling still
-  needs per-pixel K inside the wet deposit shader (Phase 2B / Phase
-  3).
+Phase 2B unlocks `paintSamplingSpace: 'stamp'` for non-solid
+PaintSource by pre-rasterizing a per-stamp pigment footprint on the
+CPU and sampling it per fragment in the wet-deposit shader (per-
+pixel K via single-constant Kubelka–Munk). Two-tone, tri-color, and
+rainbow pigment can now vary across one stamp footprint.
+
+The watercolor-specific rejections are:
+
+* `paintSamplingSpace: 'stamp'` with non-solid paint when the
+  renderer does NOT advertise
+  `supportsPerPixelWetPaintSourceDeposit` (`unsupported_feature`)
+  — the per-stamp K would collapse to a constant pigment across
+  the footprint, the silent fallback the spec forbids.
 * watercolor brush + non-solid paint on a layer that is **not** a
   watercolor `material_raster` (`unsupported_feature`) — without
   the wet pipeline the non-solid PaintSource would silently
@@ -789,7 +796,8 @@ without affecting the registry.
 | `paintSamplingSpace` + `toolMode: 'erase'` | `invalid_argument`  |
 | Non-solid `paint` + watercolor brush + non-watercolor layer  | `unsupported_feature` |
 | Non-solid `paint` + watercolor brush + watercolor layer      | accepted (per-stamp K from sampled color) |
-| Non-solid `paint` + watercolor brush + `paintSamplingSpace: 'stamp'` | `unsupported_feature` (per-pixel K is Phase 2B / Phase 3) |
+| Non-solid `paint` + watercolor brush + `paintSamplingSpace: 'stamp'` + `supportsPerPixelWetPaintSourceDeposit: false` | `unsupported_feature` |
+| Non-solid `paint` + watercolor brush + `paintSamplingSpace: 'stamp'` + `supportsPerPixelWetPaintSourceDeposit: true` | accepted (Phase 2B — per-stamp pigment footprint, per-fragment K via single-constant K-M) |
 | Watercolor brush + procedural / custom texture or custom tip + `supportsTexturedWetSplatDeposit: false` | `unsupported_feature` |
 | Watercolor brush + procedural / custom texture or custom tip + `supportsTexturedWetSplatDeposit: true` | accepted (deposit mass modulated per pixel across the footprint) |
 | Watercolor brush + `texture.mapping === 'rolling'` | `unsupported_feature` |

@@ -33,6 +33,10 @@ in vec4 a_km;      // (Kr, Kg, Kb, concentration) pre-multiplied per stamp
 // the very first stamp of a stroke.
 in float a_strokeDistance;
 in vec2 a_tangent;
+// Phase 2B — per-instance index into the pigment-footprint atlas.
+// Each splat occupies one row of the atlas; the fragment shader
+// samples (localUv.x, (splatIdx + localUv.y) / batchCount).
+in float a_pigmentSplatIdx;
 
 uniform vec2 u_documentSize;
 
@@ -44,6 +48,7 @@ flat out float v_stampRadius;
 flat out float v_stampSize;
 flat out float v_strokeDistance;
 flat out vec2 v_tangent;
+flat out float v_pigmentSplatIdx;
 
 void main() {
   float radius = a_size * 0.5;
@@ -64,6 +69,7 @@ void main() {
   v_stampSize = a_size;
   v_strokeDistance = a_strokeDistance;
   v_tangent = a_tangent;
+  v_pigmentSplatIdx = a_pigmentSplatIdx;
 }
 `
 
@@ -83,6 +89,7 @@ flat in float v_stampRadius;
 flat in float v_stampSize;
 flat in float v_strokeDistance;
 flat in vec2 v_tangent;
+flat in float v_pigmentSplatIdx;
 
 uniform float u_hardness;
 uniform vec2 u_documentSize;
@@ -131,6 +138,17 @@ uniform float u_brushTextureOpacity;
 uniform int u_brushTextureAssetReady;
 uniform vec2 u_brushTextureAssetSize; // (width, height) of the registered asset, in pixels
 uniform sampler2D u_brushTextureAsset;
+// Phase 2B per-pixel pigment atlas. Each splat occupies one row of
+// the atlas (height = batchCount × tileSize, width = tileSize). The
+// shader samples the atlas at (localUv.x, (splatIdx + localUv.y) /
+// batchCount) to look up the resolved PaintSource sample at this
+// fragment, then back-solves K via single-constant K-M before
+// re-multiplying by mass. When u_pigmentAtlasReady is 0 the shader
+// falls back to per-stamp K from v_km (the Phase 2 path).
+uniform sampler2D u_pigmentAtlas;
+uniform int u_pigmentAtlasReady;
+uniform float u_pigmentAtlasBatchCount;
+uniform float u_pigmentAtlasTileSize;
 
 ${PAPER_PITCH_SOURCE}
 
@@ -400,6 +418,34 @@ void main() {
   // get the bare K triplet so we can mix it with environmental pickup).
   float stampMass = max(v_km.a, 1e-4);
   vec3 stampK = v_km.rgb / stampMass;
+  // Phase 2B — when the renderer bound a per-pixel pigment atlas,
+  // replace stampK with K derived from the atlas sample at THIS
+  // fragment stamp-local UV. The atlas pixel is sRGB RGBA8 with
+  // alpha = sampled coverage; un-premultiply, linearise, and back-
+  // solve K = (1 - R)^2 / (2R) (single-constant Kubelka-Munk, the
+  // same math the engine-side ksFromReflectance uses). Sampled
+  // alpha folds into the per-stamp mass weight so a partially
+  // transparent PaintSource sample deposits proportionally less.
+  if (u_pigmentAtlasReady == 1) {
+    // Map (-1, 1) corner UV to (0, 1) stamp-local UV. The engine's
+    // CPU rasterizer wrote rows top-down inside the footprint so V
+    // flips to match the texture's y-up upload order.
+    vec2 localUv = vec2(v_uv.x * 0.5 + 0.5, 1.0 - (v_uv.y * 0.5 + 0.5));
+    float idx = v_pigmentSplatIdx;
+    float v = (idx + clamp(localUv.y, 0.0, 1.0)) / max(u_pigmentAtlasBatchCount, 1.0);
+    vec4 sampled = texture(u_pigmentAtlas, vec2(localUv.x, v));
+    float sa = sampled.a;
+    if (sa <= 0.001) discard;
+    vec3 sampledLin = linRgb3(clamp(sampled.rgb, vec3(0.001), vec3(0.999)));
+    vec3 sampledK = (1.0 - sampledLin) * (1.0 - sampledLin) / (2.0 * sampledLin);
+    stampK = sampledK;
+    // Engine-side kmColor.a is the stamp per-coverage alpha
+    // WITHOUT the PaintSource alpha pre-multiplied (Phase 2B
+    // contract); apply per-fragment sampled alpha here so a
+    // partially-transparent footprint pixel deposits proportionally
+    // less mass.
+    stampMass = stampMass * sa;
+  }
 
   // Pickup: sample previous-batch pigmentA at this fragment's doc position.
   // If wet pigment exists there, blend our K toward it scaled by u_pickup,

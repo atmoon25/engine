@@ -7,7 +7,7 @@ import type {
 } from '@drawtopia/engine-core'
 import { acquireContext, attachLossHandlers, type ContextLossHandlers } from './gl/context.js'
 import {
-  createMaskTexture2DFromBinary, disposeTexture, type Texture2D,
+  createMaskTexture2DFromBinary, createTexture2D, disposeTexture, type Texture2D,
 } from './gl/texture.js'
 import { GLState } from './gl/state.js'
 import { LayerTextureStore } from './surfaces/layer-textures.js'
@@ -79,6 +79,7 @@ const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilitie
     maxTextureSize?: number;
     supportsConstrainedWetStrokes?: boolean;
     supportsTexturedWetSplatDeposit?: boolean;
+    supportsPerPixelWetPaintSourceDeposit?: boolean;
   } = {}
   try {
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE)
@@ -106,6 +107,13 @@ const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilitie
   // The engine is safe to begin a textured / custom-tip watercolor
   // stroke against this renderer.
   caps.supportsTexturedWetSplatDeposit = true
+  // Phase 2B: the wet-deposit fragment shader can sample a per-stamp
+  // pigment atlas to derive a per-pixel K from the resolved
+  // PaintSource — unlocking `paintSamplingSpace: 'stamp'` for
+  // non-solid watercolor (two-tone / tri-color / rainbow inside one
+  // footprint). The engine is safe to begin a stamp-local pigment
+  // sampling watercolor stroke against this renderer.
+  caps.supportsPerPixelWetPaintSourceDeposit = true
   return caps
 }
 
@@ -587,6 +595,36 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
           }
         : null
 
+      // Phase 2B — per-pixel pigment atlas. When every splat in the
+      // batch carries a `pigmentFootprint` (the engine emits them
+      // uniformly per stroke, gated on
+      // `supportsPerPixelWetPaintSourceDeposit`), pack them into one
+      // tall RGBA8 atlas and hand it to the deposit program. The
+      // shader samples by (localUv.x, (splatIdx + localUv.y) /
+      // batchCount) to look up each fragment's pigment color.
+      const firstFootprint = splats[0]?.pigmentFootprint
+      let pigmentAtlas: import('./gl/texture.js').Texture2D | null = null
+      let pigmentAtlasTileSize = 0
+      if (firstFootprint) {
+        pigmentAtlasTileSize = firstFootprint.width
+        const tile = pigmentAtlasTileSize
+        const atlasW = tile
+        const atlasH = tile * splats.length
+        const atlasBuf = new Uint8Array(atlasW * atlasH * 4)
+        let writeOk = true
+        for (let i = 0; i < splats.length; i++) {
+          const fp = splats[i]!.pigmentFootprint
+          if (!fp || fp.width !== tile || fp.height !== tile) {
+            writeOk = false
+            break
+          }
+          atlasBuf.set(fp.pixels, i * tile * tile * 4)
+        }
+        if (writeOk) {
+          pigmentAtlas = createTexture2D(gl, atlasW, atlasH, atlasBuf)
+        }
+      }
+
       entry.pigmentAFbo.bind()
       gl.viewport(0, 0, entry.size.width, entry.size.height)
       wetDeposit.draw(splats, {
@@ -609,7 +647,15 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         // spreading across the boundary in subsequent ticks.
         mask: activeMaskTexture,
         brushCoverage,
+        pigmentAtlas,
+        pigmentAtlasBatchCount: splats.length,
+        pigmentAtlasTileSize,
       })
+      // Atlas textures are single-use per batch — dispose immediately
+      // so we don't accumulate GPU memory across many deposit calls.
+      if (pigmentAtlas) {
+        disposeTexture(gl, pigmentAtlas)
+      }
       // Seed wetMap from the mass DELTA (pigmentA - pigmentB snapshot)
       // so only texels this batch actually painted receive the current
       // brush's wetness / flow. MAX blend still lets overlapping

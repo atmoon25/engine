@@ -187,6 +187,33 @@ export type WetSplatCommand = {
    * first stamp of a stroke (no previous reference to derive a tangent).
    */
   readonly tangent: { readonly dx: number; readonly dy: number }
+  /**
+   * Phase 2B per-pixel footprint pigment. Pre-rasterized RGBA8 bytes
+   * sampled from the resolved PaintSource at every pixel of the stamp
+   * footprint, in stamp-local UV space — `pixels[(y*width + x)*4..+3]`
+   * is the sampled color at `(x/width - 0.5, y/height - 0.5) × stampSize`
+   * relative to the stamp center, before brush rotation/aspect.
+   *
+   * Present only when:
+   *   - the stroke is watercolor with non-solid PaintSource, and
+   *   - the renderer advertises
+   *     {@link RendererCapabilities.supportsPerPixelWetPaintSourceDeposit}.
+   *
+   * The renderer's wet-deposit shader samples this per fragment to
+   * derive a per-pixel K via single-constant Kubelka–Munk back-solving
+   * — replacing `kmColor`'s per-stamp K. Solid PaintSource and the
+   * Phase 2 per-stamp-K path keep `pigmentFootprint` undefined and
+   * use `kmColor` directly.
+   *
+   * Coverage-only contract: this carries pigment color, not coverage.
+   * Brush texture / custom-tip alpha (Phase 2) still modulates mass on
+   * top of the per-pixel K.
+   */
+  readonly pigmentFootprint?: {
+    readonly width: number
+    readonly height: number
+    readonly pixels: Uint8Array
+  }
 }
 
 /**
