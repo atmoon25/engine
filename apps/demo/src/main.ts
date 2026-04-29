@@ -71,9 +71,12 @@ engine.registerBrushTexture('demo-noise', buildNoiseTexture())
 
 // Paper height-map assets for the wet-sim pipeline. Looked up by paperId on
 // the watercolor layer's materialParams; the deposit shader samples these as
-// REPEAT-wrapped R-channel heights to modulate stamp coverage by paper grain.
+// REPEAT-wrapped R-channel heights in document space (Phase 3) to modulate
+// stamp coverage by paper grain. Paper textures live in their own registry,
+// distinct from brush textures, because paper is a property of the surface,
+// not of the brush.
 for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
-  engine.registerBrushTexture(ref, build())
+  engine.registerPaperTexture(ref, build())
 }
 
 const created = engine.createDocument({

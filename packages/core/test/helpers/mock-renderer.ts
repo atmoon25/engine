@@ -58,6 +58,18 @@ export type MockRendererOptions = {
    * pass.
    */
   readonly supportsPerPixelWetPaintSourceDeposit?: boolean
+  /**
+   * When true, the mock advertises
+   * `supportsWatercolorPaperTexture` via
+   * {@link DrawingRenderer.getCapabilities} — needed for engine
+   * tests that exercise Phase 3 watercolor paper / surface texture.
+   * The engine refuses watercolor strokes whose layer requests a
+   * registered paper id with non-zero `paperGrainStrength` when
+   * this flag is missing, so tests that opt into paper behaviour
+   * must set this to true. Defaults to false so the existing
+   * rejection test for paper texture continues to pass.
+   */
+  readonly supportsWatercolorPaperTexture?: boolean
 }
 
 export type MockWetSplatLog = {
@@ -101,6 +113,9 @@ export class MockRenderer implements DrawingRenderer {
       ...(this.options.supportsPerPixelWetPaintSourceDeposit !== undefined
         ? { supportsPerPixelWetPaintSourceDeposit: this.options.supportsPerPixelWetPaintSourceDeposit }
         : {}),
+      ...(this.options.supportsWatercolorPaperTexture !== undefined
+        ? { supportsWatercolorPaperTexture: this.options.supportsWatercolorPaperTexture }
+        : {}),
     }
   }
   attachDocument(snapshot: DocumentSnapshot): void {
@@ -134,6 +149,35 @@ export class MockRenderer implements DrawingRenderer {
     this.calls.push(`releaseBrushTexture:${assetRef}`)
     this.brushTextureCount = Math.max(0, this.brushTextureCount - 1)
   }
+  /**
+   * Phase 3 — paper / surface texture registry. Captured separately
+   * from brush textures so tests can assert that the engine routed a
+   * paper-asset registration to the paper API rather than the brush
+   * API. The mock keeps both a counter and a recorded set of
+   * `(paperId, source)` entries so assertions can introspect the
+   * exact bytes passed in (defensive copy on register so mutating the
+   * caller's buffer afterwards does not change what we recorded).
+   */
+  private readonly paperRegistrations: { paperId: string; source: BrushTextureSource }[] = []
+  private paperTextureCount = 0
+  registerPaperTexture(paperId: string, source: BrushTextureSource): void {
+    this.calls.push(`registerPaperTexture:${paperId}`)
+    this.paperRegistrations.push({
+      paperId,
+      source: source.kind === 'rgba'
+        ? { kind: 'rgba', width: source.width, height: source.height, pixels: new Uint8Array(source.pixels) }
+        : source,
+    })
+    this.paperTextureCount++
+  }
+  releasePaperTexture(paperId: string): void {
+    this.calls.push(`releasePaperTexture:${paperId}`)
+    this.paperTextureCount = Math.max(0, this.paperTextureCount - 1)
+  }
+  getPaperRegistrations(): readonly { paperId: string; source: BrushTextureSource }[] {
+    return this.paperRegistrations
+  }
+  getPaperTextureCount(): number { return this.paperTextureCount }
   getMemoryStats(): RendererMemoryStats {
     const layerBytes = this.layerCount * this.docSize.width * this.docSize.height * 4
     return {

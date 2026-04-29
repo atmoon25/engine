@@ -47,6 +47,8 @@ import {
   type WatercolorPaintSourceState,
   type WatercolorStampPathState,
 } from './watercolor-deposit.js'
+import { resolveWatercolorParams } from '../../materials/watercolor-params.js'
+import { WATERCOLOR_PAPER_NONE } from '../../types/wet-sim.js'
 
 /**
  * FX hooks (bubble spawner, etc.) read a single representative color
@@ -68,6 +70,15 @@ export type StrokeOpsContext = {
   regionMaps: RegionMapRegistry
   paintImages: PaintImageRegistry
   assets: AssetRegistry
+  /**
+   * Phase 3 — engine-side set of paperIds the host has registered
+   * via {@link DrawingEngine.registerPaperTexture}. The watercolor
+   * stroke gate consults this to decide whether the layer is
+   * actually requesting paper texture (vs. holding a stale id with
+   * no asset behind it). Empty by default — strokes pay nothing for
+   * the lookup when no host has registered any paper.
+   */
+  paperTextures: ReadonlySet<string>
   emitChanged: () => void
   emitFinalized: (id: StrokeId) => void
   emitDebug: (payload: StrokeDebugEvent) => void
@@ -426,6 +437,36 @@ export const beginStrokeOp = (
           'or use a renderer that supports per-pixel wet PaintSource ' +
           'deposit.')
       }
+    }
+    // Phase 3 — paper / surface texture capability gate. Resolve the
+    // watercolor params with the merged (brush ∘ layer ∘ defaults)
+    // bag the wet-sim module would see to determine whether the
+    // stroke would actually request a real paper texture: a non-
+    // sentinel `paperId` whose asset is registered with the engine
+    // AND a non-zero `paperGrainStrength`. Both conditions must
+    // hold; either being absent reduces the deposit shader's paper
+    // sampling to a no-op and the renderer doesn't need the
+    // capability.
+    const layerMaterialParams = (layer.kind === 'material_raster')
+      ? layer.materialParams
+      : undefined
+    const resolvedWet = resolveWatercolorParams(
+      brush.material?.params, layerMaterialParams,
+    )
+    const wantsPaper = resolvedWet.paperId !== WATERCOLOR_PAPER_NONE
+      && resolvedWet.paperGrainStrength > 0
+      && ctx.paperTextures.has(resolvedWet.paperId)
+    if (wantsPaper && !caps.supportsWatercolorPaperTexture) {
+      return err('unsupported_feature',
+        'this renderer does not advertise watercolor paper-texture ' +
+        '(supportsWatercolorPaperTexture). The watercolor layer ' +
+        `requested paper '${resolvedWet.paperId}' with non-zero ` +
+        '`paperGrainStrength`, which the wet-sim path cannot honor ' +
+        'without document-fixed paper sampling in the wet-deposit / ' +
+        'capillary / km-composite shaders. Drop the paper (set ' +
+        "`paperId: 'none'` or `paperGrainStrength: 0`), switch to a " +
+        'non-watercolor brush, or use a renderer that supports ' +
+        'watercolor paper texture.')
     }
   }
   const id = strokeId(nextId('stroke'))

@@ -576,7 +576,16 @@ export const ROWS: readonly Row[] = [
     })),
   },
 
-  // ----- Wet-Paper (Phase 2) ------------------------------------------------
+  // ----- Wet-Paper (Phase 3) ------------------------------------------------
+  // Paper texture is a property of the surface / document, not of the brush.
+  // Phase 3 formalises a dedicated paper-texture registry and a renderer
+  // capability gate around it; the visual scenarios below compare:
+  //   * the same watercolor stroke with paperGrainStrength=0 vs different
+  //     registered papers (paper id);
+  //   * paperGrainStrength sweep on rough paper (grain strength);
+  //   * paperScale frequency sweep (paper scale).
+  // Brush textures and paper textures are different axes; see
+  // `Wet-Brush-Texture × Wet-Paper` below for the side-by-side compose.
   {
     section: 'Wet-Paper',
     name: 'paper id',
@@ -1931,9 +1940,12 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
     wetLayerId = wetLayer.value.layerId
     engine.registerBrushAsset({ ref: 'demo-noise', kind: 'texture', source: buildNoiseTexture() })
     engine.registerBrushAsset({ ref: 'demo-star', kind: 'shape', source: buildStarShape() })
-    // Paper height-map assets — looked up by paperId in the wet-deposit shader.
+    // Paper height-map assets — looked up by paperId in the wet-deposit
+    // shader. Phase 3 routes paper textures through the dedicated paper
+    // registry, separate from brush assets, because paper is a property
+    // of the surface, not of the brush.
     for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
-      engine.registerBrushAsset({ ref, kind: 'texture', source: build() })
+      engine.registerPaperTexture(ref, build())
     }
 
     engine.setViewportSize({ width: gridDims.width, height: gridDims.height }, 1)

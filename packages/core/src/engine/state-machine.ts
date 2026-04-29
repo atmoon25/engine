@@ -67,11 +67,13 @@ export const OPS_LEGAL_FROM_STATE: Readonly<Record<EngineState, ReadonlySet<stri
   uninitialized: new Set<string>(),
   booted: new Set<string>([
     'createDocument', 'registerBrush', 'registerBrushTexture', 'releaseBrushTexture',
+    'registerPaperTexture', 'releasePaperTexture',
     'registerModule',
     'configureViewport', 'setViewportSize',
   ]),
   document_open: new Set<string>([
     'closeDocument', 'registerBrush', 'registerBrushTexture', 'releaseBrushTexture',
+    'registerPaperTexture', 'releasePaperTexture',
     'addLayer', 'removeLayer', 'reorderLayer', 'moveLayer',
     'setLayerVisible', 'setLayerLocked', 'setLayerOpacity',
     'setLayerBlendMode', 'setLayerName', 'setActiveLayer',
@@ -84,6 +86,7 @@ export const OPS_LEGAL_FROM_STATE: Readonly<Record<EngineState, ReadonlySet<stri
   ]),
   ready: new Set<string>([
     'closeDocument', 'registerBrush', 'registerBrushTexture', 'releaseBrushTexture',
+    'registerPaperTexture', 'releasePaperTexture',
     'addLayer', 'removeLayer', 'reorderLayer', 'moveLayer',
     'setLayerVisible', 'setLayerLocked', 'setLayerOpacity',
     'setLayerBlendMode', 'setLayerName', 'setActiveLayer',

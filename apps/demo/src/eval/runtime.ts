@@ -129,7 +129,7 @@ export const createEvalRuntime = (deps: RuntimeDeps): EvalRuntime => {
     engine.registerBrushAsset({ ref: 'demo-noise', kind: 'texture', source: buildNoiseTexture() })
     engine.registerBrushAsset({ ref: 'demo-star', kind: 'shape', source: buildStarShape() })
     for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
-      engine.registerBrushAsset({ ref, kind: 'texture', source: build() })
+      engine.registerPaperTexture(ref, build())
     }
 
     engine.setViewportSize({ width, height }, 1)

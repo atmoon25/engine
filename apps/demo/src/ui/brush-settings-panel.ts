@@ -180,11 +180,12 @@ export const wireBrushSettingsPanel = (deps: {
     previewWetLayerId = wetLayer.value.layerId
     previewEngine.setActiveLayer(previewPaintLayerId)
     previewEngine.registerBrushTexture('demo-noise', buildNoiseTexture())
-    // Paper height-maps — the wet-deposit shader looks these up by paperId.
-    // Without these, paperGrainStrength silently falls back to flat paper
-    // and the slider does nothing.
+    // Paper height-maps — Phase 3 paper-texture registry, sampled in
+    // document coordinates by the wet-deposit / capillary / km-composite
+    // shaders. Without these, `paperGrainStrength` silently falls back
+    // to flat paper and the slider does nothing.
     for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
-      previewEngine.registerBrushAsset({ ref, kind: 'texture', source: build() })
+      previewEngine.registerPaperTexture(ref, build())
     }
     previewEngine.applyCameraIntent({ kind: 'zoom_to_fit' })
     previewInitialized = true

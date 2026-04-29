@@ -108,6 +108,25 @@ describe('watercolor params resolver', () => {
     expect(resolved.absorbency).toBe(0.8)
   })
 
+  it("Phase 3: paperId sentinel 'none' resolves through to the resolved bag", () => {
+    const resolved = resolveWatercolorParams(undefined, { paperId: 'none' })
+    expect(resolved.paperId).toBe('none')
+  })
+
+  it("Phase 3: paperGrainStrength is a brush-scope knob (brush wins over layer)", () => {
+    // The layer owns paper identity; the brush owns how strongly it
+    // responds to the paper. A brush stripping `paperGrainStrength` to
+    // 0 yields a watercolor stroke that still references the layer's
+    // paper but ignores its grain modulation — that's a deliberate
+    // dry-brush vs paper-aware split.
+    const resolved = resolveWatercolorParams(
+      { paperGrainStrength: 0 },
+      { paperId: 'rough-300', paperScale: 1.5 },
+    )
+    expect(resolved.paperGrainStrength).toBe(0)
+    expect(resolved.paperId).toBe('rough-300')
+  })
+
   it('ignores non-finite or wrong-typed entries', () => {
     const resolved = resolveWatercolorParams(
       { flow: Number.NaN as unknown as number, bleed: 'hi' as unknown as number },

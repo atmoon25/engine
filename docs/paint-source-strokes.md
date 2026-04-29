@@ -746,12 +746,19 @@ The watercolor-specific rejections are:
   non-CPU-decodable asset — same rejection rules as the masked-
   source path (`invalid_argument` for missing `assetRef`,
   `missing_target` for unregistered or unfulfilled assets).
+* watercolor layer with a registered `paperId` and non-zero
+  `paperGrainStrength` against a renderer that does not advertise
+  `supportsWatercolorPaperTexture` (`unsupported_feature`) —
+  silently dropping paper influence would be the kind of hidden
+  downgrade the spec forbids. Hosts opt out by setting
+  `paperId: 'none'` (the `WATERCOLOR_PAPER_NONE` sentinel) or
+  `paperGrainStrength: 0`.
 
 See *Watercolor as a Material* in
 [`paint-application-pipeline.md`](./paint-application-pipeline.md)
 for the deposit-time semantics, the per-stamp K derivation, the
-Phase 2B per-pixel pigment footprint mechanism, and the Phase 3 /
-Phase 4 roadmap.
+Phase 2B per-pixel pigment footprint mechanism, the Phase 3
+paper-texture model, and the Phase 4 roadmap.
 
 ## Brush-asset ownership and snapshot safety
 
@@ -802,6 +809,11 @@ without affecting the registry.
 | Watercolor brush + procedural / custom texture or custom tip + `supportsTexturedWetSplatDeposit: false` | `unsupported_feature` |
 | Watercolor brush + procedural / custom texture or custom tip + `supportsTexturedWetSplatDeposit: true` | accepted (deposit mass modulated per pixel across the footprint) |
 | Watercolor brush + `texture.mapping === 'rolling'` | `unsupported_feature` |
+| Watercolor layer + registered `paperId` + `paperGrainStrength > 0` + `supportsWatercolorPaperTexture: false` | `unsupported_feature` (Phase 3 — silently dropping paper would downgrade visible behaviour) |
+| Watercolor layer + registered `paperId` + `paperGrainStrength > 0` + `supportsWatercolorPaperTexture: true` | accepted (paper modulates deposit / spread / granulation) |
+| Watercolor layer + `paperId: 'none'` + any `paperGrainStrength` | accepted regardless of paper capability (sentinel disables paper sampling) |
+| Watercolor layer + registered `paperId` + `paperGrainStrength: 0` | accepted regardless of paper capability (paper-aware shaders are no-ops at strength 0) |
+| Watercolor layer + unregistered `paperId` + any `paperGrainStrength` | accepted (no paper asset behind the id; shader binds null and short-circuits) |
 | Non-solid `paint` + custom shape (no `assetRef`)   | `invalid_argument`    |
 | Non-solid `paint` + custom shape (asset missing)   | `missing_target`      |
 | Non-solid `paint` + custom shape (image-bitmap)    | `unsupported_feature` |

@@ -355,22 +355,27 @@ finalPreviewPixel = sampledColor × coverage
 
 ## 4a. Watercolor as a Material
 
-> **Phase 1 + Phase 2 + Phase 2B of making watercolor first-class.**
+> **Phase 1 + Phase 2 + Phase 2B + Phase 3 of making watercolor
+> first-class.**
 > This section documents the contract that landed when watercolor
 > began consuming PaintSource as the initial pigment deposit (Phase
 > 1), when brush texture / custom-tip began modulating wet deposit
-> mass (Phase 2), and when PaintSource pigment K became evaluable
-> per pixel inside a stamp footprint (Phase 2B). Paper / document
-> texture absorbency stays explicitly deferred — see *Phase 3* below.
+> mass (Phase 2), when PaintSource pigment K became evaluable per
+> pixel inside a stamp footprint (Phase 2B), and when paper /
+> surface texture became a first-class material input that decides
+> how the canvas receives and moves pigment after deposit (Phase 3).
 
-**Phase 2 / 2B in one sentence.** Watercolor lets brush texture /
-custom-tip modulate deposition AND PaintSource pigment vary per
-pixel across a stamp footprint. PaintSource defines the initial
-pigment color. Brush texture / custom-tip defines deposit coverage
-/ mass. Watercolor material defines bleed / diffusion / mixing /
-drying behavior.
+**Phase 1 / 2 / 2B / 3 in one sentence.** Watercolor lets brush
+texture / custom-tip modulate deposition AND PaintSource pigment
+vary per pixel across a stamp footprint AND a host-registered
+paper / surface texture decide how the canvas receives, holds,
+resists, and moves the resulting pigment / water. PaintSource
+defines the initial pigment color. Brush texture / custom-tip
+defines deposit coverage / mass through the brush. Paper texture
+defines how the surface receives and moves pigment / water.
+Watercolor material defines bleed / diffusion / mixing / drying.
 
-**Phase 2 / 2B support matrix:**
+**Phase 1 / 2 / 2B / 3 support matrix:**
 
 | Feature                                | Watercolor support |
 | -------------------------------------- | ------------------ |
@@ -382,11 +387,12 @@ drying behavior.
 | custom RGBA tip mask (`shape.kind === 'custom'`) | yes — alpha sampled into stamp-local UV |
 | custom RGBA texture asset (`texture.kind === 'custom'`) | yes — alpha sampled with the texture's mapping |
 | rolling texture mapping                | no — the renderer's rolling sampler is bound to classic stamps and would diverge from the wet deposit's UV space |
-| paper / document absorbency texture    | no — Phase 3       |
-
-Phase 3 will let paper / document texture affect absorbency / spread.
-Phase 2 / 2B only affect deposit coverage / mass and source pigment
-evaluation.
+| asset-backed paper / surface texture   | yes — host registers an RGBA height-map via `engine.registerPaperTexture`; layer references it via `materialParams.paperId`; sampled in document coordinates by the wet-sim shaders. Gated on `RendererCapabilities.supportsWatercolorPaperTexture`. |
+| procedural paper texture               | yes — current paper assets in the demo are deterministic procedural value-noise; the registry is asset-backed (RGBA bytes), so a host can supply procedural-or-photographic source equally. |
+| paper affects initial deposit          | yes — `paperGrainStrength` in the wet-deposit shader multiplies paper height into per-pixel deposit mass (rough paper → broken / toothy deposits, smooth paper → flat). |
+| paper affects diffusion / spread       | yes — `paperTooth` contrast-stretches the paper height in the capillary shader so peaks resist flow and troughs channel water + pigment. |
+| paper affects granulation              | yes — `granulation` (per-brush) sediments pigment in paper troughs at the wet front, on top of the per-pigment-preset baseline. |
+| paper affects wetness seed             | no — the wet seed pass reads pigment-mass deltas only; paper-fixed wetness seeding is Phase 4 polish. |
 
 Capability flags:
 
@@ -398,6 +404,13 @@ Capability flags:
   `paintSamplingSpace: 'stamp'` when missing — accepting them would
   collapse the footprint to a constant K, the silent fallback the
   spec forbids.
+- `supportsWatercolorPaperTexture` — Phase 3 paper / surface texture.
+  The engine refuses watercolor strokes whose layer requests a
+  registered paper id with non-zero `paperGrainStrength` when
+  missing. Paper-disabled watercolor (the sentinel `paperId: 'none'`
+  OR `paperGrainStrength === 0` OR a `paperId` the host never
+  registered) never requires the capability and behaves exactly
+  like the Phase 1/2/2B baseline regardless of renderer support.
 
 Watercolor is a material behavior, not a PaintSource.
 
@@ -625,10 +638,6 @@ toothy paper" preset combines both.
 
 ### What Phase 2 / 2B explicitly do NOT change
 
-* **Paper / document texture does not yet drive absorbency or
-  spread.** Existing `paperGrainStrength` / `paperTooth` knobs are
-  unchanged; they don't read from a host-supplied paper asset yet.
-  That's Phase 3.
 * **Watercolor is still not a PaintSource kind.** It is a material
   behaviour, applied after the PaintSource pigment is deposited. The
   PaintSource union remains the canonical color model.
@@ -636,13 +645,157 @@ toothy paper" preset combines both.
   stamp sampling is byte-stable for those modes; per-fragment K
   would only repeat work without changing visible output.
 
+### Phase 3 — paper / surface texture
+
+Paper texture is a **material / surface** input. It is **not**
+PaintSource. It is **not** brush texture.
+
+```
+PaintSource    = pigment color (the brush deposits pigment;
+                 PaintSource decides which pigment).
+Brush texture  = how that pigment is deposited through the brush
+                 (coverage / mass per pixel, dabs vs grain vs chalk).
+Paper texture  = how the surface receives, holds, resists, and
+                 moves that pigment after deposit (deposit mass
+                 modulation, capillary channelisation, granulation).
+Watercolor     = bleed / diffusion / mixing / pooling / drying that
+                 acts on the deposited pigment + water under the
+                 paper's influence.
+```
+
+#### Engine model
+
+Paper texture lives at **layer / surface scope**, never on the brush:
+
+* `WatercolorLayerParams.paperId: string` — the host-registered
+  paper key, or the sentinel `'none'` (`WATERCOLOR_PAPER_NONE`) to
+  opt out.
+* `WatercolorLayerParams.paperScale: number` — frequency multiplier
+  on the paper-texture sampling UV.
+* `WatercolorLayerParams.absorbency: number` — sheet-scope absorbency
+  knob (existing field; documented in this section for completeness).
+
+Brush-side knobs continue to control how strongly the brush
+*responds* to the layer's paper:
+
+* `WatercolorParams.paperGrainStrength: number (0..1)` — deposit
+  mass × paper height contribution. 0 disables paper modulation
+  entirely (Phase 1/2/2B baseline preserved).
+* `WatercolorParams.paperTooth: number (0..1)` — capillary flow
+  channelisation: peaks resist, troughs channel.
+* `WatercolorParams.granulation: number (0..1)` — sedimenting
+  deposit at the wet front, where pigment falls out of suspension
+  into paper valleys.
+
+A watercolor layer with `paperId: 'cold-press-140'` is "cold press
+paper"; another layer with `paperId: 'rough-300'` is rough paper.
+The layer owns the paper identity; brushes carry their own
+response curve.
+
+#### Registry
+
+Paper textures live in a **dedicated** engine registry, distinct
+from brush textures, because paper is a property of the surface:
+
+```ts
+engine.registerPaperTexture(paperId, source)   // upsert
+engine.releasePaperTexture(paperId)
+```
+
+`source` is a `BrushTextureSource` (RGBA pixels / ImageBitmap /
+ImageData; the R channel carries the height field, 0 = valley,
+1 = peak). The engine takes a defensive copy of RGBA pixel buffers
+at register time so host mutation after the call doesn't reach the
+GPU. The renderer mirror is `DrawingRenderer.registerPaperTexture`
+/ `releasePaperTexture` (optional methods; renderers that don't
+implement paper texture should also not advertise the capability).
+
+Registering the sentinel `'none'` is rejected — that key means
+"no paper", and the engine refuses to let it shadow a real height-
+map.
+
+#### Document-fixed sampling
+
+Paper texture is sampled in **document coordinates**, with REPEAT
+wrap, in every wet-sim shader that reads it (`wet-deposit`,
+`wet-capillary`, `km-composite`, `km-bake`):
+
+```glsl
+vec2 puv = v_docPos * u_paperScale / PAPER_PITCH_PX;
+float h = texture(u_paperTexture, puv).r;
+```
+
+This means:
+
+* two strokes that overlap on the canvas see the **same paper
+  cells** — paper grain remains aligned regardless of stroke order
+  or stamp position;
+* changing the brush's texture mapping (`per-stamp`, `per-stroke`,
+  `document`) **does not** change paper-texture UVs;
+* moving the same stroke to a different document coordinate
+  reveals a different patch of paper. Paper is fixed to the
+  canvas, not to the brush.
+
+No full-document paper buffer is precomputed; sampling is lazy at
+the GPU and matches the canonical contract from § 5 *Texture
+mapping semantics* (`document` mapping) — same UV math, distinct
+sampler.
+
+#### Capability gating
+
+`RendererCapabilities.supportsWatercolorPaperTexture` advertises
+that the wet-sim shaders honour paper texture. The engine refuses
+to begin a watercolor stroke when:
+
+```
+resolved.paperId !== 'none'
+  AND resolved.paperGrainStrength > 0
+  AND the host has registered that paperId
+  AND the renderer does NOT advertise supportsWatercolorPaperTexture.
+```
+
+The rejection is `unsupported_feature` with a clear message — the
+engine does not silently downgrade a paper-aware watercolor stroke
+into a flat one. A host that explicitly opts out (`paperId: 'none'`
+or `paperGrainStrength: 0`) bypasses the gate and runs against any
+renderer.
+
+#### Behaviour summary
+
+Paper texture in Phase 3 affects:
+
+* **Initial deposit.** `paperGrainStrength` × paper height is
+  multiplied into per-pixel deposit mass in `wet-deposit-frag`.
+  Rough paper (high height contrast) breaks deposit into toothy
+  spots; smooth paper (low contrast) leaves uniform pigment.
+* **Diffusion / spread.** `paperTooth` contrast-stretches the paper
+  height in the capillary shader so the wet front channels through
+  troughs and resists peaks. At `paperTooth: 0` the front is
+  circular (Phase 2 baseline); at `paperTooth: 1` it fingers and
+  scallops along paper grain.
+* **Granulation.** At the wet-front deposition pass, where
+  wetness is receding AND paper is in a trough, an extra
+  sedimentation contribution accumulates — modeling heavy pigment
+  falling out of suspension into the paper valley.
+
+Phase 3 **does not** affect:
+
+* **Wetness seed.** Paper-fixed wetness seeding (absorbent paper
+  drinks more water on initial deposit) is Phase 4 polish.
+* **Live fluid interactivity.** No real-time particle simulation;
+  Phase 3 is shader-side material response, not a pluggable fluid
+  solver.
+* **PaintSource sampling.** Paper texture never carries pigment
+  color — it modulates surface response only.
+
 ### Roadmap
 
-* **Phase 3** — paper / document texture absorbency: a host-supplied
-  paper asset drives wet flow geometry and absorbency at deposit
-  time.
 * **Phase 4** — watercolor polish: bleed / edge bloom / granulation
-  / drying refinements that build on Phases 1–3.
+  / drying refinements that build on Phases 1–3 — including
+  paper-fixed wetness seeding so absorbent papers visibly absorb
+  water faster on initial deposit.
+* **Later** — acrylic / impasto material layer, oil / smudge
+  material families.
 
 ## 5. Texture mapping semantics
 

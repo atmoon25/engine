@@ -14,6 +14,7 @@ import { LayerTextureStore } from './surfaces/layer-textures.js'
 import { ActiveStrokeSurface } from './surfaces/active-stroke-surface.js'
 import { ScratchPool } from './surfaces/scratch-pool.js'
 import { BrushTextureStore } from './surfaces/brush-textures.js'
+import { PaperTextureStore } from './surfaces/paper-textures.js'
 import { WetSimStore } from './surfaces/wet-sim-textures.js'
 import { createStampProgram, type StampProgram } from './programs/stamp-program.js'
 import { createCompositeProgram, type CompositeProgram } from './programs/composite-program.js'
@@ -80,6 +81,7 @@ const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilitie
     supportsConstrainedWetStrokes?: boolean;
     supportsTexturedWetSplatDeposit?: boolean;
     supportsPerPixelWetPaintSourceDeposit?: boolean;
+    supportsWatercolorPaperTexture?: boolean;
   } = {}
   try {
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE)
@@ -114,6 +116,16 @@ const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilitie
   // footprint). The engine is safe to begin a stamp-local pigment
   // sampling watercolor stroke against this renderer.
   caps.supportsPerPixelWetPaintSourceDeposit = true
+  // Phase 3: the wet-sim pipeline samples a host-registered paper
+  // height-map in document coordinates (REPEAT wrap) to drive paper-
+  // grain deposit modulation in the deposit shader, capillary
+  // channelisation in the capillary shader, and granulation in the
+  // km-composite / km-bake passes. Paper textures live in the
+  // dedicated `PaperTextureStore` populated by
+  // `registerPaperTexture` — separate from the brush texture store
+  // because paper is a property of the surface / document, not of
+  // the brush.
+  caps.supportsWatercolorPaperTexture = true
   return caps
 }
 
@@ -125,6 +137,13 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
   let active: ActiveStrokeSurface | null = null
   let scratch: ScratchPool | null = null
   let brushTextures: BrushTextureStore | null = null
+  // Phase 3 — host-registered paper / surface height-maps. Keyed by
+  // the `paperId` watercolor layers reference via `materialParams.paperId`.
+  // Sampled in document coordinates by the wet-sim shaders to drive
+  // paper-grain deposit modulation, capillary channelisation, and
+  // granulation. Separate from `brushTextures` because paper texture
+  // is a property of the surface / document, not of the brush.
+  let paperTextures: PaperTextureStore | null = null
   let stamp: StampProgram | null = null
   let composite: CompositeProgram | null = null
   let present: PresentProgram | null = null
@@ -198,6 +217,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     active = new ActiveStrokeSurface(gl)
     scratch = new ScratchPool(gl)
     brushTextures = new BrushTextureStore(gl)
+    paperTextures = new PaperTextureStore(gl)
     wetSim = new WetSimStore(gl)
     stamp = createStampProgram(gl)
     composite = createCompositeProgram(gl)
@@ -229,6 +249,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       active = new ActiveStrokeSurface(gl)
       scratch = new ScratchPool(gl)
       brushTextures = new BrushTextureStore(gl)
+      paperTextures = new PaperTextureStore(gl)
       wetSim = new WetSimStore(gl)
       stamp = createStampProgram(gl)
       composite = createCompositeProgram(gl)
@@ -258,6 +279,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         wetCapillary = null; wetAdvect = null; wetDebugView = null
         wetEdgeDeposit = null
         layers = null; active = null; scratch = null; brushTextures = null
+        paperTextures = null
         wetSim = null
         // Active-stroke asset snapshots reference textures that just
         // got invalidated; null them out so the next deposit batch
@@ -292,6 +314,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       activeMaskTexture = null
       scratch?.dispose(); scratch = null
       brushTextures?.disposeAll(); brushTextures = null
+      paperTextures?.disposeAll(); paperTextures = null
       wetSim?.disposeAll(); wetSim = null
       loss?.dispose(); loss = null
       state?.reset(); state = null
@@ -312,6 +335,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       const activeStats = active?.stats() ?? { hasTexture: false, bytes: 0 }
       const scratchStats = scratch?.stats() ?? { slotCount: 0, totalBytes: 0 }
       const brushStats = brushTextures?.stats() ?? { count: 0, totalBytes: 0 }
+      const paperStats = paperTextures?.stats() ?? { count: 0, totalBytes: 0 }
       const wetStats = wetSim?.stats() ?? { count: 0, totalBytes: 0 }
       return {
         layerTextureBytes: layerStats.totalBytes,
@@ -321,6 +345,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         scratchSlotCount: scratchStats.slotCount,
         brushTextureBytes: brushStats.totalBytes,
         brushTextureCount: brushStats.count,
+        paperTextureBytes: paperStats.totalBytes,
+        paperTextureCount: paperStats.count,
         wetSimBytes: wetStats.totalBytes,
         wetSimLayerCount: wetStats.count,
       }
@@ -375,6 +401,14 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     },
     releaseBrushTexture(assetRef: string) {
       brushTextures?.release(assetRef)
+    },
+
+    registerPaperTexture(paperId: string, source: BrushTextureSource) {
+      if (!paperTextures) throw new Error('WebGL renderer not initialized')
+      paperTextures.register(paperId, source)
+    },
+    releasePaperTexture(paperId: string) {
+      paperTextures?.release(paperId)
     },
 
     beginActiveStroke(_strokeId: StrokeId, config: LockedStrokeConfig) {
@@ -564,8 +598,13 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       const entry = wetSim.ensure(layerId, snapshot.size)
       if (!entry) return
       wetLayerParams.set(layerId, params)
-      const paperTexture = params.paperId && brushTextures
-        ? brushTextures.get(params.paperId)
+      // Phase 3 — paper texture is sampled from the dedicated paper
+      // registry (`registerPaperTexture`), not the brush registry.
+      // The wet-deposit shader gates on `u_paperReady`, so an
+      // unregistered or sentinel `'none'` id binds null and the
+      // shader's paper modulation block stays a no-op.
+      const paperTexture = params.paperId && paperTextures
+        ? paperTextures.get(params.paperId)
         : null
       // Read the real stamp hardness from the active stroke's locked config.
       // Previous versions hardcoded 0.55 here, which made every watercolor
@@ -723,8 +762,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       if (!entry) return
 
       const texelSize = { x: 1 / entry.size.width, y: 1 / entry.size.height }
-      const paperTex = params.paperId && brushTextures
-        ? brushTextures.get(params.paperId)
+      const paperTex = params.paperId && paperTextures
+        ? paperTextures.get(params.paperId)
         : null
       const cellMode = params.cellMode === 'geometric' ? 1 : 0
 
@@ -880,8 +919,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       // tile selected. Pull from the per-layer cache populated by
       // depositWetSplat / beginWetLayer.
       const wetParams = wetLayerParams.get(layerId) ?? null
-      const paperTex = wetParams?.paperId && brushTextures
-        ? brushTextures.get(wetParams.paperId)
+      const paperTex = wetParams?.paperId && paperTextures
+        ? paperTextures.get(wetParams.paperId)
         : null
       const paperRgba = { r: 1, g: 1, b: 1, a: 0 }
       wetEntry.displayFbo.bind()
@@ -1090,7 +1129,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
       let currentBoundFramebuffer: WebGLFramebuffer | null = null as WebGLFramebuffer | null
       const wetSimRef = wetSim
       const kmRef = kmComposite
-      const brushTexturesRef = brushTextures
+      const paperTexturesRef = paperTextures
       // Paper alpha = 0 so the wet layer's display texture is transparent
       // where no pigment has been deposited — the document background (or
       // lower layers) shows through. Stacking respects the declared layer
@@ -1107,8 +1146,8 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
         // entry so presentScene can paper-mask without a round-trip through
         // the engine. Phase 2 stores them on the entry via depositWetSplat.
         const wetParams = wetLayerParams.get(layerId) ?? null
-        const paperTex = wetParams && wetParams.paperId && brushTexturesRef
-          ? brushTexturesRef.get(wetParams.paperId)
+        const paperTex = wetParams && wetParams.paperId && paperTexturesRef
+          ? paperTexturesRef.get(wetParams.paperId)
           : null
         // Render K-M compositor output into the layer's display texture.
         const prev: WebGLFramebuffer | null = currentBoundFramebuffer
