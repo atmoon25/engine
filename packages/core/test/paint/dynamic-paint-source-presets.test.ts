@@ -153,14 +153,48 @@ describe('createTwoToneMarkerPaint', () => {
     expect(right.r).toBeCloseTo(0, 2)
   })
 
-  it('exactly at the midline transitions cleanly', () => {
+  it('outside the AA transition zone, halves stay flat-color', () => {
+    // 4 doc pixels off the midline is well outside the default
+    // 2-pixel transition zone, so the two samples should still be
+    // near pure red / pure blue (max color distance).
     const paint = createTwoToneMarkerPaint(RED, BLUE, { halfExtent: 32 })
-    const justLeft = sampleAt(paint, -0.5)
-    const justRight = sampleAt(paint, 0.5)
-    // The hard mid-stop means each half stays its own color through
-    // the whole footprint. Distance between the two should be near
-    // the maximum (red↔blue).
-    expect(colorDistance(justLeft, justRight)).toBeGreaterThan(1.5)
+    const farLeft = sampleAt(paint, -4)
+    const farRight = sampleAt(paint, 4)
+    expect(colorDistance(farLeft, farRight)).toBeGreaterThan(1.5)
+  })
+
+  it('default transition zone anti-aliases the midline', () => {
+    // The pixel exactly on the midline should land in the soft
+    // transition zone — neither pure red nor pure blue, but a
+    // visible blend. This is the fix for the jaggy midline.
+    const paint = createTwoToneMarkerPaint(RED, BLUE, { halfExtent: 32 })
+    const mid = sampleAt(paint, 0)
+    expect(mid.r).toBeGreaterThan(0.1)
+    expect(mid.b).toBeGreaterThan(0.1)
+  })
+
+  it('transitionPixels: 0 reverts to a razor-sharp step', () => {
+    const sharp = createTwoToneMarkerPaint(RED, BLUE, {
+      halfExtent: 32, transitionPixels: 0,
+    })
+    const justLeft = sampleAt(sharp, -0.5)
+    const justRight = sampleAt(sharp, 0.5)
+    // No AA → adjacent pixels alternate pure A and pure B.
+    expect(colorDistance(justLeft, justRight)).toBeGreaterThan(1.9)
+  })
+
+  it('transitionPixels widens with brush size in pixel space', () => {
+    // For a smaller halfExtent the same transitionPixels produces a
+    // proportionally wider eps in offset units — but the transition
+    // STILL spans 2 doc pixels in the brush footprint. Probe at
+    // pixel-distance ±2 from the midline: well outside the zone, so
+    // pure A / pure B.
+    const small = createTwoToneMarkerPaint(RED, BLUE, { halfExtent: 8 })
+    const large = createTwoToneMarkerPaint(RED, BLUE, { halfExtent: 64 })
+    expect(sampleAt(small, -2).r).toBeCloseTo(1, 1)
+    expect(sampleAt(small, 2).b).toBeCloseTo(1, 1)
+    expect(sampleAt(large, -2).r).toBeCloseTo(1, 1)
+    expect(sampleAt(large, 2).b).toBeCloseTo(1, 1)
   })
 })
 
