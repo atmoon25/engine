@@ -88,10 +88,11 @@ const countPaintedAndHoles = (
   forEachLayerTile(
     harness.renderer, harness.layerId,
     harness.docWidth, harness.docHeight, harness.tileSize,
-    (tx, _ty, tile) => {
+    (tx, ty, tile) => {
       const ts = harness.tileSize
+      // Translate (ty, r) → absolute docY (y-up tile bytes).
       for (let r = 0; r < ts; r++) {
-        const docY = ts - 1 - r
+        const docY = ty * ts + (ts - 1 - r)
         if (docY < yMin || docY > yMax) continue
         for (let lx = 0; lx < ts; lx++) {
           const docX = tx * ts + lx
@@ -252,10 +253,10 @@ const countAlphaTransitions = (
   forEachLayerTile(
     harness.renderer, harness.layerId,
     harness.docWidth, harness.docHeight, harness.tileSize,
-    (tx, _ty, tile) => {
+    (tx, ty, tile) => {
       const ts = harness.tileSize
       for (let r = 0; r < ts; r++) {
-        const docY = ts - 1 - r
+        const docY = ty * ts + (ts - 1 - r)
         if (docY < yBand.min || docY > yBand.max) continue
         let prev = -1
         for (let lx = 0; lx < ts; lx++) {
@@ -507,10 +508,10 @@ export const scenario_textureRegionClipping = (): PaintSourceQAScenarioResult =>
     let outside = 0
     forEachLayerTile(
       harness.renderer, harness.layerId, harness.docWidth, harness.docHeight, harness.tileSize,
-      (tx, _ty, tile) => {
+      (tx, ty, tile) => {
         const ts = harness.tileSize
         for (let r = 0; r < ts; r++) {
-          const docY = ts - 1 - r
+          const docY = ty * ts + (ts - 1 - r)
           if (docY >= fixture.height) continue
           for (let lx = 0; lx < ts; lx++) {
             const docX = tx * ts + lx
@@ -570,10 +571,14 @@ const collectAlphaBytes = (
   forEachLayerTile(
     harness.renderer, harness.layerId,
     harness.docWidth, harness.docHeight, harness.tileSize,
-    (tx, _ty, tile) => {
+    (tx, ty, tile) => {
       const ts = harness.tileSize
+      // Tile bytes are y-up: row 0 is the bottom of the doc tile.
+      // Translate (ty, r) → absolute docY so a 256-tall doc with two
+      // tile rows doesn't have the (empty) ty=1 tile overwrite the
+      // band the ty=0 tile already filled.
       for (let r = 0; r < ts; r++) {
-        const docY = ts - 1 - r
+        const docY = ty * ts + (ts - 1 - r)
         if (docY < yMin || docY > yMax) continue
         for (let lx = 0; lx < ts; lx++) {
           const docX = tx * ts + lx
@@ -622,8 +627,13 @@ export const scenario_textureSolidVsRainbow = (): PaintSourceQAScenarioResult =>
       if (bSolid !== bRainbow) mismatches++
     }
     ab.expect(
+      'compared a non-trivial number of pixels',
+      compared > 100,
+      `compared=${compared} — band selection missed the stroke`,
+    )
+    ab.expect(
       'texture coverage envelope matches across paint sources',
-      mismatches < compared * 0.05,
+      compared > 0 && mismatches < Math.max(1, compared * 0.05),
       `${mismatches} of ${compared} alpha buckets disagree (>5% means texture is colorizing)`,
     )
     return {
