@@ -131,10 +131,19 @@ export const createEngineTuningWizard = (
     }
   }
 
+  const advanceStep = (delta: 1 | -1): void => {
+    const idx = TUNING_STEPS.findIndex(s => s.id === state.get().activeStepId)
+    if (idx === -1) return
+    const next = TUNING_STEPS[idx + delta]
+    if (next) state.setActiveStep(next.id)
+  }
+
   const stepPage: WizardStepPage = createWizardStepPage({
     container: stepContainer,
     state,
     onRunScenario,
+    onAdvance: () => advanceStep(1),
+    onBack: () => advanceStep(-1),
   })
   const exportPanel: ExportPanel = createExportPanel({
     container: stepContainer,

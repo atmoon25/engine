@@ -413,3 +413,136 @@
 .tw-status-failed { background: #3d1f1f; color: #f29b9b; }
 .tw-status-needs_revisit { background: #2c1f3d; color: #b48bff; }
 .tw-status-complete { background: #1f3d1f; color: #a4e3a4; }
+
+/* ---- Tuning lab (live multi-strip canvas) ----------------------------- */
+
+.tw-lab {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.tw-lab-headline {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-soft);
+}
+
+.tw-lab-canvas-wrap {
+  position: relative;
+  background: var(--canvas-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.tw-lab-canvas {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
+.tw-lab-strip-labels {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+}
+
+.tw-lab-strip-label {
+  position: absolute;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  color: rgba(20, 25, 30, 0.6);
+  font-weight: 500;
+  text-shadow: 0 0 2px rgba(255, 255, 255, 0.7);
+  pointer-events: none;
+}
+
+.tw-lab-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.tw-lab-status {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.tw-lab-strips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.tw-lab-strip-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.tw-lab-strip-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tw-lab-strip-controls .tw-control-row {
+  grid-template-columns: 110px 1fr auto;
+}
+
+.tw-control-widget {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tw-control-widget input[type=range] { flex: 1 1 auto; }
+
+/* ---- Reference (collapsible explanation) ----------------------------- */
+
+.tw-reference {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 12px 10px;
+}
+
+.tw-reference > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-soft);
+  padding: 6px 0;
+  user-select: none;
+}
+
+.tw-reference[open] > summary { color: var(--text); }
+
+.tw-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.tw-step-action-spacer { flex: 1 1 auto; }
+
+.tw-btn-primary {
+  background: var(--accent);
+  color: white;
+  border-color: var(--accent);
+}
+
+.tw-btn-primary:hover { background: var(--accent-hover); }

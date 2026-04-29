@@ -38,16 +38,30 @@ Phase 4 — Final review / export
 ```
 
 The side nav lists every step grouped by phase. The center pane
-renders the active step with a consistent template:
+leads with a **live tuning lab**: a real engine canvas with several
+strokes already drawn so you can look, tune, and move on without
+context-switching to the canvas tab.
+
+The page layout is:
 
 - header (title, plain-English summary, pipeline-stage badge)
-- explanation (why it matters, what to look for, ideal result, common
-  failure signs)
-- live tuning controls
+- **live tuning lab** — canvas with N stacked strips, each showing
+  a real engine stroke at a different parameter value (e.g.
+  size-small / size-default / size-large for the size step). Below
+  the canvas, each strip has its own controls so you can fine-tune
+  the value and watch the stroke re-render. A "Replay strokes"
+  button re-runs all strokes (and re-runs wet-sim ticks for
+  watercolor labs so you can watch drying behavior again).
+- step-decision buttons (Mark passed / warning / fail / Needs
+  revisit) plus a primary **"Mark passed + Next →"** button so
+  the common path through the wizard is one click.
+- a collapsible **Reference** section with the original
+  why-it-matters / what-to-look-for / ideal / common-failure-signs
+  metadata.
 - focused QA checklist
+- recommended scenarios (with delegated runners where wired)
 - contextual debug overlays
 - per-step notes
-- step-decision buttons
 
 Every step takes one of these statuses:
 
@@ -176,13 +190,50 @@ The unit test
 step's scenario refs resolve and that all paint-source-qa delegates
 point at known scenario ids.
 
+## How the live tuning lab works
+
+Each step that benefits from a live canvas has a `TuningLabSpec`
+in `apps/demo/src/tuning/tuning-labs.ts` describing:
+
+- a base brush preset id (from `apps/demo/src/brushes/families.ts`)
+- a target layer (`paint_raster` or `watercolor`)
+- a stroke pattern from the existing render-harness (`scurve`,
+  `straight`, `pressure-ramp`, `jagged`, `single-stamp`)
+- an optional wet-sim `tickCount` (watercolor labs)
+- an array of **strips**
+
+A strip pairs:
+
+1. an `initialMutate(def)` that seeds its baseline (e.g. "set spacing
+   to 0.08"), and
+2. a list of `controls` (slider / select / toggle / color) bound to
+   `apply(def, value)` mutations so dragging the slider re-renders
+   that strip.
+
+The lab spawns its own `createDrawingEngine` + WebGL renderer on a
+private canvas, registers the brush variant for each strip, and
+draws the stroke at the strip's Y band using the same
+`drawStrokeInCell` helper the visual-tests grid uses. After all
+strips run, watercolor labs run their configured ticks and bake the
+wet layer so the stroke shows its diffused / dried state.
+
+Adding a lab to a new step is a registry edit: add an entry keyed
+by step id under `TUNING_LABS`. No UI changes required; the step
+page picks it up automatically.
+
 ## Limitations of V1
 
-- Live tuning controls capture and persist values into `tunedConfig`
-  but do not yet drive the host engine — the user still tunes the
-  canvas tab manually and the wizard records the chosen values for
-  the Codex handoff. Controls explicitly marked `wired: false` are
-  rendered as documented placeholders.
+- Live labs cover the most common single-system steps (setup,
+  size/spacing/hardness/smoothing, brush texture, watercolor knobs,
+  paper grain, opacity progression). Steps whose behavior is
+  inherently canvas-tab driven (PaintSource selection, region
+  constraints, custom-tip uploads) render a "lab not yet wired"
+  notice with guidance to drive them on the canvas tab and use
+  delegated scenarios.
+- The lab uses one solid color per strip when it cannot meaningfully
+  reproduce the canvas-tab feature. Multi-color PaintSources, region
+  clipping, fill behavior, and undo / redo flows are exercised on
+  the canvas + PaintSource QA tabs.
 - Debug overlays are listed per step but most are not yet wired into
   the host renderer. The wizard tracks which overlays the user wants
   enabled and includes them in the bug report so Codex knows which
