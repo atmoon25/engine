@@ -44,7 +44,7 @@ one scenario; many have several. Each scenario produces:
 | `cancel`          | `paint-source-stroke-cancel`, `region-brush-cancel`                    |
 | `brush-assets`    | `textured-rainbow-stroke`, `custom-tip-solid-stroke`, `custom-tip-image-texture-stroke`, `textured-region-brush`, `document-texture-rainbow-stroke`, `document-texture-two-stroke-alignment`, `document-texture-region-brush`, `rolling-texture-rejected` |
 | `texture-library` | `texture-library-grain`, `texture-library-paper-grain`, `texture-library-chalk`, `texture-library-crayon`, `texture-library-weave`, `texture-library-canvas`, `texture-library-dots`, `texture-library-speckle`, `texture-library-sponge`, `texture-library-hatch`, `texture-library-crosshatch`, `texture-scale-small-vs-large`, `texture-document-alignment`, `texture-per-stroke-divergence`, `texture-per-stroke-direction`, `texture-per-stamp-repeat`, `texture-region-clipping`, `texture-solid-vs-rainbow` |
-| `dynamic-paint`   | `dynamic-paint-rainbow-trail`, `dynamic-paint-fire-trail`, `dynamic-paint-ocean-trail`, `dynamic-paint-sunset-trail`, `dynamic-paint-two-tone-marker`, `dynamic-paint-tricolor-crayon`, `dynamic-paint-candy-stripe`, `dynamic-paint-edge-highlight`, `dynamic-paint-sampling-space-comparison` |
+| `dynamic-paint`   | `dynamic-paint-rainbow-trail`, `dynamic-paint-fire-trail`, `dynamic-paint-ocean-trail`, `dynamic-paint-sunset-trail`, `dynamic-paint-two-tone-marker`, `dynamic-paint-directional-two-tone`, `dynamic-paint-tricolor-crayon`, `dynamic-paint-candy-stripe`, `dynamic-paint-edge-highlight`, `dynamic-paint-sampling-space-comparison` |
 
 The full list comes from `listScenarios()` (or look at
 `apps/demo/src/qa/paint-source-scenarios.ts`).

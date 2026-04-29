@@ -23,6 +23,7 @@ import type {
 } from '@drawtopia/engine-core'
 import {
   createCandyStripePaint,
+  createDirectionalTwoTonePaint,
   createEdgeHighlightPaint,
   createFireTrailPaint,
   createOceanTrailPaint,
@@ -312,6 +313,20 @@ export const scenario_dynamicPaintTwoToneMarker = (): PaintSourceQAScenarioResul
     },
     buildPaint: () => createTwoToneMarkerPaint(COLOR_RED, COLOR_BLUE, { halfExtent: 8 }),
     samplingSpace: 'stamp',
+    minDistinctDominantChannels: 2,
+  })
+
+export const scenario_dynamicPaintDirectionalTwoTone = (): PaintSourceQAScenarioResult =>
+  runDynamicPresetScenario({
+    meta: {
+      id: 'dynamic-paint-directional-two-tone',
+      name: 'Directional Two-Tone (stroke)',
+      category: 'dynamic-paint',
+      description:
+        'Color A on the left of the stroke direction, Color B on the right. Built on linear-gradient running along V (perpendicular to stamp tangent) + stroke sampling. The split rotates with the path.',
+    },
+    buildPaint: () => createDirectionalTwoTonePaint(COLOR_RED, COLOR_BLUE, { halfWidth: 8 }),
+    samplingSpace: 'stroke',
     minDistinctDominantChannels: 2,
   })
 

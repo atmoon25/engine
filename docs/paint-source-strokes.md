@@ -208,7 +208,8 @@ preset is a builder function that returns a regular `PaintSource`:
 | Fire Trail               | `createFireTrailPaint`           | `'stroke'`                 | `linear-gradient` (yellow→red, mirror) |
 | Ocean Trail              | `createOceanTrailPaint`          | `'stroke'`                 | `linear-gradient` (foam→navy, mirror) |
 | Sunset Trail             | `createSunsetTrailPaint`         | `'stroke'`                 | `linear-gradient` (gold→indigo, mirror) |
-| Two-Tone Marker          | `createTwoToneMarkerPaint`       | `'stamp'`                  | `linear-gradient` (hard mid-stop) |
+| Two-Tone Marker          | `createTwoToneMarkerPaint`       | `'stamp'`                  | `linear-gradient` (hard mid-stop, document-axis x split) |
+| Directional Two-Tone     | `createDirectionalTwoTonePaint`  | `'stroke'`                 | `linear-gradient` (hard mid-stop, V-axis split — split rotates with path) |
 | Tri-Color Crayon         | `createTriColorCrayonPaint`      | `'stamp'`                  | `linear-gradient` (three flat bands) |
 | Candy Stripe             | `createCandyStripePaint`         | `'stroke'` *or* `'stamp'`  | `linear-gradient` (repeating bands) |
 | Edge Highlight           | `createEdgeHighlightPaint`       | `'stamp'`                  | `radial-gradient` (center → rim) |
@@ -231,10 +232,23 @@ engine.beginStroke({
 }, beginEvent)
 
 // Two-Tone Marker = left/right gradient PaintSource + stamp sampling.
+// (Document-axis split — colorA always on document-left of brush
+// center, colorB always on document-right, regardless of stroke
+// direction.)
 engine.beginStroke({
   brushId, toolMode: 'draw', layerId,
   paint: createTwoToneMarkerPaint(red, blue, { halfExtent: 16 }),
   paintSamplingSpace: 'stamp',
+}, beginEvent)
+
+// Directional Two-Tone ("snake") = V-axis gradient + stroke sampling.
+// colorA stays on the LEFT of the stroke direction, colorB on the
+// RIGHT. The split rotates with the path — drawing in a curve, the
+// two colors stay anchored to "left of motion" and "right of motion".
+engine.beginStroke({
+  brushId, toolMode: 'draw', layerId,
+  paint: createDirectionalTwoTonePaint(red, blue, { halfWidth: 16 }),
+  paintSamplingSpace: 'stroke',
 }, beginEvent)
 ```
 

@@ -3,7 +3,8 @@ import type {
   PaintImageAssetId,
 } from '@drawtopia/engine-core'
 import {
-  createCandyStripePaint, createEdgeHighlightPaint, createFireTrailPaint,
+  createCandyStripePaint, createDirectionalTwoTonePaint,
+  createEdgeHighlightPaint, createFireTrailPaint,
   createOceanTrailPaint, createRainbowTrailPaint, createSunsetTrailPaint,
   createTriColorCrayonPaint, createTwoToneMarkerPaint,
 } from '@drawtopia/engine-core'
@@ -27,6 +28,7 @@ export type PaintSourceStrokeStyle =
   | 'dynamic-ocean-trail'
   | 'dynamic-sunset-trail'
   | 'dynamic-two-tone-marker'
+  | 'dynamic-directional-two-tone'
   | 'dynamic-tricolor-crayon'
   | 'dynamic-candy-stripe'
   | 'dynamic-edge-highlight'
@@ -46,6 +48,7 @@ const DYNAMIC_RECOMMENDED_SAMPLING: Readonly<Record<string, PaintSourceStrokeSam
   'dynamic-ocean-trail': 'stroke',
   'dynamic-sunset-trail': 'stroke',
   'dynamic-candy-stripe': 'stroke',
+  'dynamic-directional-two-tone': 'stroke',
   'dynamic-two-tone-marker': 'stamp',
   'dynamic-tricolor-crayon': 'stamp',
   'dynamic-edge-highlight': 'stamp',
@@ -65,6 +68,7 @@ const DYNAMIC_STYLE_HINT: Readonly<Record<string, string>> = {
   'dynamic-ocean-trail': 'Trail follows stroke distance.',
   'dynamic-sunset-trail': 'Trail follows stroke distance.',
   'dynamic-candy-stripe': 'Stripes follow stroke distance.',
+  'dynamic-directional-two-tone': 'Color A stays left of stroke direction; B stays right. Works on any brush.',
   'dynamic-two-tone-marker': 'Best with smooth low-jitter brushes (Marker).',
   'dynamic-tricolor-crayon': 'Best with smooth low-jitter brushes (Marker).',
   'dynamic-edge-highlight': 'Best with smooth low-jitter brushes (Marker).',
@@ -311,6 +315,12 @@ export const wirePaintSourceStrokePanel = (
           { ...colorA, a: colorA.a * opacityScalar },
           { ...colorB, a: colorB.a * opacityScalar },
           { halfExtent: Math.max(2, sizePx) },
+        )
+      case 'dynamic-directional-two-tone':
+        return createDirectionalTwoTonePaint(
+          { ...colorA, a: colorA.a * opacityScalar },
+          { ...colorB, a: colorB.a * opacityScalar },
+          { halfWidth: Math.max(2, sizePx) },
         )
       case 'dynamic-tricolor-crayon': {
         // Three colors derived from colorA, colorB, and a midpoint

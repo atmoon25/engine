@@ -42,6 +42,7 @@ export type DynamicPaintSourcePresetId =
   | 'ocean-trail'
   | 'sunset-trail'
   | 'two-tone-marker'
+  | 'directional-two-tone'
   | 'tri-color-crayon'
   | 'candy-stripe'
   | 'edge-highlight'
@@ -226,6 +227,60 @@ export const createSunsetTrailPaint = (
 export type TwoToneMarkerOptions = {
   /** Stamp half-extent in doc pixels. Default 32. */
   readonly halfExtent?: number
+}
+
+export type DirectionalTwoToneOptions = {
+  /**
+   * Half-width of the gradient along V (perpendicular to stroke
+   * tangent), in doc pixels. Pixels at `V <= -halfWidth` clamp to
+   * `colorLeft`; `V >= +halfWidth` clamp to `colorRight`. Match
+   * this to the brush stamp size so the gradient spans the brush
+   * footprint. Default 16.
+   */
+  readonly halfWidth?: number
+}
+
+/**
+ * Directional Two-Tone — `colorLeft` on the left side of the stroke
+ * direction, `colorRight` on the right side. The split rotates with
+ * the stroke: drawing in a curve, the colors stay anchored to "left
+ * of motion" and "right of motion" respectively (the snake metaphor).
+ *
+ * Built on `linear-gradient` + `paintSamplingSpace: 'stroke'`. The
+ * engine feeds the PaintSource `(U, V)` where U is cumulative path
+ * distance and V is perpendicular distance from the stamp tangent.
+ * A gradient running along V (`from: (0, -halfWidth), to: (0, +halfWidth)`)
+ * therefore splits the brush footprint by stroke-perpendicular
+ * position, with the split orientation rotating with the path.
+ *
+ * Compared to {@link createTwoToneMarkerPaint} which splits along
+ * stamp-local x (always document-axis-aligned), this preset is
+ * insensitive to brush position jitter — adjacent stamps share the
+ * same path tangent, so the V axis is stable across overlapping
+ * stamps even on jittery brushes like Pencil or Crayon.
+ *
+ * Hard mid-stops keep the two halves flat-color rather than
+ * blending through the middle. The `repeat` mode is `clamp` (the
+ * default) so anything past the half-width edges stays at the
+ * dominant side instead of wrapping back.
+ */
+export const createDirectionalTwoTonePaint = (
+  colorLeft: ColorRGBA,
+  colorRight: ColorRGBA,
+  options: DirectionalTwoToneOptions = {},
+): LinearGradientPaintSource => {
+  const half = options.halfWidth ?? 16
+  return {
+    kind: 'linear-gradient',
+    from: { x: 0, y: -half },
+    to: { x: 0, y: half },
+    stops: [
+      { offset: 0, color: colorLeft },
+      { offset: 0.499, color: colorLeft },
+      { offset: 0.501, color: colorRight },
+      { offset: 1, color: colorRight },
+    ],
+  }
 }
 
 /**
@@ -494,6 +549,19 @@ export const builtInDynamicPaintSourcePresets: readonly DynamicPaintSourcePreset
         { r: 0.10, g: 0.42, b: 0.85, a: 1 },
       ),
       recommendedSamplingSpace: 'stamp',
+      tags: ['multi-color'],
+    },
+    {
+      id: 'directional-two-tone',
+      name: 'Directional Two-Tone',
+      description:
+        'Like a snake: left of stroke direction = color A, right of stroke direction = color B. The split rotates with the path. Insensitive to brush position jitter (works on Pencil too).',
+      paint: createDirectionalTwoTonePaint(
+        { r: 0.95, g: 0.20, b: 0.25, a: 1 },
+        { r: 0.10, g: 0.42, b: 0.85, a: 1 },
+        { halfWidth: 16 },
+      ),
+      recommendedSamplingSpace: 'stroke',
       tags: ['multi-color'],
     },
     {

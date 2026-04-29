@@ -27,7 +27,8 @@ import type {
 import { beginEvent, endEvent, moveEvent } from '../helpers/input-fixtures.js'
 import {
   createRainbowTrailPaint, createFireTrailPaint,
-  createTwoToneMarkerPaint, createTriColorCrayonPaint,
+  createTwoToneMarkerPaint, createDirectionalTwoTonePaint,
+  createTriColorCrayonPaint,
   createCandyStripePaint, createEdgeHighlightPaint,
   builtInDynamicPaintSourcePresets,
 } from '../../src/paint/dynamic-paint-source-presets.js'
@@ -187,6 +188,58 @@ describe('Dynamic PaintSource presets — engine integration', () => {
     }
     expect(redDominant).toBeGreaterThan(0)
     expect(blueDominant).toBeGreaterThan(0)
+  })
+
+  it('directional two-tone (stroke sampling) split rotates with the stroke direction', () => {
+    // The Directional Two-Tone preset is a linear gradient running
+    // along the V (perpendicular) axis with stroke sampling. The
+    // engine feeds the PaintSource (U, V) where V is perpendicular
+    // distance from the stamp's tangent — so for a horizontal
+    // stroke (tangent +x), V is +y direction; for a vertical
+    // stroke (tangent +y), V is the -x direction. The split must
+    // therefore rotate with the stroke: which side of the trail is
+    // colorLeft vs colorRight depends on stroke direction.
+    const left = { r: 1, g: 0, b: 0, a: 1 }
+    const right = { r: 0, g: 0, b: 1, a: 1 }
+    const paint = createDirectionalTwoTonePaint(left, right, { halfWidth: 12 })
+
+    // 1. Horizontal stroke moving +x (tangent (+1, 0)). V axis is
+    //    perpendicular: V = -dx*tdy + dy*tdx = dy. Pixels at y > stroke
+    //    have V > 0 → colorRight (blue). Pixels at y < stroke have
+    //    V < 0 → colorLeft (red).
+    const horiz = makeEngine()
+    drawStroke(horiz, paint, 'stroke', 80, 380, 100)
+    const aboveHoriz = sampleColorsAlongRow(horiz, 96, [200])[0]!  // y < 100 (smaller y)
+    const belowHoriz = sampleColorsAlongRow(horiz, 104, [200])[0]! // y > 100
+    expect(aboveHoriz.a).toBeGreaterThan(0)
+    expect(belowHoriz.a).toBeGreaterThan(0)
+    expect(aboveHoriz.r).toBeGreaterThan(aboveHoriz.b)  // y<100 → V<0 → red (left)
+    expect(belowHoriz.b).toBeGreaterThan(belowHoriz.r)  // y>100 → V>0 → blue (right)
+
+    // 2. Vertical stroke moving +y (tangent (0, +1)). V axis:
+    //    V = -dx*1 + dy*0 = -dx. Pixels at x > stroke have V < 0 →
+    //    colorLeft (red); pixels at x < stroke have V > 0 →
+    //    colorRight (blue). Note: this is the OPPOSITE side of the
+    //    "left" half-document compared to the horizontal stroke,
+    //    because the gradient axis rotated with the stroke.
+    const vert = makeEngine()
+    const r = vert.engine.beginStroke({
+      brushId: 'b1', toolMode: 'draw', layerId: vert.layerId,
+      paint, paintSamplingSpace: 'stroke',
+    }, beginEvent(120, 40, 0))
+    if (!r.ok) throw new Error(`begin: ${r.error.message}`)
+    const moves: { x: number; y: number; t: number }[] = []
+    for (let i = 1; i <= 12; i++) {
+      moves.push({ x: 120, y: 40 + 12 * i, t: i * 5 })
+    }
+    vert.engine.appendInput(r.value.strokeId, moveEvent(moves))
+    vert.engine.finalizeStroke(r.value.strokeId, endEvent(120, 184, 70))
+    const rightOfVert = sampleColorsAlongRow(vert, 100, [124])[0]!  // x > 120
+    const leftOfVert = sampleColorsAlongRow(vert, 100, [116])[0]!   // x < 120
+    expect(rightOfVert.a).toBeGreaterThan(0)
+    expect(leftOfVert.a).toBeGreaterThan(0)
+    expect(rightOfVert.r).toBeGreaterThan(rightOfVert.b)  // V<0 → red
+    expect(leftOfVert.b).toBeGreaterThan(leftOfVert.r)    // V>0 → blue
   })
 
   it('tri-color crayon paints three distinguishable bands across the stroke', () => {

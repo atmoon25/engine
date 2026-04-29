@@ -61,7 +61,8 @@ import {
   scenario_textureSolidVsRainbow,
 } from './scenarios/paint-source-texture-library.js'
 import {
-  scenario_dynamicPaintCandyStripe, scenario_dynamicPaintEdgeHighlight,
+  scenario_dynamicPaintCandyStripe, scenario_dynamicPaintDirectionalTwoTone,
+  scenario_dynamicPaintEdgeHighlight,
   scenario_dynamicPaintFireTrail, scenario_dynamicPaintOceanTrail,
   scenario_dynamicPaintRainbowTrail, scenario_dynamicPaintSamplingSpaceComparison,
   scenario_dynamicPaintSunsetTrail, scenario_dynamicPaintTriColorCrayon,
@@ -374,6 +375,14 @@ const REGISTRY: readonly RegistryEntry[] = [
     description:
       'Stamp-local left/right split between two colors. Stamp sampling so the split travels with each dab.',
     run: scenario_dynamicPaintTwoToneMarker,
+  },
+  {
+    id: 'dynamic-paint-directional-two-tone',
+    name: 'Directional Two-Tone (stroke)',
+    category: 'dynamic-paint',
+    description:
+      'Color A on the left of the stroke direction, Color B on the right. Built on linear-gradient running along V (perpendicular to stamp tangent) + stroke sampling. The split rotates with the path.',
+    run: scenario_dynamicPaintDirectionalTwoTone,
   },
   {
     id: 'dynamic-paint-tricolor-crayon',

@@ -20,6 +20,7 @@ import {
   createOceanTrailPaint,
   createSunsetTrailPaint,
   createTwoToneMarkerPaint,
+  createDirectionalTwoTonePaint,
   createTriColorCrayonPaint,
   createCandyStripePaint,
   createEdgeHighlightPaint,
@@ -48,8 +49,8 @@ describe('dynamic PaintSource presets — registry', () => {
   it('exposes all expected preset ids', () => {
     const ids = builtInDynamicPaintSourcePresets.map(p => p.id).sort()
     expect(ids).toEqual([
-      'candy-stripe', 'edge-highlight', 'fire-trail',
-      'ocean-trail', 'rainbow-trail', 'sunset-trail',
+      'candy-stripe', 'directional-two-tone', 'edge-highlight',
+      'fire-trail', 'ocean-trail', 'rainbow-trail', 'sunset-trail',
       'tri-color-crayon', 'two-tone-marker',
     ])
   })
@@ -160,6 +161,42 @@ describe('createTwoToneMarkerPaint', () => {
     // the whole footprint. Distance between the two should be near
     // the maximum (red↔blue).
     expect(colorDistance(justLeft, justRight)).toBeGreaterThan(1.5)
+  })
+})
+
+describe('createDirectionalTwoTonePaint', () => {
+  it('splits along the V (perpendicular) axis at the local origin', () => {
+    // The builder returns a linear gradient with from=(0, -half),
+    // to=(0, +half). When sampled at engine-supplied stroke-local
+    // (U, V) coordinates, the U component is irrelevant — the
+    // gradient direction has no x component — and V<0 maps to
+    // colorLeft, V>0 maps to colorRight. The hard mid-stops keep
+    // each half a flat color.
+    const left: ColorRGBA = { r: 1, g: 0, b: 0, a: 1 }
+    const right: ColorRGBA = { r: 0, g: 0, b: 1, a: 1 }
+    const paint = createDirectionalTwoTonePaint(left, right, { halfWidth: 16 })
+    // At the origin (V=0) the sample is right at the hard mid-stop
+    // and resolves to colorRight (the right-hand stop wins ties).
+    // Probe a few V values:
+    const above = sampleAt(paint, 999, -10)  // V=-10, U=999 (irrelevant)
+    const below = sampleAt(paint, -42, 10)   // V=+10, U=-42  (irrelevant)
+    const farLeft = sampleAt(paint, 0, -100) // clamps to colorLeft
+    const farRight = sampleAt(paint, 0, 100) // clamps to colorRight
+    expect(above.r).toBeCloseTo(1, 2)
+    expect(above.b).toBeCloseTo(0, 2)
+    expect(below.b).toBeCloseTo(1, 2)
+    expect(below.r).toBeCloseTo(0, 2)
+    expect(farLeft.r).toBeCloseTo(1, 2)
+    expect(farRight.b).toBeCloseTo(1, 2)
+  })
+
+  it('U axis is irrelevant — same V samples to the same color regardless of U', () => {
+    const left: ColorRGBA = { r: 1, g: 0, b: 0, a: 1 }
+    const right: ColorRGBA = { r: 0, g: 0, b: 1, a: 1 }
+    const paint = createDirectionalTwoTonePaint(left, right, { halfWidth: 16 })
+    const a = sampleAt(paint, -1000, -8)
+    const b = sampleAt(paint, +1000, -8)
+    expect(a).toEqual(b)
   })
 })
 

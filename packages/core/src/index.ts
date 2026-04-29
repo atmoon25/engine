@@ -112,6 +112,7 @@ export {
   createOceanTrailPaint,
   createSunsetTrailPaint,
   createTwoToneMarkerPaint,
+  createDirectionalTwoTonePaint,
   createTriColorCrayonPaint,
   createCandyStripePaint,
   createEdgeHighlightPaint,
@@ -121,7 +122,8 @@ export type {
   DynamicPaintSourcePreset, DynamicPaintSourcePresetId,
   DynamicPaintSourcePresetTag,
   RainbowTrailPaintOptions, LinearTrailPaintOptions,
-  TwoToneMarkerOptions, TriColorCrayonOptions,
+  TwoToneMarkerOptions, DirectionalTwoToneOptions,
+  TriColorCrayonOptions,
   CandyStripeOptions, EdgeHighlightOptions,
   ProceduralStripeAlternative,
 } from './paint/dynamic-paint-source-presets.js'

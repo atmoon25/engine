@@ -56,6 +56,7 @@ const REQUIRED_SCENARIO_IDS: readonly PaintSourceQAScenarioId[] = [
   'dynamic-paint-ocean-trail',
   'dynamic-paint-sunset-trail',
   'dynamic-paint-two-tone-marker',
+  'dynamic-paint-directional-two-tone',
   'dynamic-paint-tricolor-crayon',
   'dynamic-paint-candy-stripe',
   'dynamic-paint-edge-highlight',
