@@ -277,40 +277,48 @@ list them so hosts can pick brushes / present UX hints accordingly.
 
 #### Stamp sampling reads cleanest on smooth, low-jitter brushes
 
-Stamp sampling reads at `(pixel - stamp.center)` and the engine's
-parity rule says **the stamp with the highest coverage at a pixel
-owns its color** (so re-sampling a later stamp can't retroactively
-change preview pixels). On a smooth brush like Marker — zero
-position jitter, hard tip — every stamp on the stroke axis agrees
-on stamp-local x, so Two-Tone / Tri-Color / Edge Highlight render
-as a clean A/B (or A/B/C) split.
+Stamp sampling reads at `(pixel - stamp.center)`. Each stamp's
+contribution is source-over'd into the cache, so the LAST stamp
+to touch a pixel sits on top. On a smooth brush like Marker —
+zero position jitter, hard tip, opacity 1 — adjacent stamps share
+the same stroke axis, every stamp's footprint covers the pixel
+with full coverage, and Two-Tone / Tri-Color / Edge Highlight
+render as a clean A/B (or A/B/C) split centered on the trailing
+edge of the stroke.
 
 On a brush with `dynamics.jitter.position` (Pencil's
 `jitter.position: 0.25`, Crayon, etc.), adjacent stamps land at
-slightly different jittered centers. Two overlapping stamps see
-different stamp-local x for the same canvas pixel — and the
-"highest coverage wins" rule turns that into a stippled mosaic
-rather than a clean split.
+slightly different jittered centers. Each stamp's contribution
+samples in its OWN jittered frame, and source-over blends those
+contributions together — the visible split looks softer / more
+stippled than on Marker because no single stamp's frame
+dominates.
 
-There are no engine knobs to fix this without breaking parity: the
-stamp's frame is what makes "stamp sampling" stamp-sampling. Pick
-a low-jitter brush for stamp-sampled presets, or use a
-stroke-sampled preset (Rainbow / Fire / Ocean / Candy Stripe)
-instead.
+The stamp's frame is intrinsic to "stamp sampling". Pick a
+low-jitter brush for stamp-sampled presets, or use a stroke-
+sampled preset (Rainbow / Fire / Ocean / Candy Stripe) instead —
+those sample in stroke-local coordinates so position jitter
+doesn't perturb the U axis.
 
-#### Drawing back over your own active stroke does not re-color
+#### Stamps source-over within the stroke
 
-Per-pixel coverage is **monotonic within a single stroke**. A new
-stamp at a pixel only re-colors that pixel when its coverage
-strictly increases (a new stamp wins ownership). This is the
-parity invariant the engine guarantees — without it, a later stamp
-would silently re-sample at a different stamp-local origin and
-break preview = final under stamp / stroke sampling.
+Each stamp samples the resolved PaintSource in its own frame and
+**source-overs** its premultiplied contribution into the cache
+pixel. Drawing back over your own active stroke therefore stacks
+newer stamps on top of older ones — the natural brush UX.
 
-The visible UX: dragging back across an in-progress stroke does
-not appear to "land on top" — the older portion stays. Lift the
-pen and start a new stroke, and the new stroke source-overs onto
-the previous one normally.
+Preview = final still holds. The cache pixels are the single
+source of truth: the renderer's preview API receives these exact
+bytes and finalize commits them verbatim onto the layer. Pixels
+that later stamps don't touch keep their bytes unchanged, so a
+preview tile snapshot taken mid-stroke still matches the
+post-finalize layer for those pixels (the existing parity tests
+exercise exactly this property).
+
+Implementation note: this replaces an earlier "highest coverage
+wins per-pixel ownership" rule. Both rules preserve preview /
+final parity, but source-over is the one that lines up with how
+real-world brushes feel.
 
 ## Sparse tile storage
 

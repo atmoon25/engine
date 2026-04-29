@@ -18,21 +18,28 @@ import { resolvePaintSource } from '../../src/engine/operations/paint-source.js'
 import type { StampCommand } from '../../src/types/renderer.js'
 
 /**
- * Review Blocker 1 regression coverage.
+ * Preview / final parity under multi-batch appends.
  *
- * The pre-fix colorize path picked the "currently nearest stamp" at
+ * The legacy colorize path picked the "currently nearest stamp" at
  * recolor time, so adding new stamps later could retroactively change
  * an old preview tile's RGB sample basis under stroke / stamp
  * sampling spaces — even on pixels whose coverage didn't change.
  *
- * The post-fix invariant: a previewed pixel's RGB can only change
- * when its coverage strictly increases (a new stamp wins ownership).
- * When the pixel's coverage stays the same, its RGB must be
- * byte-identical between preview and the post-finalize layer.
+ * The current rasterizer source-overs each stamp's contribution
+ * inline into the paint-aware cache: every stamp samples the
+ * PaintSource in its own frame, and its premultiplied contribution
+ * is blended onto the existing cache pixel as it rasterizes. Source-
+ * over alpha is monotonic-increasing, so a pixel that no later
+ * stamp touches (alpha unchanged from preview to post-finalize) is
+ * also byte-identical RGB-wise — no retroactive re-sample, no
+ * pen-up pop on that pixel.
  *
- * That is the precise definition of "no pen-up pop" — the user
- * never sees a pixel's color shift unless the brush has actually
- * touched it harder.
+ * The tests here capture a preview snapshot mid-stroke, run more
+ * appendInputs, finalize, then assert: across pixels whose alpha
+ * stayed the same between preview and post-finalize, RGB also
+ * stayed the same. That is the precise definition of "no pen-up
+ * pop on stable-coverage pixels" — the user never sees a pixel's
+ * color shift unless the brush has actually touched it more.
  */
 
 const brush: BrushDefinition = {

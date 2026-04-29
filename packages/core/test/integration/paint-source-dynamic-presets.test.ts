@@ -162,35 +162,31 @@ describe('Dynamic PaintSource presets — engine integration', () => {
     expect(lateG).toBeLessThan(earlyG + 1)
   })
 
-  it('two-tone marker (stamp sampling) paints distinct colors above vs below the stroke axis', () => {
+  it('two-tone marker (stamp sampling) paints both halves of the gradient along the stroke', () => {
     const ctx = makeEngine()
-    // Use up/down extents so we can compare stamp-local +V vs -V
-    // pixels for a horizontal stroke (V axis runs perpendicular to
-    // the brush's tangent for stroke sampling, but for STAMP
-    // sampling we use stamp-local x — so a vertical stamp halves
-    // the brush. Run a horizontal stroke and look at the columns
-    // immediately to the left and right of a stamp center.)
-    //
-    // Two-tone uses a horizontal x split — so for each stamp, pixels
-    // at stamp-local x<0 (left of the stamp center) sample colorA
-    // and x>0 sample colorB. Reading a couple of rows centered on
-    // the stroke gives us pixels both sides of the brush axis.
+    // Stamp sampling reads at (pixel - stamp.center). Under source-
+    // over within the stroke, each stamp's contribution stacks on
+    // top of earlier stamps, so the LAST stamp's footprint shows
+    // the cleanest A/B split (its bytes sit on top). Earlier
+    // stamps' B halves stay visible in the regions later stamps
+    // didn't touch — so along the stroke the painted strip
+    // contains BOTH colorA-dominant and colorB-dominant pixels.
     const colorA = { r: 1, g: 0, b: 0, a: 1 }
     const colorB = { r: 0, g: 0, b: 1, a: 1 }
     const paint = createTwoToneMarkerPaint(colorA, colorB, { halfExtent: 32 })
     drawStroke(ctx, paint, 'stamp', 80, 200, 80)
-    // Sample two pixels horizontally adjacent to a stamp center
-    // along the stroke: left-of-center should lean red, right-of-
-    // center should lean blue.
-    const yRow = 80
-    // Pick a stamp center mid-stroke. Stamps are spaced ~0.4 *
-    // size = 0.4 * 14 = 5.6 px, so any x ~ 130 lies near a stamp.
-    const left = sampleColorsAlongRow(ctx, yRow, [124])[0]!
-    const right = sampleColorsAlongRow(ctx, yRow, [136])[0]!
-    expect(left.a).toBeGreaterThan(0)
-    expect(right.a).toBeGreaterThan(0)
-    expect(left.r).toBeGreaterThan(left.b)
-    expect(right.b).toBeGreaterThan(right.r)
+    // Scan the painted row and bucket pixels into A-dominant
+    // (red) vs B-dominant (blue). Both buckets must be non-empty.
+    let redDominant = 0
+    let blueDominant = 0
+    for (let x = 80; x <= 210; x++) {
+      const c = sampleColorsAlongRow(ctx, 80, [x])[0]!
+      if (c.a === 0) continue
+      if (c.r > c.b) redDominant++
+      else if (c.b > c.r) blueDominant++
+    }
+    expect(redDominant).toBeGreaterThan(0)
+    expect(blueDominant).toBeGreaterThan(0)
   })
 
   it('tri-color crayon paints three distinguishable bands across the stroke', () => {
@@ -232,35 +228,26 @@ describe('Dynamic PaintSource presets — engine integration', () => {
     engine.finalizeStroke(r.value.strokeId, endEvent(350, 130, 15))
 
     const ctx = { engine, renderer, layerId }
-    // Bands map to stamp-local x ranges
-    //   [-24, -8] → A (red), [-8, 8] → B (green), [8, 24] → C (blue).
-    // For a horizontal stroke with stamp centers near x=150..350, a
-    // pixel at x=146 is well inside the red band of every nearby
-    // stamp; x=150 is in the green band; x=170 is in the blue band
-    // of the stamp centered at 150 (and also visible since brush
-    // radius is 30).
-    // Probe these in a row that lies inside the brush footprint.
+    // Under source-over within the stroke, the LAST stamp's
+    // footprint shows the cleanest A/B/C split — its bytes sit on
+    // top of everything earlier. The end of this stroke is at
+    // x=350 with stamp size 60 (radius 30) and halfExtent 24, so
+    // bands map relative to the last stamp center as:
+    //   [-24, -8] → A (red),  [-8, 8] → B (green),  [8, 24] → C (blue).
+    // Probe a row inside the last stamp's footprint and require
+    // the painted strip contains all three dominant channels
+    // somewhere across the stroke.
     const dominantOf = (c: { r: number; g: number; b: number; a: number }): number =>
       c.r >= c.g && c.r >= c.b ? 0 : c.g >= c.b ? 1 : 2
-    // Sample multiple pixels per band so antialiasing/smoothing
-    // doesn't accidentally tie the dominant channel.
-    const collect = (xs: number[], y = 130): number[] => {
-      const out: number[] = []
-      for (const x of xs) {
-        const c = sampleColorsAlongRow(ctx, y, [x])[0]!
-        if (c.a > 0) out.push(dominantOf(c))
-      }
-      return out
+    const seen = new Set<number>()
+    for (let x = 130; x <= 380; x++) {
+      const c = sampleColorsAlongRow(ctx, 130, [x])[0]!
+      if (c.a === 0) continue
+      seen.add(dominantOf(c))
     }
-    // Stamp at start position 150: look at x=130 (stamp-local -20 →
-    // red), x=150 (stamp-local 0 → green), x=170 (stamp-local +20 →
-    // blue).
-    const reds = collect([128, 130, 132])
-    const greens = collect([149, 150, 151])
-    const blues = collect([168, 170, 172])
-    expect(reds).toContain(0)
-    expect(greens).toContain(1)
-    expect(blues).toContain(2)
+    expect(seen.has(0)).toBe(true)  // red band visible somewhere
+    expect(seen.has(1)).toBe(true)  // green band visible somewhere
+    expect(seen.has(2)).toBe(true)  // blue band visible somewhere
   })
 
   it('candy stripe (stroke sampling) repeats predictably along the stroke', () => {
@@ -351,6 +338,71 @@ describe('Dynamic PaintSource presets — engine integration', () => {
       expect(Math.abs(c1.g - c2.g)).toBeLessThan(20)
       expect(Math.abs(c1.b - c2.b)).toBeLessThan(20)
     }
+  })
+
+  it('drawing back over the same stroke layers newer stamps on top of older ones', () => {
+    // Regression for "newer portion goes BEHIND older portion when
+    // you draw back over your own active stroke" — the user-visible
+    // symptom of monotonic per-pixel ownership. Under source-over
+    // within the stroke, stamps that revisit a pixel should stack
+    // on top, so the FINAL color at the overlap reflects the
+    // latest pass through that region (not the first).
+    //
+    // Strategy: do a single continuous stroke that paints a band
+    // first as solid red, then immediately retraces the same path
+    // as solid blue (changing the resolved paint isn't possible
+    // mid-stroke, so we use stroke-distance sampling with a hard
+    // mid-stop linear gradient — first half of the stroke samples
+    // red, second half samples blue, and the second half re-treads
+    // the same canvas pixels). With monotonic ownership the
+    // overlap stayed red; under source-over it ends up blue-
+    // dominant.
+    const ctx = makeEngine()
+    // Linear gradient along stroke distance: red on [0, 0.499],
+    // blue on [0.501, 1]. With period=400 and a stroke that goes
+    // out 200 px then comes back, the outbound half samples red
+    // and the return half samples blue.
+    const paint: PaintSource = {
+      kind: 'linear-gradient',
+      from: { x: 0, y: 0 },
+      to: { x: 400, y: 0 },
+      stops: [
+        { offset: 0, color: { r: 1, g: 0, b: 0, a: 1 } },
+        { offset: 0.499, color: { r: 1, g: 0, b: 0, a: 1 } },
+        { offset: 0.501, color: { r: 0, g: 0, b: 1, a: 1 } },
+        { offset: 1, color: { r: 0, g: 0, b: 1, a: 1 } },
+      ],
+      repeat: 'clamp',
+    }
+    const r = ctx.engine.beginStroke({
+      brushId: 'b1', toolMode: 'draw', layerId: ctx.layerId,
+      paint, paintSamplingSpace: 'stroke',
+    }, beginEvent(150, 100, 0))
+    if (!r.ok) throw new Error(`begin: ${r.error.message}`)
+    const moves: { x: number; y: number; t: number }[] = []
+    // Outbound: 150 → 350 (200 px of red sampling).
+    for (let i = 1; i <= 10; i++) {
+      moves.push({ x: 150 + 20 * i, y: 100, t: i * 5 })
+    }
+    // Return: 350 → 150 (200 px of blue sampling, retreading the
+    // same canvas pixels).
+    for (let i = 1; i <= 10; i++) {
+      moves.push({ x: 350 - 20 * i, y: 100, t: 50 + i * 5 })
+    }
+    ctx.engine.appendInput(r.value.strokeId, moveEvent(moves))
+    ctx.engine.finalizeStroke(r.value.strokeId, endEvent(150, 100, 105))
+    // Sample the overlap region (the band that both passes
+    // covered). Source-over means the second-pass blue lands on
+    // top of the first-pass red, so the final pixels lean blue.
+    let bluePixels = 0
+    let redPixels = 0
+    for (let x = 200; x <= 300; x++) {
+      const c = sampleColorsAlongRow(ctx, 100, [x])[0]!
+      if (c.a === 0) continue
+      if (c.b > c.r) bluePixels++
+      else if (c.r > c.b) redPixels++
+    }
+    expect(bluePixels).toBeGreaterThan(redPixels)
   })
 
   it('undo + redo restore byte-identical layers (history stable)', () => {
