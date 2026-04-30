@@ -204,14 +204,16 @@ export const createEngineTuningWizard = (
     const session = state.get()
     sideNav.render(session)
     const activeStep = getTuningStep(session.activeStepId)
-    clearChildren(stepContainer)
     if (!activeStep) {
+      clearChildren(stepContainer)
       stepContainer.append(el('p', { className: 'tw-text-warning' }, [
         `Active step "${session.activeStepId}" not found in registry.`,
       ]))
       return
     }
     if (activeStep.phase === 'export') {
+      stepPage.dispose()
+      clearChildren(stepContainer)
       exportPanel.render(session)
     } else {
       stepPage.render(activeStep, session)

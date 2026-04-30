@@ -269,7 +269,8 @@ export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage =
     // step we keep the lab live so re-renders (e.g. after marking a
     // QA check) don't tear down the canvas + reset the user's
     // slider tweaks.
-    const stepChanged = step.id !== lastStepId
+    const hasMountedStepPage = deps.container.querySelector('.tw-step-page') !== null
+    const stepChanged = step.id !== lastStepId || !hasMountedStepPage
     if (stepChanged) {
       activeLab?.dispose()
       activeLab = null
@@ -325,7 +326,9 @@ export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage =
 
       const labSpec = getTuningLab(step.id)
       if (labSpec) {
-        activeLab = createTuningLab(labContainer, labSpec)
+        activeLab = createTuningLab(labContainer, labSpec, {
+          onValuesChange: values => deps.state.setTunedConfigValue(step.id, values),
+        })
       } else {
         labContainer.append(renderLabFallback(step))
       }

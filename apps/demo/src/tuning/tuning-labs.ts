@@ -26,7 +26,7 @@ import {
 
 const ALLOWED_TEXTURE_KINDS: readonly BrushTextureKind[] = [
   'none', 'grain', 'paper-grain', 'chalk', 'crayon', 'weave', 'canvas',
-  'dots', 'speckle',
+  'dots', 'speckle', 'sponge', 'hatch', 'crosshatch', 'custom',
 ]
 
 const ALLOWED_TEXTURE_MAPPINGS: readonly BrushTextureMapping[] = [
@@ -76,7 +76,9 @@ const setTextureKind = (def: BrushDefinition, kind: string): BrushDefinition => 
     kind: kind as BrushTextureKind,
     mapping: def.texture?.mapping ?? 'per-stroke',
     ...(def.texture?.scale !== undefined ? { scale: def.texture.scale } : {}),
-    ...(def.texture?.assetRef !== undefined ? { assetRef: def.texture.assetRef } : {}),
+    ...(kind === 'custom'
+      ? { assetRef: def.texture?.assetRef ?? 'demo-noise' }
+      : def.texture?.assetRef !== undefined ? { assetRef: def.texture.assetRef } : {}),
   }
   return { ...def, texture: next }
 }
@@ -126,6 +128,20 @@ const textureRandomRotationControl: LabControl = {
   kind: 'toggle', id: 'textureRandomRotation', label: 'Random rotation',
   defaultValue: false, apply: setTextureRandomRotation,
 }
+
+const diagnosticTextureControls = (
+  kind: string,
+  scale = 0.45,
+  mapping: BrushTextureMapping = 'per-stamp',
+): readonly LabControl[] => [
+  sizeControl(48),
+  spacingControl(0.45),
+  { ...textureKindFullControl, defaultValue: kind } as LabControl,
+  { ...textureScaleControl, defaultValue: scale } as LabControl,
+  { ...textureMappingControl, defaultValue: mapping } as LabControl,
+  textureRotationControl,
+  textureRandomRotationControl,
+]
 
 const setMaterialParam = (
   def: BrushDefinition,
@@ -408,7 +424,6 @@ const textureKindFullControl: LabControl = {
   kind: 'select', id: 'kind', label: 'Texture kind',
   options: [
     { value: 'none', label: 'None' },
-    { value: 'noise', label: 'Noise' },
     { value: 'grain', label: 'Grain' },
     { value: 'paper-grain', label: 'Paper grain' },
     { value: 'chalk', label: 'Chalk' },
@@ -417,6 +432,10 @@ const textureKindFullControl: LabControl = {
     { value: 'weave', label: 'Weave' },
     { value: 'dots', label: 'Dots' },
     { value: 'speckle', label: 'Speckle' },
+    { value: 'sponge', label: 'Sponge' },
+    { value: 'hatch', label: 'Hatch' },
+    { value: 'crosshatch', label: 'Crosshatch' },
+    { value: 'custom', label: 'Custom noise' },
   ],
   defaultValue: 'none', apply: setTextureKind,
 }
@@ -424,14 +443,7 @@ const textureKindFullControl: LabControl = {
 const textureKindStrip = (kind: string, label: string): LabStrip => ({
   id: `tex-${kind}`, label,
   initialMutate: def => setTextureKind(def, kind),
-  controls: [
-    sizeControl(36),
-    { ...textureKindFullControl, defaultValue: kind },
-    textureScaleControl,
-    textureMappingControl,
-    textureRotationControl,
-    textureRandomRotationControl,
-  ],
+  controls: diagnosticTextureControls(kind),
 })
 
 labs['brush-texture'] = {
@@ -447,7 +459,11 @@ labs['brush-texture'] = {
     {
       id: 'tex-none', label: 'No texture (baseline)',
       initialMutate: def => setTextureKind(def, 'none'),
-      controls: [sizeControl(36), { ...textureKindFullControl, defaultValue: 'none' }],
+      controls: [
+        sizeControl(48),
+        spacingControl(0.45),
+        { ...textureKindFullControl, defaultValue: 'none' },
+      ],
     },
     textureKindStrip('grain', 'Grain'),
     textureKindStrip('paper-grain', 'Paper grain'),
@@ -455,9 +471,12 @@ labs['brush-texture'] = {
     textureKindStrip('crayon', 'Crayon'),
     textureKindStrip('canvas', 'Canvas'),
     textureKindStrip('weave', 'Weave'),
-    textureKindStrip('noise', 'Noise'),
     textureKindStrip('dots', 'Dots'),
     textureKindStrip('speckle', 'Speckle'),
+    textureKindStrip('sponge', 'Sponge'),
+    textureKindStrip('hatch', 'Hatch'),
+    textureKindStrip('crosshatch', 'Crosshatch'),
+    textureKindStrip('custom', 'Custom noise'),
     // Scale-sweep row — same kind, three scales, so the user can
     // see how scale changes the look without having to dial it on
     // every strip individually.
@@ -467,7 +486,12 @@ labs['brush-texture'] = {
         ...setTextureKind(def, 'grain'),
         texture: { ...setTextureKind(def, 'grain').texture!, scale: 0.5 },
       }),
-      controls: [sizeControl(36), { ...textureScaleControl, defaultValue: 0.5 }],
+      controls: [
+        sizeControl(48),
+        spacingControl(0.45),
+        { ...textureScaleControl, defaultValue: 0.5 },
+        { ...textureMappingControl, defaultValue: 'per-stamp' },
+      ],
     },
     {
       id: 'tex-scale-large', label: 'Grain — large scale (2.5)',
@@ -475,7 +499,12 @@ labs['brush-texture'] = {
         ...setTextureKind(def, 'grain'),
         texture: { ...setTextureKind(def, 'grain').texture!, scale: 2.5 },
       }),
-      controls: [sizeControl(36), { ...textureScaleControl, defaultValue: 2.5 }],
+      controls: [
+        sizeControl(48),
+        spacingControl(0.45),
+        { ...textureScaleControl, defaultValue: 2.5 },
+        { ...textureMappingControl, defaultValue: 'per-stamp' },
+      ],
     },
     // PaintSource × texture — confirms color and coverage stay
     // separate (texture punches holes in coverage; PaintSource
@@ -485,9 +514,10 @@ labs['brush-texture'] = {
       paintSource: rainbowGradient(),
       initialMutate: def => setTextureKind(def, 'grain'),
       controls: [
-        sizeControl(36),
-        textureScaleControl,
-        textureMappingControl,
+        sizeControl(48),
+        spacingControl(0.45),
+        { ...textureScaleControl, defaultValue: 0.45 },
+        { ...textureMappingControl, defaultValue: 'per-stamp' },
       ],
     },
   ],
@@ -733,11 +763,20 @@ const rimIntensityControl = (defaultValue: number): LabControl => ({
   apply: (def, v) => setMaterialParam(def, 'rimIntensity', v),
 })
 
+const edgeDarkeningDiagnosticBase = (def: BrushDefinition): BrushDefinition => {
+  let next = setStampSize(def, 80)
+  next = setMaterialParam(next, 'pigmentLoad', 0.45)
+  next = setMaterialParam(next, 'flow', 0.5)
+  next = setMaterialParam(next, 'paperGrainStrength', 0)
+  next = setMaterialParam(next, 'dryingRate', 0.3)
+  return next
+}
+
 labs['watercolor-edge-darkening'] = {
   basePresetId: 'preset-watercolor-round',
   layer: 'watercolor',
   strokePattern: 'straight',
-  tickCount: 35,
+  tickCount: 60,
   animateDrying: true,
   headline:
     'Edge darkening creates the rim around a stroke. The lab pairs three edgeDarkening '
@@ -747,7 +786,7 @@ labs['watercolor-edge-darkening'] = {
   strips: [
     {
       id: 'edge-min', label: 'edgeDarkening 0.0 (flat wash)',
-      initialMutate: def => setStampSize(setMaterialParam(def, 'edgeDarkening', 0.0), 80),
+      initialMutate: def => setMaterialParam(edgeDarkeningDiagnosticBase(def), 'edgeDarkening', 0.0),
       controls: [
         sizeControl(80),
         wcParamSlider('edgeDarkening', 'Edge darkening', 0.0),
@@ -757,7 +796,7 @@ labs['watercolor-edge-darkening'] = {
     },
     {
       id: 'edge-default', label: 'edgeDarkening 0.1 (default)',
-      initialMutate: def => setStampSize(setMaterialParam(def, 'edgeDarkening', 0.1), 80),
+      initialMutate: def => setMaterialParam(edgeDarkeningDiagnosticBase(def), 'edgeDarkening', 0.1),
       controls: [
         sizeControl(80),
         wcParamSlider('edgeDarkening', 'Edge darkening', 0.1),
@@ -766,32 +805,38 @@ labs['watercolor-edge-darkening'] = {
       ],
     },
     {
-      id: 'edge-max', label: 'edgeDarkening 1.0 (strong rim)',
-      initialMutate: def => setStampSize(setMaterialParam(def, 'edgeDarkening', 1.0), 80),
-      controls: [
-        sizeControl(80),
-        wcParamSlider('edgeDarkening', 'Edge darkening', 1.0),
-        rimWidthControl(0.18),
-        rimIntensityControl(1.0),
-      ],
-    },
-    {
-      id: 'edge-narrow-rim', label: 'edgeDarkening 0.6, narrow rimWidth (0.05)',
+      id: 'edge-max', label: 'edgeDarkening 1.0, rimIntensity 2.0 (strong rim)',
       initialMutate: def => setMaterialParam(
-        setMaterialParam(setStampSize(def, 80), 'edgeDarkening', 0.6),
-        'rimWidth', 0.05,
+        setMaterialParam(edgeDarkeningDiagnosticBase(def), 'edgeDarkening', 1.0),
+        'rimIntensity', 2.0,
       ),
       controls: [
         sizeControl(80),
-        wcParamSlider('edgeDarkening', 'Edge darkening', 0.6),
+        wcParamSlider('edgeDarkening', 'Edge darkening', 1.0),
+        rimWidthControl(0.12),
+        rimIntensityControl(2.0),
+      ],
+    },
+    {
+      id: 'edge-narrow-rim', label: 'edgeDarkening 0.8, narrow rimWidth (0.05)',
+      initialMutate: def => setMaterialParam(
+        setMaterialParam(
+          setMaterialParam(edgeDarkeningDiagnosticBase(def), 'edgeDarkening', 0.8),
+          'rimWidth', 0.05,
+        ),
+        'rimIntensity', 1.8,
+      ),
+      controls: [
+        sizeControl(80),
+        wcParamSlider('edgeDarkening', 'Edge darkening', 0.8),
         rimWidthControl(0.05),
-        rimIntensityControl(1.0),
+        rimIntensityControl(1.8),
       ],
     },
     {
       id: 'edge-wide-rim', label: 'edgeDarkening 0.6, wide rimWidth (0.4)',
       initialMutate: def => setMaterialParam(
-        setMaterialParam(setStampSize(def, 80), 'edgeDarkening', 0.6),
+        setMaterialParam(edgeDarkeningDiagnosticBase(def), 'edgeDarkening', 0.6),
         'rimWidth', 0.4,
       ),
       controls: [
@@ -1150,6 +1195,10 @@ const setShapeRotation = (def: BrushDefinition, valueDeg: number): BrushDefiniti
 const setShapeRandomRotation = (def: BrushDefinition, value: boolean): BrushDefinition => ({
   ...def, shape: { ...def.shape, randomRotation: value },
 })
+const setCustomTip = (def: BrushDefinition): BrushDefinition => ({
+  ...def,
+  shape: { ...def.shape, kind: 'custom', assetRef: 'demo-star' },
+})
 
 const aspectControl: LabControl = {
   kind: 'slider', id: 'aspect', label: 'Aspect ratio',
@@ -1177,43 +1226,43 @@ labs['custom-tip'] = {
     + 'the static rotation knob). Custom-tip uploads still happen on the Canvas tab.',
   strips: [
     {
-      id: 'silhouette-flat', label: 'Single stamp — flat tip (aspect 0.3, 0°)',
+      id: 'silhouette-tall', label: 'Custom star — tall single stamp (aspect 0.3, 0°)',
       stroke: 'single-stamp',
-      initialMutate: def => setShapeAspect(setShapeRotation(setStampSize(def, 100), 0), 0.3),
+      initialMutate: def => setShapeAspect(setShapeRotation(setStampSize(setCustomTip(def), 48), 0), 0.3),
       controls: [
-        sizeControl(100),
+        sizeControl(48),
         { ...aspectControl, defaultValue: 0.3 },
         shapeRotationControl,
       ],
     },
     {
-      id: 'silhouette-tall', label: 'Single stamp — tall tip (aspect 2.5, 0°)',
+      id: 'silhouette-flat', label: 'Custom star — flat single stamp (aspect 2.5, 0°)',
       stroke: 'single-stamp',
-      initialMutate: def => setShapeAspect(setShapeRotation(setStampSize(def, 100), 0), 2.5),
+      initialMutate: def => setShapeAspect(setShapeRotation(setStampSize(setCustomTip(def), 48), 0), 2.5),
       controls: [
-        sizeControl(100),
+        sizeControl(48),
         { ...aspectControl, defaultValue: 2.5 },
         shapeRotationControl,
       ],
     },
     {
-      id: 'silhouette-rotated', label: 'Single stamp — tall + 45° rotation',
+      id: 'silhouette-rotated', label: 'Custom star — flat + 45° rotation',
       stroke: 'single-stamp',
-      initialMutate: def => setShapeAspect(setShapeRotation(setStampSize(def, 100), 45), 2.5),
+      initialMutate: def => setShapeAspect(setShapeRotation(setStampSize(setCustomTip(def), 48), 45), 2.5),
       controls: [
-        sizeControl(100),
+        sizeControl(48),
         { ...aspectControl, defaultValue: 2.5 },
         { ...shapeRotationControl, defaultValue: 45 },
       ],
     },
     {
-      id: 'round-default', label: 'Round stroke (aspect 1)',
-      initialMutate: def => setShapeAspect(def, 1),
+      id: 'round-default', label: 'Custom star stroke (aspect 1)',
+      initialMutate: def => setShapeAspect(setCustomTip(def), 1),
       controls: [sizeControl(40), aspectControl, shapeRotationControl],
     },
     {
-      id: 'flat-stroke', label: 'Flat stroke (aspect 0.3)',
-      initialMutate: def => setShapeAspect(setShapeRotation(def, 0), 0.3),
+      id: 'tall-stroke', label: 'Custom star tall stroke (aspect 0.3)',
+      initialMutate: def => setShapeAspect(setShapeRotation(setCustomTip(def), 0), 0.3),
       controls: [
         sizeControl(40),
         { ...aspectControl, defaultValue: 0.3 },
@@ -1221,8 +1270,8 @@ labs['custom-tip'] = {
       ],
     },
     {
-      id: 'tall-rotated-stroke', label: 'Tall stroke (aspect 2.5, rotated 30°)',
-      initialMutate: def => setShapeAspect(setShapeRotation(def, 30), 2.5),
+      id: 'flat-rotated-stroke', label: 'Custom star flat stroke (aspect 2.5, rotated 30°)',
+      initialMutate: def => setShapeAspect(setShapeRotation(setCustomTip(def), 30), 2.5),
       controls: [
         sizeControl(40),
         { ...aspectControl, defaultValue: 2.5 },
@@ -1230,10 +1279,10 @@ labs['custom-tip'] = {
       ],
     },
     {
-      id: 'rainbow-rotated', label: 'Rotated × rainbow PaintSource',
+      id: 'rainbow-rotated', label: 'Custom star rotated × rainbow PaintSource',
       paintSource: rainbowGradient(),
       paintSourceControls: rainbowGradientControls(),
-      initialMutate: def => setShapeAspect(setShapeRotation(def, 45), 1.5),
+      initialMutate: def => setShapeAspect(setShapeRotation(setCustomTip(def), 45), 1.5),
       controls: [
         sizeControl(40),
         { ...aspectControl, defaultValue: 1.5 },
@@ -1245,7 +1294,7 @@ labs['custom-tip'] = {
       // individual stamp is visible.
       id: 'random-rotation', label: 'Random rotation per stamp (loose spacing)',
       initialMutate: def => setSpacing(
-        setShapeRandomRotation(setShapeAspect(def, 1.8), true),
+        setShapeRandomRotation(setShapeAspect(setCustomTip(def), 1.8), true),
         0.5,
       ),
       controls: [
@@ -1351,7 +1400,7 @@ labs['paintsource-pattern-image'] = {
 labs['sampling-spaces'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
-  strokePattern: 'straight',
+  strokePattern: 'scurve',
   stripHeight: 130,
   headline:
     'Same PaintSource sampled three different ways: Document (pinned to canvas), Stroke '
@@ -1495,6 +1544,22 @@ labs['constraints-regions'] = {
 // confirm that flipping the mapping changes only the spatial layout
 // of the texture, not the color. Final row uses pressure-ramp to
 // confirm pressure dynamics layer cleanly on top.
+const paintSourceTextureBrush = (
+  def: BrushDefinition,
+  kind: string,
+  size: number,
+): BrushDefinition => setTextureScale(
+  setSpacing(setStampSize(setTextureKind(def, kind), size), 0.45),
+  0.45,
+)
+
+const paintSourceTextureControls = (size: number): readonly LabControl[] => [
+  sizeControl(size),
+  spacingControl(0.45),
+  { ...textureScaleControl, defaultValue: 0.45 },
+  { ...textureMappingControl, defaultValue: 'per-stamp' },
+]
+
 labs['paintsource-plus-brush-texture'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
@@ -1506,32 +1571,32 @@ labs['paintsource-plus-brush-texture'] = {
     + 'Final row uses pressure-ramp to confirm pressure dynamics + texture + rainbow layer cleanly.',
   strips: [
     sweepStrip('solid-grain', 'Solid + grain',
-      [sizeControl(60), textureScaleControl, textureMappingControl],
-      def => setStampSize(setTextureKind(def, 'grain'), 60)),
+      paintSourceTextureControls(60),
+      def => paintSourceTextureBrush(def, 'grain', 60)),
     {
       id: 'rainbow-grain', label: 'Rainbow + grain',
       paintSource: rainbowGradient(),
-      initialMutate: def => setStampSize(setTextureKind(def, 'grain'), 60),
-      controls: [sizeControl(60), textureScaleControl, textureMappingControl],
+      initialMutate: def => paintSourceTextureBrush(def, 'grain', 60),
+      controls: paintSourceTextureControls(60),
     },
     {
       id: 'rainbow-chalk', label: 'Rainbow + chalk',
       paintSource: rainbowGradient(),
-      initialMutate: def => setStampSize(setTextureKind(def, 'chalk'), 60),
-      controls: [sizeControl(60), textureScaleControl, textureMappingControl],
+      initialMutate: def => paintSourceTextureBrush(def, 'chalk', 60),
+      controls: paintSourceTextureControls(60),
     },
     {
       id: 'rainbow-canvas', label: 'Rainbow + canvas',
       paintSource: rainbowGradient(),
-      initialMutate: def => setStampSize(setTextureKind(def, 'canvas'), 60),
-      controls: [sizeControl(60), textureScaleControl, textureMappingControl],
+      initialMutate: def => paintSourceTextureBrush(def, 'canvas', 60),
+      controls: paintSourceTextureControls(60),
     },
     {
       id: 'rainbow-grain-pressure', label: 'Rainbow + grain — pressure ramp',
       stroke: 'pressure-ramp',
       paintSource: rainbowGradient(),
-      initialMutate: def => setStampSize(setTextureKind(def, 'grain'), 80),
-      controls: [sizeControl(80), textureScaleControl, textureMappingControl],
+      initialMutate: def => paintSourceTextureBrush(def, 'grain', 80),
+      controls: paintSourceTextureControls(80),
     },
   ],
 }
@@ -1897,14 +1962,14 @@ labs['combined-two-tone-stamp-watercolor-custom-tip-step'] = {
       id: 'two-tone-stamp', label: 'Two-tone — stamp (each dab shows both colors)',
       paintSource: linearGradient({ colorA: '#e63232', colorB: '#f5e833', direction: 'vertical' }),
       samplingSpace: 'stamp',
-      initialMutate: def => setStampSize(def, 60),
+      initialMutate: def => setStampSize(setCustomTip(def), 60),
       controls: [sizeControl(60), opacityControl(1)],
     },
     {
       id: 'two-tone-doc', label: 'Two-tone — document (colors fixed to canvas)',
       paintSource: linearGradient({ colorA: '#e63232', colorB: '#f5e833', direction: 'vertical' }),
       samplingSpace: 'document',
-      initialMutate: def => setStampSize(def, 60),
+      initialMutate: def => setStampSize(setCustomTip(def), 60),
       controls: [sizeControl(60), opacityControl(1)],
     },
     {
@@ -1912,14 +1977,14 @@ labs['combined-two-tone-stamp-watercolor-custom-tip-step'] = {
       stroke: 'single-stamp',
       paintSource: linearGradient({ colorA: '#e63232', colorB: '#f5e833', direction: 'vertical' }),
       samplingSpace: 'stamp',
-      initialMutate: def => setStampSize(def, 110),
+      initialMutate: def => setStampSize(setCustomTip(def), 110),
       controls: [sizeControl(110), opacityControl(1)],
     },
     {
-      id: 'two-tone-aspect', label: 'Two-tone — stamp · flat aspect (0.5)',
+      id: 'two-tone-aspect', label: 'Two-tone — stamp · tall aspect (0.5)',
       paintSource: linearGradient({ colorA: '#e63232', colorB: '#f5e833', direction: 'vertical' }),
       samplingSpace: 'stamp',
-      initialMutate: def => setShapeAspect(setStampSize(def, 60), 0.5),
+      initialMutate: def => setShapeAspect(setStampSize(setCustomTip(def), 60), 0.5),
       controls: [
         sizeControl(60),
         { ...aspectControl, defaultValue: 0.5 },
@@ -1943,7 +2008,7 @@ labs['combined-two-tone-stamp-watercolor-custom-tip-step'] = {
         ],
       }),
       samplingSpace: 'stamp',
-      initialMutate: def => setStampSize(def, 80),
+      initialMutate: def => setStampSize(setCustomTip(def), 80),
       controls: [sizeControl(80), opacityControl(1)],
     },
   ],
@@ -1997,6 +2062,15 @@ labs['combined-region-fill-constrained-brush-step'] = {
 // canvas. Per-strip texture mapping control lets the user flip
 // between document / per-stroke / per-stamp and see the difference
 // directly. Wider brushes so the pattern + texture have room to read.
+const documentTextureControls = (
+  size: number,
+  mapping: BrushTextureMapping,
+): readonly LabControl[] => [
+  sizeControl(size),
+  { ...textureMappingControl, defaultValue: mapping },
+  { ...textureScaleControl, defaultValue: 0.45 },
+]
+
 labs['combined-document-pattern-document-texture-step'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
@@ -2013,52 +2087,36 @@ labs['combined-document-pattern-document-texture-step'] = {
       paintSource: proceduralPattern('stripes', { foreground: '#326be8', size: 6, spacing: 16 }),
       initialMutate: def => ({
         ...setStampSize(setTextureKind(def, 'grain'), 70),
-        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'document' },
+        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'document', scale: 0.45 },
       }),
-      controls: [
-        sizeControl(70),
-        textureMappingControl,
-        textureScaleControl,
-      ],
+      controls: documentTextureControls(70, 'document'),
     },
     {
       id: 'doc-pattern-canvas', label: 'Dots (doc) × canvas (doc)',
       paintSource: proceduralPattern('dots', { foreground: '#9e33ed', size: 6, spacing: 18 }),
       initialMutate: def => ({
         ...setStampSize(setTextureKind(def, 'canvas'), 70),
-        texture: { ...setTextureKind(def, 'canvas').texture!, mapping: 'document' },
+        texture: { ...setTextureKind(def, 'canvas').texture!, mapping: 'document', scale: 0.45 },
       }),
-      controls: [
-        sizeControl(70),
-        textureMappingControl,
-        textureScaleControl,
-      ],
+      controls: documentTextureControls(70, 'document'),
     },
     {
       id: 'doc-checker-grain', label: 'Checker (doc) × grain (doc)',
       paintSource: proceduralPattern('checker', { foreground: '#101010', size: 10 }),
       initialMutate: def => ({
         ...setStampSize(setTextureKind(def, 'grain'), 70),
-        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'document' },
+        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'document', scale: 0.45 },
       }),
-      controls: [
-        sizeControl(70),
-        textureMappingControl,
-        textureScaleControl,
-      ],
+      controls: documentTextureControls(70, 'document'),
     },
     {
       id: 'doc-checker-grain-perstroke', label: 'Checker (doc) × grain (per-stroke) — compare',
       paintSource: proceduralPattern('checker', { foreground: '#101010', size: 10 }),
       initialMutate: def => ({
         ...setStampSize(setTextureKind(def, 'grain'), 70),
-        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'per-stroke' },
+        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'per-stroke', scale: 0.45 },
       }),
-      controls: [
-        sizeControl(70),
-        { ...textureMappingControl, defaultValue: 'per-stroke' },
-        textureScaleControl,
-      ],
+      controls: documentTextureControls(70, 'per-stroke'),
     },
   ],
 }
@@ -2069,6 +2127,15 @@ labs['combined-document-pattern-document-texture-step'] = {
 // per-stamp and see the change. Bottom rows compare a stroke-
 // vs-document sampled rainbow against the same texture, and add a
 // pressure-ramp to confirm the whole stack composes.
+const strokeRainbowTextureControls = (
+  size: number,
+  mapping: BrushTextureMapping,
+): readonly LabControl[] => [
+  sizeControl(size),
+  { ...textureMappingControl, defaultValue: mapping },
+  { ...textureScaleControl, defaultValue: 0.45 },
+]
+
 labs['combined-stroke-rainbow-per-stroke-texture-step'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
@@ -2085,36 +2152,36 @@ labs['combined-stroke-rainbow-per-stroke-texture-step'] = {
       paintSource: rainbowGradient(), samplingSpace: 'stroke',
       initialMutate: def => ({
         ...setStampSize(setTextureKind(def, 'grain'), 60),
-        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'per-stroke' },
+        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'per-stroke', scale: 0.45 },
       }),
-      controls: [sizeControl(60), textureMappingControl, textureScaleControl],
+      controls: strokeRainbowTextureControls(60, 'per-stroke'),
     },
     {
       id: 'rainbow-chalk', label: 'Rainbow stroke × chalk (per-stroke)',
       paintSource: rainbowGradient(), samplingSpace: 'stroke',
       initialMutate: def => ({
         ...setStampSize(setTextureKind(def, 'chalk'), 60),
-        texture: { ...setTextureKind(def, 'chalk').texture!, mapping: 'per-stroke' },
+        texture: { ...setTextureKind(def, 'chalk').texture!, mapping: 'per-stroke', scale: 0.45 },
       }),
-      controls: [sizeControl(60), textureMappingControl, textureScaleControl],
+      controls: strokeRainbowTextureControls(60, 'per-stroke'),
     },
     {
       id: 'rainbow-crayon', label: 'Rainbow stroke × crayon (per-stroke)',
       paintSource: rainbowGradient(), samplingSpace: 'stroke',
       initialMutate: def => ({
         ...setStampSize(setTextureKind(def, 'crayon'), 60),
-        texture: { ...setTextureKind(def, 'crayon').texture!, mapping: 'per-stroke' },
+        texture: { ...setTextureKind(def, 'crayon').texture!, mapping: 'per-stroke', scale: 0.45 },
       }),
-      controls: [sizeControl(60), textureMappingControl, textureScaleControl],
+      controls: strokeRainbowTextureControls(60, 'per-stroke'),
     },
     {
       id: 'rainbow-document-compare', label: 'Rainbow document × grain (document) — compare',
       paintSource: rainbowGradient(), samplingSpace: 'document',
       initialMutate: def => ({
         ...setStampSize(setTextureKind(def, 'grain'), 60),
-        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'document' },
+        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'document', scale: 0.45 },
       }),
-      controls: [sizeControl(60), textureMappingControl, textureScaleControl],
+      controls: strokeRainbowTextureControls(60, 'document'),
     },
     {
       id: 'rainbow-grain-pressure', label: 'Rainbow stroke × grain · pressure ramp',
@@ -2122,9 +2189,9 @@ labs['combined-stroke-rainbow-per-stroke-texture-step'] = {
       paintSource: rainbowGradient(), samplingSpace: 'stroke',
       initialMutate: def => ({
         ...setStampSize(setTextureKind(def, 'grain'), 80),
-        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'per-stroke' },
+        texture: { ...setTextureKind(def, 'grain').texture!, mapping: 'per-stroke', scale: 0.45 },
       }),
-      controls: [sizeControl(80), textureMappingControl, textureScaleControl],
+      controls: strokeRainbowTextureControls(80, 'per-stroke'),
     },
   ],
 }
@@ -2151,7 +2218,7 @@ labs['combined-boss-fight-step'] = {
     {
       id: 'rainbow-stroke', label: 'Rainbow (stroke) on rough paper',
       paintSource: rainbowGradient(), samplingSpace: 'stroke',
-      initialMutate: def => setStampSize(setMaterialParam(def, 'paperGrainStrength', 0.95), 70),
+      initialMutate: def => setStampSize(setCustomTip(setMaterialParam(def, 'paperGrainStrength', 0.95)), 70),
       controls: [sizeControl(70), opacityControl(1)],
     },
     {
@@ -2167,28 +2234,28 @@ labs['combined-boss-fight-step'] = {
         ],
       }),
       samplingSpace: 'stamp',
-      initialMutate: def => setStampSize(setMaterialParam(def, 'paperGrainStrength', 0.95), 70),
+      initialMutate: def => setStampSize(setCustomTip(setMaterialParam(def, 'paperGrainStrength', 0.95)), 70),
       controls: [sizeControl(70), opacityControl(1)],
     },
     {
       id: 'radial-doc', label: 'Radial gradient (document) on rough paper',
       paintSource: radialGradient({ innerColor: '#f5e833', outerColor: '#9e33ed' }),
       samplingSpace: 'document',
-      initialMutate: def => setStampSize(setMaterialParam(def, 'paperGrainStrength', 0.95), 90),
+      initialMutate: def => setStampSize(setCustomTip(setMaterialParam(def, 'paperGrainStrength', 0.95)), 90),
       controls: [sizeControl(90), opacityControl(1)],
     },
     {
       id: 'rainbow-pressure', label: 'Rainbow (stroke) · pressure ramp · rough paper',
       stroke: 'pressure-ramp',
       paintSource: rainbowGradient(), samplingSpace: 'stroke',
-      initialMutate: def => setStampSize(setMaterialParam(def, 'paperGrainStrength', 0.95), 90),
+      initialMutate: def => setStampSize(setCustomTip(setMaterialParam(def, 'paperGrainStrength', 0.95)), 90),
       controls: [sizeControl(90), opacityControl(1)],
     },
     {
       id: 'boss-single-stamp', label: 'Single-stamp diagnostic — everything in one footprint',
       stroke: 'single-stamp',
       paintSource: rainbowGradient(), samplingSpace: 'stamp',
-      initialMutate: def => setStampSize(setMaterialParam(def, 'paperGrainStrength', 0.95), 130),
+      initialMutate: def => setStampSize(setCustomTip(setMaterialParam(def, 'paperGrainStrength', 0.95)), 130),
       controls: [sizeControl(130), opacityControl(1)],
     },
   ],
