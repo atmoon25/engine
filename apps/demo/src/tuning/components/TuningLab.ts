@@ -42,6 +42,32 @@ export type TuningLabHandle = {
   dispose(): void
 }
 
+export type TuningLabValueSnapshot = {
+  readonly basePresetId: string
+  readonly layer: TuningLabSpec['layer']
+  readonly strokePattern: TuningLabSpec['strokePattern']
+  readonly strips: readonly {
+    readonly id: string
+    readonly label: string
+    readonly brushControls: readonly {
+      readonly id: string
+      readonly label: string
+      readonly kind: LabControl['kind']
+      readonly value: number | string | boolean
+    }[]
+    readonly paintSourceControls: readonly {
+      readonly id: string
+      readonly label: string
+      readonly kind: LabPaintSourceControl['kind']
+      readonly value: number | string | boolean
+    }[]
+  }[]
+}
+
+export type TuningLabOptions = {
+  readonly onValuesChange?: (values: TuningLabValueSnapshot) => void
+}
+
 const DEFAULT_STRIP_H = 110
 const CANVAS_W = 960
 const HEADER_PAD = 6
@@ -116,9 +142,34 @@ const applyControl = (
   }
 }
 
+const watercolorLayerParamsFromBrush = (
+  def: BrushDefinition,
+): Readonly<Record<string, unknown>> => {
+  const authored = (def.material?.params ?? {}) as Readonly<Record<string, unknown>>
+  const params: Record<string, unknown> = {
+    paperId: 'cold-press-140',
+    paperScale: 1.0,
+    absorbency: 0.5,
+  }
+  if (typeof authored.paperId === 'string' && authored.paperId.length > 0) {
+    params.paperId = authored.paperId
+  }
+  if (typeof authored.paperScale === 'number' && Number.isFinite(authored.paperScale)) {
+    params.paperScale = authored.paperScale
+  }
+  if (typeof authored.absorbency === 'number' && Number.isFinite(authored.absorbency)) {
+    params.absorbency = authored.absorbency
+  }
+  if (typeof authored.initialWetness === 'number' && Number.isFinite(authored.initialWetness)) {
+    params.initialWetness = authored.initialWetness
+  }
+  return params
+}
+
 export const createTuningLab = (
   container: HTMLElement,
   spec: TuningLabSpec,
+  options: TuningLabOptions = {},
 ): TuningLabHandle => {
   clearChildren(container)
   const wrap = el('div', { className: 'tw-lab' })
@@ -154,6 +205,32 @@ export const createTuningLab = (
   // and paint-source-control namespaces don't collide on shared ids
   // like `opacity` (brush stamp opacity vs. PaintSource alpha).
   const paintSourceValues: StripValues[] = spec.strips.map(initialPaintSourceValues)
+  const paintSourceControlsForStrip = (strip: LabStrip): readonly LabPaintSourceControl[] =>
+    strip.paintSourceControls ?? strip.paintSource?.defaultControls ?? []
+  const snapshotValues = (): TuningLabValueSnapshot => ({
+    basePresetId: spec.basePresetId,
+    layer: spec.layer,
+    strokePattern: spec.strokePattern,
+    strips: spec.strips.map((strip, idx) => ({
+      id: strip.id,
+      label: strip.label,
+      brushControls: strip.controls.map(c => ({
+        id: c.id,
+        label: c.label,
+        kind: c.kind,
+        value: stripValues[idx]?.[c.id] ?? c.defaultValue,
+      })),
+      paintSourceControls: paintSourceControlsForStrip(strip).map(c => ({
+        id: c.id,
+        label: c.label,
+        kind: c.kind,
+        value: paintSourceValues[idx]?.[c.id] ?? c.defaultValue,
+      })),
+    })),
+  })
+  const emitValues = (): void => {
+    options.onValuesChange?.(snapshotValues())
+  }
   const stripsContainer = el('div', { className: 'tw-lab-strips' })
   type StripPreview = {
     readonly canvas: HTMLCanvasElement
@@ -193,13 +270,14 @@ export const createTuningLab = (
     for (const c of strip.controls) {
       const row = el('label', { className: 'tw-control-row' })
       row.append(el('span', { className: 'tw-control-label' }, [c.label]))
-      const widget = renderControl(c, stripValues[idx]!, () => scheduleRender())
+      const widget = renderControl(c, stripValues[idx]!, () => {
+        emitValues()
+        scheduleRender()
+      })
       row.append(widget)
       controls.append(row)
     }
-    const psControls = strip.paintSourceControls
-      ?? strip.paintSource?.defaultControls
-      ?? []
+    const psControls = paintSourceControlsForStrip(strip)
     if (psControls.length > 0) {
       controls.append(el('div', {
         className: 'tw-control-section-heading',
@@ -208,7 +286,10 @@ export const createTuningLab = (
         const row = el('label', { className: 'tw-control-row' })
         row.append(el('span', { className: 'tw-control-label' }, [c.label]))
         const widget = renderPaintSourceControl(
-          c, paintSourceValues[idx]!, () => scheduleRender(),
+          c, paintSourceValues[idx]!, () => {
+            emitValues()
+            scheduleRender()
+          },
         )
         row.append(widget)
         controls.append(row)
@@ -257,9 +338,9 @@ export const createTuningLab = (
   })
 
   let paintLayerId: LayerId | null = null
-  let wetLayerId: LayerId | null = null
+  let wetLayerIds: LayerId[] = []
   let initialized = false
-  let scheduledFrame = 0
+  let renderScheduled = false
   let dryAnim = 0
   let disposed = false
 
@@ -281,15 +362,6 @@ export const createTuningLab = (
     if (!paint.ok) throw new Error(paint.error.message)
     paintLayerId = paint.value.layerId
 
-    const wet = engine.addLayer({
-      kind: 'material_raster',
-      name: 'lab-wet',
-      materialFamily: 'watercolor',
-      materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
-    })
-    if (!wet.ok) throw new Error(wet.error.message)
-    wetLayerId = wet.value.layerId
-
     engine.registerBrushAsset({ ref: 'demo-noise', kind: 'texture', source: buildNoiseTexture() })
     engine.registerBrushAsset({ ref: 'demo-star', kind: 'shape', source: buildStarShape() })
     for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
@@ -302,36 +374,31 @@ export const createTuningLab = (
   }
 
   const wipeLayers = (): void => {
-    if (paintLayerId === null || wetLayerId === null) return
+    if (paintLayerId === null) return
     const tx = engine.beginTransaction('lab-clear')
     if (!tx.ok) return
     engine.removeLayer(paintLayerId)
-    engine.removeLayer(wetLayerId)
+    for (const id of wetLayerIds) engine.removeLayer(id)
+    wetLayerIds = []
     const paint = engine.addLayer({ kind: 'paint_raster', name: 'lab-paint' })
     if (paint.ok) paintLayerId = paint.value.layerId
-    const wet = engine.addLayer({
-      kind: 'material_raster',
-      name: 'lab-wet',
-      materialFamily: 'watercolor',
-      materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
-    })
-    if (wet.ok) wetLayerId = wet.value.layerId
     engine.commitTransaction(tx.value.transactionId)
   }
 
   const drawAll = (): void => {
     initIfNeeded()
     wipeLayers()
-    if (paintLayerId === null || wetLayerId === null) return
+    if (paintLayerId === null) return
 
     const baseDef = findBasePreset(spec.basePresetId)
+    const paintId = paintLayerId
     const targetLayerKind: 'paint_raster' | 'material_raster' =
       spec.layer === 'watercolor' ? 'material_raster' : 'paint_raster'
-    const targetLayerId = targetLayerKind === 'material_raster' ? wetLayerId : paintLayerId
-    engine.setActiveLayer(targetLayerId)
+    engine.setActiveLayer(paintLayerId)
 
     const diag = makeDiag()
     let ranWatercolor = false
+    const wetLayers: { id: LayerId; params: ReturnType<typeof resolveWatercolorParams> }[] = []
     // If ANY strip overrides tickCount, we can't animate the wet sim
     // globally — each strip needs its own bake at its own tick count
     // so the previous strip's pigment doesn't keep moving when we
@@ -340,6 +407,27 @@ export const createTuningLab = (
 
     spec.strips.forEach((strip, idx) => {
       const def = applyControls(baseDef, strip, stripValues[idx]!)
+      let targetLayerId = paintId
+      const layerParams = watercolorLayerParamsFromBrush(def)
+      const wcParams = resolveWatercolorParams(def.material?.params, layerParams)
+      if (targetLayerKind === 'material_raster') {
+        const wet = engine.addLayer({
+          kind: 'material_raster',
+          name: `lab-wet-${strip.id}`,
+          materialFamily: 'watercolor',
+          materialParams: layerParams,
+        })
+        if (!wet.ok) {
+          diag.failBegin++
+          if (diag.errors.length < 10) {
+            diag.errors.push(`lab:${spec.basePresetId}:${strip.id}:layer:${wet.error.message}`)
+          }
+          return
+        }
+        targetLayerId = wet.value.layerId
+        wetLayerIds.push(targetLayerId)
+        wetLayers.push({ id: targetLayerId, params: wcParams })
+      }
       const stripPattern: StrokePattern = (strip.stroke ?? spec.strokePattern) as StrokePattern
       const cell: Cell = {
         x: 0,
@@ -347,7 +435,11 @@ export const createTuningLab = (
         w: CANVAS_W,
         h: stripH,
       }
-      const color: ColorRGBA = strip.strokeColor ?? { r: 0.13, g: 0.13, b: 0.13, a: 1 }
+      const color: ColorRGBA = strip.strokeColor ?? (
+        spec.layer === 'watercolor'
+          ? { r: 0.08, g: 0.28, b: 0.95, a: 1 }
+          : { r: 0.13, g: 0.13, b: 0.13, a: 1 }
+      )
       const variantId = `${spec.basePresetId}-strip-${strip.id}`
       const stripRect: LabStripRect = {
         x: cell.x, y: cell.y, width: cell.w, height: cell.h,
@@ -401,17 +493,15 @@ export const createTuningLab = (
       if (
         perStripTicks
         && targetLayerKind === 'material_raster'
-        && wetLayerId !== null
         && renderer.tickWetSimulation
         && renderer.bakeDryWetLayer
       ) {
         const stripTicks = strip.tickCount ?? spec.tickCount ?? 0
-        const wcParams = resolveWatercolorParams(def.material?.params, undefined)
         for (let t = 0; t < stripTicks; t++) {
-          renderer.tickWetSimulation(wetLayerId, 16, wcParams)
+          renderer.tickWetSimulation(targetLayerId, 16, wcParams)
         }
-        renderer.bakeDryWetLayer(wetLayerId)
-        wetSim.notifyLayerBaked(wetLayerId)
+        renderer.bakeDryWetLayer(targetLayerId)
+        wetSim.notifyLayerBaked(targetLayerId)
       }
     })
 
@@ -439,7 +529,7 @@ export const createTuningLab = (
     }
 
     if (
-      ranWatercolor && wetLayerId !== null
+      ranWatercolor
       && renderer.tickWetSimulation && renderer.bakeDryWetLayer
     ) {
       // Use the LAST strip's mutated brush params as the tick params
@@ -448,15 +538,7 @@ export const createTuningLab = (
       // uses a per-tile param resolution; the lab is a tuning surface
       // not a regression baseline so a single per-render param bag
       // is fine.
-      const lastStrip = spec.strips[spec.strips.length - 1]!
-      const lastDef = applyControls(
-        findBasePreset(spec.basePresetId),
-        lastStrip,
-        stripValues[stripValues.length - 1]!,
-      )
-      const wcParams = resolveWatercolorParams(lastDef.material?.params, undefined)
       const ticks = spec.tickCount ?? 25
-      const wcWetLayerId = wetLayerId
       const tickRenderer = renderer
       const bakeRenderer = renderer
 
@@ -473,20 +555,21 @@ export const createTuningLab = (
           const remaining = ticks - ticked
           const stepCount = Math.min(TICKS_PER_FRAME, remaining)
           for (let t = 0; t < stepCount; t++) {
-            tickRenderer.tickWetSimulation!(wcWetLayerId, 16, wcParams)
+            for (const wet of wetLayers) {
+              tickRenderer.tickWetSimulation!(wet.id, 16, wet.params)
+            }
           }
           ticked += stepCount
           engine.requestRender()
-          // Wait one rAF for the engine to actually flush WebGL
-          // commands before blitting; without this the previews can
-          // lag a frame behind the slider.
           requestAnimationFrame(blitStripPreviews)
           status.textContent = `Drew ${diag.ok} strip${diag.ok === 1 ? '' : 's'}; drying ${ticked}/${ticks} ticks${errorSuffix}`
           if (ticked < ticks) {
             dryAnim = requestAnimationFrame(stepFrame)
           } else {
-            bakeRenderer.bakeDryWetLayer!(wcWetLayerId)
-            wetSim.notifyLayerBaked(wcWetLayerId)
+            for (const wet of wetLayers) {
+              bakeRenderer.bakeDryWetLayer!(wet.id)
+              wetSim.notifyLayerBaked(wet.id)
+            }
             engine.requestRender()
             requestAnimationFrame(blitStripPreviews)
             status.textContent = `Drew ${diag.ok} strip${diag.ok === 1 ? '' : 's'}; dried (${ticks} ticks)${errorSuffix}`
@@ -500,10 +583,14 @@ export const createTuningLab = (
       // Synchronous: run all ticks then bake, the same path the
       // brush-settings preview and visual-tests grid use.
       for (let t = 0; t < ticks; t++) {
-        renderer.tickWetSimulation(wcWetLayerId, 16, wcParams)
+        for (const wet of wetLayers) {
+          renderer.tickWetSimulation(wet.id, 16, wet.params)
+        }
       }
-      renderer.bakeDryWetLayer(wcWetLayerId)
-      wetSim.notifyLayerBaked(wcWetLayerId)
+      for (const wet of wetLayers) {
+        renderer.bakeDryWetLayer(wet.id)
+        wetSim.notifyLayerBaked(wet.id)
+      }
     }
 
     engine.requestRender()
@@ -515,9 +602,12 @@ export const createTuningLab = (
 
   const scheduleRender = (): void => {
     if (disposed) return
-    if (scheduledFrame) return
-    scheduledFrame = requestAnimationFrame(() => {
-      scheduledFrame = 0
+    if (renderScheduled) return
+    renderScheduled = true
+    status.textContent = 'Drawing…'
+    queueMicrotask(() => {
+      renderScheduled = false
+      if (disposed) return
       try { drawAll() } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         status.textContent = `Lab error: ${msg}`
@@ -529,13 +619,16 @@ export const createTuningLab = (
 
   // First render on next frame so the canvas has its layout box.
   scheduleRender()
+  queueMicrotask(() => {
+    if (!disposed) emitValues()
+  })
 
   return {
     refresh: () => scheduleRender(),
     replay,
     dispose: () => {
       disposed = true
-      if (scheduledFrame) cancelAnimationFrame(scheduledFrame)
+      renderScheduled = false
       if (dryAnim) cancelAnimationFrame(dryAnim)
       try { engine.dispose() } catch { /* ignore */ }
     },

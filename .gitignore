@@ -5,3 +5,4 @@ dist/
 .vite/
 /screenshots/
 /eval-artifacts/
+/artifacts/
