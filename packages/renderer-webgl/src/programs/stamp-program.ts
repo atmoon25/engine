@@ -43,23 +43,22 @@ const shapeKindToInt = (kind: BrushShapeKind | undefined): number => {
 }
 
 // Maps the declarative BrushTextureKind to the shader's u_textureKind enum.
-// Kept in sync with STAMP_FRAG: 0 none, 1 grain, 2 weave, 3 dots, 4 sampler.
-//
-// The engine forces textured brushes through the masked-source CPU
-// coverage path for draw strokes, so the canonical look for every new
-// procedural kind (paper-grain, chalk, crayon, canvas, sponge, hatch,
-// crosshatch, speckle) lives in `sampleProceduralTextureAlpha`. The GPU
-// stamp shader only fires for paths that bypass the CPU rasterizer
-// (eraser strokes; legacy renderer-direct flows). Mapping the new
-// kinds to the closest existing shader enum here keeps those paths
-// from rendering as plain soft circles, but the CPU path is the
-// reference implementation — preview / final parity is byte-exact on
-// the CPU side.
+// Kept in sync with STAMP_FRAG: 0 none, 1 grain, 2 paper-grain, 3 chalk,
+// 4 crayon, 5 weave, 6 canvas, 7 dots, 8 speckle, 9 sponge, 10 hatch,
+// 11 crosshatch, 12 sampler.
 const textureKindToInt = (kind: BrushTextureKind | undefined, hasTexture: boolean): number => {
-  if (kind === 'grain' || kind === 'paper-grain' || kind === 'chalk' || kind === 'speckle') return 1
-  if (kind === 'weave' || kind === 'canvas' || kind === 'hatch' || kind === 'crosshatch' || kind === 'crayon') return 2
-  if (kind === 'dots' || kind === 'sponge') return 3
-  if (kind === 'custom' && hasTexture) return 4
+  if (kind === 'grain') return 1
+  if (kind === 'paper-grain') return 2
+  if (kind === 'chalk') return 3
+  if (kind === 'crayon') return 4
+  if (kind === 'weave') return 5
+  if (kind === 'canvas') return 6
+  if (kind === 'dots') return 7
+  if (kind === 'speckle') return 8
+  if (kind === 'sponge') return 9
+  if (kind === 'hatch') return 10
+  if (kind === 'crosshatch') return 11
+  if (kind === 'custom' && hasTexture) return 12
   return 0 // 'none' or custom-with-missing-asset
 }
 

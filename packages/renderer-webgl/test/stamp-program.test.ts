@@ -22,14 +22,13 @@ describe('shader sources', () => {
 
   it('stamp fragment shader implements all procedural texture kinds', () => {
     // Kind switch values must stay in sync with textureKindToInt in
-    // stamp-program.ts: 1=grain, 2=weave, 3=dots, 4=sampler.
-    expect(STAMP_FRAG).toContain('u_textureKind == 1')
-    expect(STAMP_FRAG).toContain('u_textureKind == 2')
-    expect(STAMP_FRAG).toContain('u_textureKind == 3')
-    expect(STAMP_FRAG).toContain('u_textureKind == 4')
-    expect(STAMP_FRAG).toContain('grainAlpha')
-    expect(STAMP_FRAG).toContain('weaveAlpha')
-    expect(STAMP_FRAG).toContain('dotsAlpha')
+    // stamp-program.ts: 1..11=built-in procedural kinds, 12=sampler.
+    expect(STAMP_FRAG).toContain('u_textureKind >= 1 && u_textureKind <= 11')
+    expect(STAMP_FRAG).toContain('u_textureKind == 12')
+    expect(STAMP_FRAG).toContain('proceduralTextureAlpha')
+    expect(STAMP_FRAG).toContain('kind == 1')
+    expect(STAMP_FRAG).toContain('kind == 6')
+    expect(STAMP_FRAG).toContain('kind == 11')
   })
 
   it('stamp fragment shader implements non-default shape kinds', () => {
@@ -71,5 +70,11 @@ describe('shader sources', () => {
     expect(_textureMappingToIntForTest('per-stroke')).toBe(1)
     expect(_textureMappingToIntForTest('per-stamp')).toBe(0)
     expect(_textureMappingToIntForTest(undefined)).toBe(0)
+  })
+
+  it('samples procedural texture kinds through the mapping-aware UV helper', () => {
+    expect(STAMP_FRAG).toContain('return v_docPos / (ROLLING_PITCH_PX * scale);')
+    expect(STAMP_FRAG).toContain('alpha *= proceduralTextureAlpha(u_textureKind, patternUv())')
+    expect(STAMP_FRAG).toContain('float coarse = fbm2(uv * 0.85);')
   })
 })

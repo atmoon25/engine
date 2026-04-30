@@ -712,10 +712,27 @@ export class StrokeCoverageCache {
     //   out.rgb = src.rgb + dst.rgb * (1 - src.a)
     //   out.a   = src.a   + dst.a   * (1 - src.a)
     const inv = 1 - srcA
-    const outR = srcR + dstR * inv
-    const outG = srcG + dstG * inv
-    const outB = srcB + dstB * inv
-    const outA = srcA + dstA * inv
+    let outR = srcR + dstR * inv
+    let outG = srcG + dstG * inv
+    let outB = srcB + dstB * inv
+    let outA = srcA + dstA * inv
+    if (this.brushCoverage.texture) {
+      // Brush texture is a coverage mask, not paint pigment. At very
+      // dense spacing, repeatedly source-overing the same document-mapped
+      // texture sample would eventually repaint low-alpha grain/canvas
+      // holes into opacity. Keep the color stacking result, but cap the
+      // pixel's in-stroke coverage to the strongest single textured
+      // contribution so document/per-stroke textures remain visible even
+      // under heavily overlapping dabs.
+      const cappedA = Math.max(dstA, srcA)
+      if (outA > cappedA && outA > 1e-6) {
+        const k = cappedA / outA
+        outR *= k
+        outG *= k
+        outB *= k
+        outA = cappedA
+      }
+    }
     pixels[out4]     = toByteLocal(outR)
     pixels[out4 + 1] = toByteLocal(outG)
     pixels[out4 + 2] = toByteLocal(outB)

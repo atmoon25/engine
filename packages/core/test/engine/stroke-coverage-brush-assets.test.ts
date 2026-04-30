@@ -3,7 +3,8 @@ import {
   StrokeCoverageCache, COVERAGE_TILE_SIZE,
 } from '../../src/engine/operations/stroke-coverage.js'
 import {
-  decodeBrushTextureSource, type ResolvedBrushCoverage,
+  decodeBrushTextureSource, sampleProceduralTextureAlpha,
+  type ResolvedBrushCoverage,
 } from '../../src/engine/operations/brush-coverage-assets.js'
 import type { StampCommand, BrushTextureSource } from '../../src/types/renderer.js'
 
@@ -547,6 +548,120 @@ describe('brush texture mapping produces visually distinct outputs', () => {
     const a = buildOnce('per-stroke')
     const b = buildOnce('per-stroke')
     expect(countDifferingPixels(a, b)).toBe(0)
+  })
+
+  it('document-mapped grain stays canvas-fixed under overlapping dabs', () => {
+    const scale = 0.45
+    const size = 48
+    const period = 64 * scale
+    let fixture: {
+      readonly x: number
+      readonly y: number
+      readonly left: number
+      readonly right: number
+      readonly docExpected: number
+      readonly stampExpected: number
+    } | null = null
+
+    for (let y = 36; y <= 84 && !fixture; y++) {
+      for (let x = 36; x <= 108 && !fixture; x++) {
+        const docAlpha = sampleProceduralTextureAlpha('grain', (x + 0.5) / period, (y + 0.5) / period)
+        if (docAlpha >= 0.12) continue
+        for (const offset of [10, 14, 18, 22]) {
+          const left = x - offset
+          const right = x + offset
+          const stampA = sampleProceduralTextureAlpha(
+            'grain',
+            (x + 0.5 - left) / (scale * size) + 0.5,
+            (y + 0.5 - y) / (scale * size) + 0.5,
+          )
+          const stampB = sampleProceduralTextureAlpha(
+            'grain',
+            (x + 0.5 - right) / (scale * size) + 0.5,
+            (y + 0.5 - y) / (scale * size) + 0.5,
+          )
+          const docExpected = docAlpha
+          const stampExpected = Math.max(stampA, stampB)
+          if (stampExpected - docExpected > 0.15) {
+            fixture = { x, y, left, right, docExpected, stampExpected }
+            break
+          }
+        }
+      }
+    }
+
+    expect(fixture).not.toBeNull()
+    if (!fixture) return
+
+    const build = (mapping: 'document' | 'per-stamp'): Uint8Array => {
+      const coverage: ResolvedBrushCoverage = {
+        shapeAlpha: null,
+        texture: { kind: 'grain', mapping, scale, rotation: 0, opacity: 1, alpha: null },
+      }
+      const cache = new StrokeCoverageCache(
+        { width: 160, height: 128 }, COVERAGE_TILE_SIZE, 1, 1,
+        { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } },
+        'document',
+        { kind: 'none' },
+        coverage,
+      )
+      cache.addStamps([
+        stamp({ position: { x: fixture.left, y: fixture.y }, size }),
+        stamp({ position: { x: fixture.right, y: fixture.y }, size }),
+      ])
+      const tile = cache.getTile(0, 0)
+      if (!tile) throw new Error('no tile')
+      return tile.alpha
+    }
+
+    const docAlpha = build('document')[idx(fixture.x, fixture.y)] ?? 0
+    const stampAlpha = build('per-stamp')[idx(fixture.x, fixture.y)] ?? 0
+
+    expect(docAlpha).toBeLessThan(stampAlpha - 25)
+    expect(docAlpha / 255).toBeCloseTo(fixture.docExpected, 1)
+    expect(stampAlpha / 255).toBeCloseTo(fixture.stampExpected, 1)
+  })
+
+  it('document-mapped grain remains visible at dense 0.05 stamp spacing', () => {
+    const scale = 0.45
+    const size = 48
+    const period = 64 * scale
+    let low: { readonly x: number; readonly y: number; readonly a: number } | null = null
+    for (let y = 44; y <= 84 && !low; y++) {
+      for (let x = 44; x <= 116; x++) {
+        const a = sampleProceduralTextureAlpha('grain', (x + 0.5) / period, (y + 0.5) / period)
+        if (a > 0.05 && a < 0.12) {
+          low = { x, y, a }
+          break
+        }
+      }
+    }
+    expect(low).not.toBeNull()
+    if (!low) return
+
+    const coverage: ResolvedBrushCoverage = {
+      shapeAlpha: null,
+      texture: { kind: 'grain', mapping: 'document', scale, rotation: 0, opacity: 1, alpha: null },
+    }
+    const cache = new StrokeCoverageCache(
+      { width: 160, height: 128 }, COVERAGE_TILE_SIZE, 1, 1,
+      { kind: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } },
+      'document',
+      { kind: 'none' },
+      coverage,
+    )
+    const denseStep = size * 0.05
+    const stamps: StampCommand[] = []
+    for (let dx = -22; dx <= 22; dx += denseStep) {
+      stamps.push(stamp({ position: { x: low.x + dx, y: low.y }, size }))
+    }
+    cache.addStamps(stamps)
+    const tile = cache.getTile(0, 0)
+    if (!tile) throw new Error('no tile')
+
+    const denseAlpha = (tile.alpha[idx(low.x, low.y)] ?? 0) / 255
+    expect(denseAlpha).toBeCloseTo(low.a, 1)
+    expect(denseAlpha).toBeLessThan(0.18)
   })
 })
 

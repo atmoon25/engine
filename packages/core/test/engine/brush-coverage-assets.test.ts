@@ -171,6 +171,14 @@ describe('sampleProceduralTextureAlpha', () => {
     expect(samples.size).toBeGreaterThan(5)
   })
 
+  it('grain has real low-alpha tooth so document mapping survives stamp overlap', () => {
+    const samples = sampleGrid('grain', 6, 40)
+    const low = samples.filter(a => a < 0.12).length
+    const high = samples.filter(a => a > 0.45).length
+    expect(low).toBeGreaterThan(samples.length * 0.03)
+    expect(high).toBeGreaterThan(samples.length * 0.03)
+  })
+
   it('paper-grain is denser/finer than grain at the same UV span', () => {
     // Count distinct sample values across a 1×1 UV span; finer texture
     // → more independent values per span.
@@ -180,9 +188,9 @@ describe('sampleProceduralTextureAlpha', () => {
       grainValues.add(Math.round(sampleProceduralTextureAlpha('grain', i / 64, 0.3) * 100))
       paperValues.add(Math.round(sampleProceduralTextureAlpha('paper-grain', i / 64, 0.3) * 100))
     }
-    // Paper grain has higher base frequency (×7 vs ×4), so its slice
-    // should produce at least as many distinct buckets as grain — and
-    // typically more.
+    // Paper grain has higher base frequency and a smaller dynamic range,
+    // so its slice should produce at least as many distinct buckets as
+    // grain — and typically more.
     expect(paperValues.size).toBeGreaterThanOrEqual(grainValues.size)
   })
 
@@ -272,11 +280,11 @@ describe('sampleProceduralTextureAlpha', () => {
   })
 
   it('canvas: scale changes tooth period', () => {
-    // Canvas dynamic range is intentionally narrow (it's a tooth, not a
-    // line), so use a threshold near the upper end of the range to
-    // pick up the tooth troughs.
-    const lowRuns = countLowRuns((u) => sampleProceduralTextureAlpha('canvas', u, 0.1), 0, 1, 96, 0.85)
-    const highRuns = countLowRuns((u) => sampleProceduralTextureAlpha('canvas', u * 4, 0.1), 0, 1, 96, 0.85)
+    // Canvas now uses crossed groove bands with a broader low/mid range
+    // so it remains visible after stamp overlap; sample the midline
+    // threshold to pick up the repeated troughs.
+    const lowRuns = countLowRuns((u) => sampleProceduralTextureAlpha('canvas', u, 0.1), 0, 1, 96, 0.55)
+    const highRuns = countLowRuns((u) => sampleProceduralTextureAlpha('canvas', u * 4, 0.1), 0, 1, 96, 0.55)
     expect(highRuns).toBeGreaterThan(lowRuns)
   })
 
