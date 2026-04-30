@@ -9,6 +9,7 @@
 }
 
 .tw-layout {
+  position: relative;
   display: grid;
   grid-template-columns: 280px 1fr;
   height: 100%;
@@ -20,6 +21,7 @@
   background: var(--bg-panel);
   overflow-y: auto;
   min-height: 0;
+  z-index: 5;
 }
 
 .tw-main {
@@ -29,6 +31,24 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* Backdrop and hamburger are hidden on desktop; the mobile media
+ * query below wires them up. */
+.tw-side-backdrop {
+  display: none;
+}
+
+.tw-hamburger {
+  display: none;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .tw-sidenav {
@@ -433,7 +453,9 @@
 }
 
 .tw-lab-canvas-wrap {
-  position: relative;
+  position: sticky;
+  top: 0;
+  z-index: 2;
   background:
     repeating-linear-gradient(
       to bottom,
@@ -447,13 +469,19 @@
   border-radius: 6px;
   padding: 0;
   overflow: hidden;
+  /* Cap canvas height in viewport units so the sticky preview
+   * never eats the whole screen. The canvas display element scales
+   * proportionally because we also constrain max-height on it. */
+  max-height: 60vh;
 }
 
 .tw-lab-canvas {
   display: block;
   width: 100%;
   max-width: 100%;
+  max-height: 60vh;
   height: auto;
+  object-fit: contain;
 }
 
 .tw-lab-strip-labels {
@@ -594,3 +622,146 @@
 }
 
 .tw-btn-primary:hover { background: var(--accent-hover); }
+
+/* ---- Mobile (≤768 px) ------------------------------------------------- */
+
+@media (max-width: 768px) {
+  /* Single-column main; the side nav floats over content as a
+   * drawer when toggled. */
+  .tw-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .tw-side {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 280px;
+    max-width: 80vw;
+    transform: translateX(-100%);
+    transition: transform 180ms ease-out;
+    box-shadow: 4px 0 16px rgba(0, 0, 0, 0.4);
+    z-index: 20;
+  }
+
+  .tw-layout.tw-side-open .tw-side {
+    transform: translateX(0);
+  }
+
+  .tw-side-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease-out;
+    z-index: 15;
+  }
+
+  .tw-layout.tw-side-open .tw-side-backdrop {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .tw-hamburger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    flex: 0 0 auto;
+  }
+
+  /* Compact headerbar — drop the long subtitle, shrink the title,
+   * keep only the prev/next + hamburger. */
+  .tw-headerbar {
+    grid-template-columns: auto 1fr auto;
+    grid-template-rows: auto;
+    align-items: center;
+    gap: 6px 10px;
+  }
+
+  .tw-app-title {
+    font-size: 15px;
+    margin: 0;
+  }
+
+  .tw-app-subtitle {
+    display: none;
+  }
+
+  .tw-nav-buttons .tw-btn {
+    padding: 4px 10px;
+    font-size: 14px;
+  }
+
+  .tw-main {
+    padding: 10px 12px 60px;
+    gap: 10px;
+  }
+
+  /* Canvas anchored to the top — stays visible while strip controls
+   * scroll under it on small screens, so adjusting any slider
+   * shows its effect without scrolling back up. */
+  .tw-lab-canvas-wrap {
+    max-height: 45vh;
+  }
+
+  .tw-lab-canvas {
+    max-height: 45vh;
+  }
+
+  /* Strip cards stack one per row so each strip's controls sit
+   * directly under the canvas band they affect. */
+  .tw-lab-strips {
+    grid-template-columns: 1fr;
+  }
+
+  /* Sticky strip card heading so the strip the user is editing is
+   * always labeled even if its slider sits below the fold. */
+  .tw-lab-strip-card {
+    padding: 8px 10px;
+  }
+
+  .tw-control-row {
+    grid-template-columns: 100px 1fr;
+    gap: 6px;
+  }
+
+  .tw-control-widget {
+    flex-wrap: wrap;
+  }
+
+  .tw-control-number {
+    width: 64px;
+  }
+
+  /* Larger touch targets on mobile. */
+  .tw-step-row,
+  .tw-btn,
+  .tw-qa-btn {
+    min-height: 32px;
+  }
+
+  .tw-explanation-cols {
+    grid-template-columns: 1fr;
+  }
+
+  .tw-step-actions {
+    gap: 4px;
+  }
+
+  .tw-step-action-spacer {
+    display: none;
+  }
+
+  .tw-export-buttons,
+  .tw-decision-buttons,
+  .tw-reset-buttons {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

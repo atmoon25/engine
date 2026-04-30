@@ -50,26 +50,54 @@ export const createEngineTuningWizard = (
   clearChildren(deps.root)
   const layout = el('div', { className: 'tw-layout' })
   const sideEl = el('aside', { className: 'tw-side', 'aria-label': 'Wizard navigation' })
+  // Backdrop sits behind the side drawer on mobile. Tapping it
+  // closes the drawer. Hidden by default; CSS toggles its
+  // pointer-events when the drawer is open.
+  const backdrop = el('div', { className: 'tw-side-backdrop', 'aria-hidden': 'true' })
   const mainEl = el('main', { className: 'tw-main' })
   const statusEl = el('div', { className: 'tw-status', role: 'status', 'aria-live': 'polite' })
 
+  // Drawer state. The CSS class on `layout` is the source of truth;
+  // mobile media queries hide the side nav unless the class is set.
+  // Desktop (≥769px) ignores it and always shows the side nav.
+  const isMobile = (): boolean =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(max-width: 768px)').matches
+      : false
+  const setSideOpen = (open: boolean): void => {
+    layout.classList.toggle('tw-side-open', open)
+    hamburgerBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
+  }
+
   const headerBar = el('div', { className: 'tw-headerbar' })
+  const hamburgerBtn = el('button', {
+    type: 'button',
+    className: 'tw-hamburger',
+    'aria-label': 'Toggle wizard navigation',
+    'aria-expanded': 'false',
+  }, ['☰'])
+  hamburgerBtn.addEventListener('click', () => {
+    setSideOpen(!layout.classList.contains('tw-side-open'))
+  })
+  headerBar.append(hamburgerBtn)
   headerBar.append(el('h1', { className: 'tw-app-title' }, ['Engine Tuning Wizard']))
   headerBar.append(el('p', { className: 'tw-text-muted tw-app-subtitle' }, [
     'Learn → tune → validate → debug → run combined confidence tests → export a Codex handoff.',
   ]))
 
   const navButtons = el('div', { className: 'tw-nav-buttons' })
-  const prevBtn = button('← Previous', () => {
+  const prevBtn = button('←', () => {
     const cur = state.get().activeStepId
     const next = findAdjacentStep(TUNING_STEPS, cur, -1)
     if (next) state.setActiveStep(next.id)
   })
-  const nextBtn = button('Next →', () => {
+  prevBtn.title = 'Previous step'
+  const nextBtn = button('→', () => {
     const cur = state.get().activeStepId
     const next = findAdjacentStep(TUNING_STEPS, cur, 1)
     if (next) state.setActiveStep(next.id)
   })
+  nextBtn.title = 'Next step'
   navButtons.append(prevBtn, nextBtn)
   headerBar.append(navButtons)
 
@@ -78,13 +106,29 @@ export const createEngineTuningWizard = (
   const stepContainer = el('div', { className: 'tw-step-container' })
   mainEl.append(stepContainer)
 
-  layout.append(sideEl, mainEl)
+  layout.append(sideEl, backdrop, mainEl)
   deps.root.append(layout)
+
+  // Tapping the backdrop closes the drawer. ESC closes it too — a
+  // tiny convenience for keyboard users who happened to size the
+  // window down.
+  backdrop.addEventListener('click', () => setSideOpen(false))
+  const onKeydown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && layout.classList.contains('tw-side-open')) {
+      setSideOpen(false)
+    }
+  }
+  document.addEventListener('keydown', onKeydown)
 
   const sideNav: WizardSideNav = createWizardSideNav({
     container: sideEl,
     steps: TUNING_STEPS,
-    onSelect: stepId => state.setActiveStep(stepId),
+    onSelect: stepId => {
+      state.setActiveStep(stepId)
+      // On mobile, the drawer floats over content — close it after
+      // a step is picked so the user can immediately see the lab.
+      if (isMobile()) setSideOpen(false)
+    },
   })
 
   const onRunScenario = async (scenarioId: string): Promise<void> => {
@@ -184,6 +228,8 @@ export const createEngineTuningWizard = (
     refresh: render,
     dispose: () => {
       unsubscribe()
+      document.removeEventListener('keydown', onKeydown)
+      stepPage.dispose()
       clearChildren(deps.root)
     },
     getState: () => state.get(),
