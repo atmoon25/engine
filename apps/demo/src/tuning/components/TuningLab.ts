@@ -409,23 +409,54 @@ const renderControl = (
   switch (control.kind) {
     case 'slider': {
       const wrap = el('div', { className: 'tw-control-widget' })
-      const input = el('input', {
+      const initial = Number(state[control.id] ?? control.defaultValue)
+      // Range input for the visible slider — clamps to [min, max] for
+      // ergonomics, but the engine sees whatever value the number
+      // input has, so the user can type values outside that range.
+      const range = el('input', {
         type: 'range',
         min: String(control.min),
         max: String(control.max),
         step: String(control.step),
-        value: String(state[control.id] ?? control.defaultValue),
+        value: String(clamp(initial, control.min, control.max)),
       })
-      const display = el('span', { className: 'tw-control-value' }, [
-        formatNumber(Number(input.value), control.unit),
-      ])
-      input.addEventListener('input', () => {
-        const v = Number(input.value)
+      // Number input is the source of truth for typing — no min/max
+      // attributes so the user can type any value (the engine clamps
+      // / validates at registerBrush). Step still hints to the
+      // browser's spinner so arrow-key nudges feel right.
+      const num = el('input', {
+        type: 'number',
+        step: String(control.step),
+        value: String(initial),
+        className: 'tw-control-number',
+      })
+      if (control.unit) {
+        wrap.append(range, num, el('span', { className: 'tw-control-unit' }, [control.unit]))
+      } else {
+        wrap.append(range, num)
+      }
+      const apply = (v: number, syncRange: boolean, syncNum: boolean): void => {
+        if (!Number.isFinite(v)) return
         state[control.id] = v
-        display.textContent = formatNumber(v, control.unit)
+        if (syncRange) range.value = String(clamp(v, control.min, control.max))
+        if (syncNum) num.value = String(v)
         onChange()
+      }
+      range.addEventListener('input', () => {
+        apply(Number(range.value), false, true)
       })
-      wrap.append(input, display)
+      num.addEventListener('input', () => {
+        const v = Number(num.value)
+        if (!Number.isFinite(v)) return
+        apply(v, true, false)
+      })
+      // Pressing Enter or blurring the number input snaps it to a
+      // tidy value if the user was mid-edit.
+      num.addEventListener('change', () => {
+        const v = Number(num.value)
+        if (!Number.isFinite(v)) return
+        apply(v, true, true)
+      })
       return wrap
     }
     case 'select': {
@@ -463,9 +494,11 @@ const renderControl = (
   }
 }
 
-const formatNumber = (v: number, unit?: string): string => {
-  const s = Math.abs(v) >= 10 ? v.toFixed(0) : v.toFixed(2)
-  return unit ? `${s} ${unit}` : s
+const clamp = (v: number, min: number, max: number): number => {
+  if (!Number.isFinite(v)) return min
+  if (v < min) return min
+  if (v > max) return max
+  return v
 }
 
 /**

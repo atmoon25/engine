@@ -531,7 +531,32 @@
   gap: 6px;
 }
 
-.tw-control-widget input[type=range] { flex: 1 1 auto; }
+.tw-control-widget input[type=range] { flex: 1 1 auto; min-width: 80px; }
+
+.tw-control-number {
+  flex: 0 0 auto;
+  width: 72px;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 2px 4px;
+  font-family: inherit;
+  font-size: 12px;
+  text-align: right;
+}
+
+.tw-control-number:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.tw-control-unit {
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 24px;
+}
 
 /* ---- Reference (collapsible explanation) ----------------------------- */
 
