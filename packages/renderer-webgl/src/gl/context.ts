@@ -4,11 +4,26 @@ export type ContextLossHandlers = {
   readonly dispose: () => void
 }
 
-export const acquireContext = (canvas: HTMLCanvasElement): WebGL2RenderingContext => {
+export type AcquireContextOptions = {
+  /**
+   * When true, the WebGL2 context preserves its drawing buffer
+   * across composites, so 2D `drawImage(webglCanvas, …)` reads work
+   * any time — not just immediately after a render. Defaults to
+   * false to match the platform default; the demo's tuning lab
+   * opts in so it can blit the off-screen WebGL output into
+   * per-strip preview canvases on demand.
+   */
+  readonly preserveDrawingBuffer?: boolean
+}
+
+export const acquireContext = (
+  canvas: HTMLCanvasElement,
+  options: AcquireContextOptions = {},
+): WebGL2RenderingContext => {
   const gl = canvas.getContext('webgl2', {
     alpha: true,
     premultipliedAlpha: true,
-    preserveDrawingBuffer: false,
+    preserveDrawingBuffer: options.preserveDrawingBuffer ?? false,
     antialias: false,
     depth: false,
     stencil: false,

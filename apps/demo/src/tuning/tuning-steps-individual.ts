@@ -110,51 +110,117 @@ export const STEPS_PHASE_INDIVIDUAL: readonly TuningStep[] = [
     ],
   },
   {
-    id: 'brush-shape-size-spacing',
+    id: 'brush-size',
     phase: 'individual',
-    title: 'Brush shape / size / spacing',
+    title: 'Brush — size',
     stage: 'coverage',
-    summary:
-      'Tune the basic mark — size, opacity, hardness, spacing, smoothing — so stroke continuity is predictable before texture or paint variation kicks in.',
+    summary: 'Tune brush size at small / default / large.',
     whyItMatters:
-      'Coverage is the foundation of every later stage. If spacing is wrong here, every stamp-space PaintSource and every textured stroke inherits the same gaps.',
+      'Size is the most-tuned knob. Establishing a clear small / default / large feel here informs every later step.',
     whatToLookFor: [
-      'A continuous stroke without stamping seams',
-      'Predictable response to pressure and size changes',
-      'Preview footprint matches final committed bytes',
+      'Predictable scaling across sizes',
+      'No coverage gaps at small sizes',
+      'No banding / aliasing at large sizes',
     ],
-    idealResult: [
-      'A smooth stroke with no visible gaps under default size',
-      'Pressure dynamics behave the same in preview and final',
-    ],
+    idealResult: ['Each size feels right for the brush family.'],
     commonProblems: [
-      'Spacing too high — visible dotted footprint',
-      'Smoothing too aggressive — perceptible lag',
-      'Hardness extremes produce halos or hard edges',
+      'Small sizes go invisible',
+      'Large sizes lose stamp continuity',
     ],
-    controlGroups: [
-      {
-        id: 'brush-coverage',
-        title: 'Coverage controls',
-        controls: [
-          { kind: 'slider', id: 'size', label: 'Size', min: 1, max: 200, step: 1, defaultValue: 24, unit: 'px' },
-          { kind: 'slider', id: 'opacity', label: 'Opacity', min: 0, max: 1, step: 0.01, defaultValue: 1 },
-          { kind: 'slider', id: 'hardness', label: 'Hardness', min: 0, max: 1, step: 0.01, defaultValue: 0.6 },
-          { kind: 'slider', id: 'spacing', label: 'Spacing', min: 0.01, max: 1, step: 0.01, defaultValue: 0.1 },
-          { kind: 'slider', id: 'smoothing', label: 'Smoothing', min: 0, max: 1, step: 0.01, defaultValue: 0.4 },
-        ],
-      },
-    ],
+    controlGroups: [],
     scenarios: ['focus-baseline-stroke'],
     qaChecks: [
-      { id: 'shape-continuous', label: 'Stroke is continuous; no obvious gaps unless intended' },
-      { id: 'shape-pressure', label: 'Size / pressure feels predictable' },
-      { id: 'shape-preview-final', label: 'Preview matches final committed bytes' },
+      { id: 'size-small-visible', label: 'Small size renders cleanly' },
+      { id: 'size-large-continuous', label: 'Large size stays continuous' },
+    ],
+    debugOverlays: [
+      { id: 'stamp-centers', label: 'Stamp centers', wired: false },
+      { id: 'coverage-alpha', label: 'Coverage alpha', wired: false },
+    ],
+  },
+  {
+    id: 'brush-spacing',
+    phase: 'individual',
+    title: 'Brush — spacing',
+    stage: 'coverage',
+    summary: 'Tune stroke spacing at tight / default / loose.',
+    whyItMatters:
+      'Spacing controls how often a stamp lands along the path. Too wide reads as a dotted line; too tight wastes GPU time.',
+    whatToLookFor: [
+      'Continuous stroke at default',
+      'Tight spacing = solid coverage',
+      'Loose spacing = visible stamps',
+    ],
+    idealResult: ['Default spacing produces a continuous stroke; loose / tight read distinct.'],
+    commonProblems: [
+      'Default too loose — visible stamps under fast strokes',
+      'Default too tight — wastes GPU on overlap',
+    ],
+    controlGroups: [],
+    scenarios: ['focus-baseline-stroke'],
+    qaChecks: [
+      { id: 'spacing-default-continuous', label: 'Default spacing is continuous' },
+      { id: 'spacing-loose-stamps-visible', label: 'Loose spacing shows individual stamps' },
     ],
     debugOverlays: [
       { id: 'stamp-centers', label: 'Stamp centers', wired: false },
       { id: 'stroke-path', label: 'Stroke path', wired: false },
+    ],
+  },
+  {
+    id: 'brush-hardness',
+    phase: 'individual',
+    title: 'Brush — hardness',
+    stage: 'coverage',
+    summary: 'Tune brush hardness at soft / default / firm.',
+    whyItMatters:
+      'Hardness controls the falloff of a stamp footprint — too soft reads as a smudge, too firm shows hard pixel edges.',
+    whatToLookFor: [
+      'Soft = feathered edges',
+      'Firm = crisp edges',
+      'No halos at extremes',
+    ],
+    idealResult: ['Soft and firm read as visibly different but neither produces halos.'],
+    commonProblems: [
+      'Soft strokes look hazy',
+      'Firm strokes show stairstepping',
+    ],
+    controlGroups: [],
+    scenarios: ['focus-baseline-stroke'],
+    qaChecks: [
+      { id: 'hardness-soft-feathered', label: 'Soft hardness feathers cleanly' },
+      { id: 'hardness-firm-crisp', label: 'Firm hardness stays crisp' },
+    ],
+    debugOverlays: [
       { id: 'coverage-alpha', label: 'Coverage alpha', wired: false },
+    ],
+  },
+  {
+    id: 'brush-smoothing',
+    phase: 'individual',
+    title: 'Brush — smoothing',
+    stage: 'coverage',
+    summary: 'Tune path smoothing at low / default / high.',
+    whyItMatters:
+      'Smoothing trades input fidelity for stroke quality. Too high feels laggy; too low shows pointer jitter.',
+    whatToLookFor: [
+      'Low smoothing follows pointer jitter',
+      'High smoothing produces smooth but lagging strokes',
+      'Default feels responsive',
+    ],
+    idealResult: ['Default smoothing balances responsiveness with smoothness.'],
+    commonProblems: [
+      'High smoothing introduces visible lag',
+      'Low smoothing shows pointer jitter as bumps',
+    ],
+    controlGroups: [],
+    scenarios: ['focus-baseline-stroke'],
+    qaChecks: [
+      { id: 'smoothing-default-responsive', label: 'Default smoothing feels responsive' },
+      { id: 'smoothing-high-smooth', label: 'High smoothing is smooth without obvious lag' },
+    ],
+    debugOverlays: [
+      { id: 'stroke-path', label: 'Stroke path', wired: false },
     ],
   },
   {
@@ -518,54 +584,90 @@ export const STEPS_PHASE_INDIVIDUAL: readonly TuningStep[] = [
     ],
   },
   {
-    id: 'watercolor-material',
+    id: 'watercolor-flow',
     phase: 'individual',
-    title: 'Watercolor material',
+    title: 'Watercolor — flow',
     stage: 'material',
-    summary:
-      'Watercolor consumes PaintSource pigment and applies wet behavior. Tune flow / wetness / dilution / drying so deposits feel like watercolor.',
+    summary: 'Tune watercolor flow at low / default / high. Click "Replay strokes" to watch drying.',
     whyItMatters:
-      'Material is where pigment variation must survive. Catching collapse here saves time in every combined test.',
-    whatToLookFor: [
-      'Watercolor visibly diffuses, dries, and darkens edges',
-      'PaintSource variation survives the deposit',
-      'Old strokes don\'t accidentally rewet',
-    ],
-    idealResult: [
-      'A flat solid wash feels watercolor-y; a gradient wash retains its variation',
-    ],
-    commonProblems: [
-      'Representative-color fallback collapses gradients',
-      'Old dry strokes rewet under a new wet stroke',
-    ],
-    controlGroups: [
-      {
-        id: 'watercolor',
-        title: 'Watercolor',
-        controls: [
-          { kind: 'slider', id: 'flow', label: 'Flow', min: 0, max: 1, step: 0.01, defaultValue: 0.6 },
-          { kind: 'slider', id: 'wetness', label: 'Wetness', min: 0, max: 1, step: 0.01, defaultValue: 0.5 },
-          { kind: 'slider', id: 'dilution', label: 'Dilution', min: 0, max: 1, step: 0.01, defaultValue: 0.3 },
-          { kind: 'slider', id: 'bleed', label: 'Bleed', min: 0, max: 1, step: 0.01, defaultValue: 0.2 },
-          { kind: 'slider', id: 'edgeDarkening', label: 'Edge darkening', min: 0, max: 1, step: 0.01, defaultValue: 0.4 },
-          { kind: 'slider', id: 'rimWidth', label: 'Rim width', min: 0, max: 2, step: 0.01, defaultValue: 1 },
-          { kind: 'slider', id: 'rimIntensity', label: 'Rim intensity', min: 0, max: 1, step: 0.01, defaultValue: 0.6 },
-          { kind: 'slider', id: 'dryingRate', label: 'Drying rate', min: 0, max: 1, step: 0.01, defaultValue: 0.5 },
-          { kind: 'slider', id: 'granulation', label: 'Granulation', min: 0, max: 1, step: 0.01, defaultValue: 0.3 },
-        ],
-      },
-    ],
+      'Flow controls how much paint the brush deposits per stamp. Low = dry brush; high = juicy stroke.',
+    whatToLookFor: ['Low flow = pale stroke', 'High flow = dense, saturated stroke'],
+    idealResult: ['Each row reads as visibly different flow.'],
+    commonProblems: ['High flow blooms past brush footprint', 'Low flow looks like pencil'],
+    controlGroups: [],
     scenarios: [],
     qaChecks: [
-      { id: 'wc-solid-still-wc', label: 'Solid watercolor still looks watercolor' },
-      { id: 'wc-gradient-survives', label: 'Gradient / rainbow still varies after deposit' },
-      { id: 'wc-drying-visible', label: 'Wetness / drying behavior is visible' },
-      { id: 'wc-no-old-rewet', label: 'Old strokes don\'t rewet unexpectedly' },
+      { id: 'flow-low-pale', label: 'Low flow reads as a pale, dry-brush stroke' },
+      { id: 'flow-high-dense', label: 'High flow reads as a dense, saturated stroke' },
     ],
     debugOverlays: [
       { id: 'wetness', label: 'Wetness', wired: false },
       { id: 'pigment-mass', label: 'Pigment mass', wired: false },
+    ],
+  },
+  {
+    id: 'watercolor-wetness',
+    phase: 'individual',
+    title: 'Watercolor — wetness',
+    stage: 'material',
+    summary: 'Tune watercolor wetness at low / default / high. Click "Replay strokes" to watch drying.',
+    whyItMatters:
+      'Wetness controls how much water the brush carries. Low wetness dries fast; high wetness spreads and pools.',
+    whatToLookFor: ['Low wetness = sharp edges', 'High wetness = soft, spreading edges'],
+    idealResult: ['Wetness change is visibly different across rows after drying ticks.'],
+    commonProblems: ['Default looks identical to high', 'Wetness has no effect after drying'],
+    controlGroups: [],
+    scenarios: [],
+    qaChecks: [
+      { id: 'wetness-low-sharp', label: 'Low wetness keeps stroke edges sharp' },
+      { id: 'wetness-high-spread', label: 'High wetness spreads and pools' },
+    ],
+    debugOverlays: [
+      { id: 'wetness', label: 'Wetness', wired: false },
+      { id: 'pigment-mass', label: 'Pigment mass', wired: false },
+    ],
+  },
+  {
+    id: 'watercolor-drying',
+    phase: 'individual',
+    title: 'Watercolor — drying rate',
+    stage: 'material',
+    summary: 'Tune drying rate at slow / default / fast. Click "Replay strokes" to watch.',
+    whyItMatters:
+      'Drying rate trades off diffusion time vs. final crispness. Fast drying locks the deposit; slow drying lets pigment migrate.',
+    whatToLookFor: ['Slow drying = soft, diffused', 'Fast drying = crisp, locked-in'],
+    idealResult: ['Slow / fast rows look visibly different after the same tick budget.'],
+    commonProblems: ['Drying rate has no visible effect (all rows identical)'],
+    controlGroups: [],
+    scenarios: [],
+    qaChecks: [
+      { id: 'drying-slow-soft', label: 'Slow drying lets pigment diffuse' },
+      { id: 'drying-fast-crisp', label: 'Fast drying locks the stroke crisply' },
+    ],
+    debugOverlays: [
       { id: 'drying-state', label: 'Drying state', wired: false },
+      { id: 'wetness', label: 'Wetness', wired: false },
+    ],
+  },
+  {
+    id: 'watercolor-edge-darkening',
+    phase: 'individual',
+    title: 'Watercolor — edge darkening',
+    stage: 'material',
+    summary: 'Tune edge darkening at low / default / high. Click "Replay strokes" to watch.',
+    whyItMatters:
+      'Edge darkening produces the rim-bloom characteristic of real watercolor. Too low feels flat; too high looks cartoony.',
+    whatToLookFor: ['Low = flat wash', 'High = strong rim around the stroke edge'],
+    idealResult: ['Each row reads as a different rim intensity.'],
+    commonProblems: ['Edge darkening overpowers the stroke fill', 'No visible rim at any value'],
+    controlGroups: [],
+    scenarios: [],
+    qaChecks: [
+      { id: 'edge-low-flat', label: 'Low edge darkening reads as a flat wash' },
+      { id: 'edge-high-rim', label: 'High edge darkening shows a clear rim' },
+    ],
+    debugOverlays: [
+      { id: 'pigment-mass', label: 'Pigment mass', wired: false },
     ],
   },
   {

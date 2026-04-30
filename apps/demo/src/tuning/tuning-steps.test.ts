@@ -32,14 +32,20 @@ describe('tuning step registry completeness', () => {
 
   const REQUIRED_INDIVIDUAL_STEP_IDS = [
     'setup-baseline',
-    'brush-shape-size-spacing',
+    'brush-size',
+    'brush-spacing',
+    'brush-hardness',
+    'brush-smoothing',
     'brush-texture',
     'custom-tip',
     'paintsource-solid-gradient-rainbow',
     'paintsource-pattern-image',
     'sampling-spaces',
     'constraints-regions',
-    'watercolor-material',
+    'watercolor-flow',
+    'watercolor-wetness',
+    'watercolor-drying',
+    'watercolor-edge-darkening',
     'paper-surface',
     'eraser-composite-history',
   ] as const

@@ -452,71 +452,45 @@
   color: var(--text-soft);
 }
 
-.tw-lab-canvas-wrap {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background:
-    repeating-linear-gradient(
-      to bottom,
-      transparent 0,
-      transparent calc(var(--lab-strip-h, 96px) - 1px),
-      rgba(0, 0, 0, 0.06) calc(var(--lab-strip-h, 96px) - 1px),
-      rgba(0, 0, 0, 0.06) var(--lab-strip-h, 96px)
-    ),
-    var(--canvas-bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0;
-  overflow: hidden;
-  /* Cap canvas height in viewport units so the sticky preview
-   * never eats the whole screen. The canvas display element scales
-   * proportionally because we also constrain max-height on it. */
-  max-height: 60vh;
+/* The off-screen WebGL canvas is the engine's render target. It is
+ * positioned out of the document flow so the engine can keep using
+ * it without affecting layout; per-strip 2D canvases blit pixels
+ * out of it after each render pass. */
+.tw-lab-offscreen {
+  position: absolute;
+  left: -10000px;
+  top: -10000px;
+  width: 1px;
+  height: 1px;
+  visibility: hidden;
+  pointer-events: none;
 }
 
-.tw-lab-canvas {
+.tw-lab-strip-canvas {
   display: block;
   width: 100%;
   max-width: 100%;
-  max-height: 60vh;
   height: auto;
-  object-fit: contain;
+  background: var(--canvas-bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  margin: 6px 0;
 }
 
-.tw-lab-strip-labels {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  pointer-events: none;
-}
-
-.tw-lab-strip-label {
-  position: absolute;
-  left: 10px;
-  display: flex;
-  align-items: flex-start;
-  padding-top: 4px;
-  font-size: 11px;
+.tw-lab-strip-title {
+  margin: 0 0 4px;
+  font-size: 13px;
   font-weight: 600;
-  color: rgba(20, 25, 30, 0.78);
-  text-shadow:
-    0 0 2px rgba(255, 255, 255, 0.95),
-    0 0 4px rgba(255, 255, 255, 0.65);
-  pointer-events: none;
+  color: var(--text);
   letter-spacing: 0.02em;
 }
 
-.tw-lab-strip-label::before {
-  content: '';
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: rgba(20, 25, 30, 0.55);
+.tw-lab-strip-title::before {
+  content: '●';
+  color: var(--accent);
   margin-right: 6px;
-  margin-top: 4px;
+  font-size: 10px;
+  vertical-align: middle;
 }
 
 .tw-lab-actions {
@@ -531,17 +505,29 @@
 }
 
 .tw-lab-strips {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .tw-lab-strip-card {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 8px 10px;
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: 1fr 280px;
+  grid-template-areas:
+    'title title'
+    'canvas controls';
+  gap: 8px 12px;
+  align-items: start;
 }
+
+.tw-lab-strip-card .tw-lab-strip-title { grid-area: title; }
+.tw-lab-strip-card .tw-lab-strip-canvas { grid-area: canvas; margin: 0; }
+.tw-lab-strip-card .tw-lab-strip-controls { grid-area: controls; }
+.tw-lab-strip-card > p.tw-text-muted { grid-area: title; margin-top: -2px; }
 
 .tw-lab-strip-controls {
   display: flex;
@@ -550,7 +536,8 @@
 }
 
 .tw-lab-strip-controls .tw-control-row {
-  grid-template-columns: 110px 1fr auto;
+  grid-template-columns: 100px 1fr;
+  gap: 6px;
 }
 
 .tw-control-widget {
@@ -703,26 +690,16 @@
     gap: 10px;
   }
 
-  /* Canvas anchored to the top — stays visible while strip controls
-   * scroll under it on small screens, so adjusting any slider
-   * shows its effect without scrolling back up. */
-  .tw-lab-canvas-wrap {
-    max-height: 45vh;
-  }
-
-  .tw-lab-canvas {
-    max-height: 45vh;
-  }
-
-  /* Strip cards stack one per row so each strip's controls sit
-   * directly under the canvas band they affect. */
-  .tw-lab-strips {
-    grid-template-columns: 1fr;
-  }
-
-  /* Sticky strip card heading so the strip the user is editing is
-   * always labeled even if its slider sits below the fold. */
+  /* Per-strip canvas + controls collapse to single column with the
+   * canvas on top, controls directly below — keeps the stroke and
+   * its sliders together so the user never has to scroll between
+   * preview and adjustment. */
   .tw-lab-strip-card {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      'title'
+      'canvas'
+      'controls';
     padding: 8px 10px;
   }
 

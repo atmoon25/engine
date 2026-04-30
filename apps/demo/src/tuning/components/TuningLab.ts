@@ -119,28 +119,6 @@ export const createTuningLab = (
     wrap.append(el('p', { className: 'tw-text-muted tw-lab-headline' }, [spec.headline]))
   }
 
-  // Canvas + replay row
-  const canvasRow = el('div', { className: 'tw-lab-canvas-wrap' })
-  canvasRow.style.setProperty('--lab-strip-h', `${STRIP_H}px`)
-  const canvas = document.createElement('canvas')
-  canvas.className = 'tw-lab-canvas'
-  const canvasH = HEADER_PAD * 2 + spec.strips.length * STRIP_H
-  canvas.style.width = `${CANVAS_W}px`
-  canvas.style.height = `${canvasH}px`
-  canvasRow.append(canvas)
-
-  const labelOverlay = el('div', { className: 'tw-lab-strip-labels' })
-  labelOverlay.style.height = `${canvasH}px`
-  for (let i = 0; i < spec.strips.length; i++) {
-    const strip = spec.strips[i]!
-    const label = el('div', { className: 'tw-lab-strip-label' }, [strip.label])
-    label.style.top = `${HEADER_PAD + i * STRIP_H}px`
-    label.style.height = `${STRIP_H}px`
-    labelOverlay.append(label)
-  }
-  canvasRow.append(labelOverlay)
-  wrap.append(canvasRow)
-
   // Replay + status row
   const actions = el('div', { className: 'tw-lab-actions' })
   const status = el('span', { className: 'tw-lab-status' })
@@ -148,16 +126,55 @@ export const createTuningLab = (
   actions.append(replayBtn, status)
   wrap.append(actions)
 
-  // Per-strip controls
+  // The off-screen WebGL canvas. The engine draws every strip into
+  // it; per-strip 2D canvases blit their respective Y bands out of
+  // it. Hidden offscreen so it doesn't appear in the layout.
+  const canvas = document.createElement('canvas')
+  canvas.className = 'tw-lab-offscreen'
+  const canvasH = HEADER_PAD * 2 + spec.strips.length * STRIP_H
+  canvas.style.width = `${CANVAS_W}px`
+  canvas.style.height = `${canvasH}px`
+  wrap.append(canvas)
+
+  // Per-strip cards. Each card has its own labeled mini-canvas plus
+  // the strip's controls so the user never has to scroll between
+  // a strip's stroke and its sliders.
   const stripValues: StripValues[] = spec.strips.map(s => initialStripValues(s))
   const stripsContainer = el('div', { className: 'tw-lab-strips' })
+  type StripPreview = {
+    readonly canvas: HTMLCanvasElement
+    readonly ctx: CanvasRenderingContext2D
+    readonly cssWidth: number
+    readonly cssHeight: number
+  }
+  const stripPreviews: StripPreview[] = []
 
   spec.strips.forEach((strip, idx) => {
     const card = el('div', { className: 'tw-lab-strip-card' })
-    card.append(el('h4', { className: 'tw-card-h4' }, [`${strip.label} strip`]))
+    card.append(el('h4', { className: 'tw-lab-strip-title' }, [strip.label]))
     if (strip.description) {
       card.append(el('p', { className: 'tw-text-muted' }, [strip.description]))
     }
+    // Per-strip preview canvas. Sized to the strip's pixel band; the
+    // canvas attribute size matches the strip height so the displayed
+    // image is a 1:1 copy of what the engine drew. CSS scales the
+    // displayed width responsively.
+    const preview = document.createElement('canvas')
+    preview.className = 'tw-lab-strip-canvas'
+    preview.width = CANVAS_W
+    preview.height = STRIP_H
+    const previewCtx = preview.getContext('2d')
+    if (previewCtx) {
+      // Off-white fill so an empty preview reads as "ready to draw"
+      // rather than as a transparent hole.
+      previewCtx.fillStyle = '#fafafa'
+      previewCtx.fillRect(0, 0, CANVAS_W, STRIP_H)
+      stripPreviews.push({
+        canvas: preview, ctx: previewCtx,
+        cssWidth: CANVAS_W, cssHeight: STRIP_H,
+      })
+    }
+    card.append(preview)
     const controls = el('div', { className: 'tw-lab-strip-controls' })
     for (const c of strip.controls) {
       const row = el('label', { className: 'tw-control-row' })
@@ -172,8 +189,35 @@ export const createTuningLab = (
   wrap.append(stripsContainer)
   container.append(wrap)
 
-  // Engine + renderer
-  const renderer = createWebGLRenderer()
+  const blitStripPreviews = (): void => {
+    // After each render pass, copy each strip's pixel band from the
+    // off-screen WebGL canvas into the strip's preview 2D canvas.
+    // `preserveDrawingBuffer: true` is set on the renderer so this
+    // works outside the engine's own rAF tick.
+    spec.strips.forEach((_strip, idx) => {
+      const preview = stripPreviews[idx]
+      if (!preview) return
+      const srcY = HEADER_PAD + idx * STRIP_H
+      preview.ctx.fillStyle = '#fafafa'
+      preview.ctx.fillRect(0, 0, preview.canvas.width, preview.canvas.height)
+      try {
+        preview.ctx.drawImage(
+          canvas,
+          0, srcY, CANVAS_W, STRIP_H,
+          0, 0, preview.canvas.width, preview.canvas.height,
+        )
+      } catch {
+        // Cross-origin / context-lost edge cases — leave the
+        // off-white fill in place rather than throw and stall the
+        // whole lab.
+      }
+    })
+  }
+
+  // Engine + renderer. `preserveDrawingBuffer: true` lets the per-
+  // strip 2D canvases sample the WebGL canvas at any time without
+  // racing the browser's compositor clear.
+  const renderer = createWebGLRenderer({ preserveDrawingBuffer: true })
   const wetSim = createWetSimulationModule({ renderer })
   const engine = createDrawingEngine({
     renderer,
@@ -342,6 +386,10 @@ export const createTuningLab = (
           }
           ticked += stepCount
           engine.requestRender()
+          // Wait one rAF for the engine to actually flush WebGL
+          // commands before blitting; without this the previews can
+          // lag a frame behind the slider.
+          requestAnimationFrame(blitStripPreviews)
           status.textContent = `Drew ${diag.ok} strip${diag.ok === 1 ? '' : 's'}; drying ${ticked}/${ticks} ticks${errorSuffix}`
           if (ticked < ticks) {
             dryAnim = requestAnimationFrame(stepFrame)
@@ -349,6 +397,7 @@ export const createTuningLab = (
             bakeRenderer.bakeDryWetLayer!(wcWetLayerId)
             wetSim.notifyLayerBaked(wcWetLayerId)
             engine.requestRender()
+            requestAnimationFrame(blitStripPreviews)
             status.textContent = `Drew ${diag.ok} strip${diag.ok === 1 ? '' : 's'}; dried (${ticks} ticks)${errorSuffix}`
             dryAnim = 0
           }
@@ -367,6 +416,7 @@ export const createTuningLab = (
     }
 
     engine.requestRender()
+    requestAnimationFrame(blitStripPreviews)
     status.textContent = errors === 0
       ? `Drew ${diag.ok} strip${diag.ok === 1 ? '' : 's'}.`
       : `Drew ${diag.ok}${errorSuffix}`
