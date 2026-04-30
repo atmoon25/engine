@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { TUNING_STEPS, getTuningStep } from './tuning-steps.js'
 import { TUNING_SCENARIOS, getTuningScenario } from './tuning-scenarios.js'
+import {
+  STEP_PSQA_SCENARIOS, allReferencedPsqaIds, isKnownPsqaId,
+} from './tuning-step-psqa-map.js'
 
 describe('tuning step registry completeness', () => {
   it('exposes at least one step per phase', () => {
@@ -94,6 +97,20 @@ describe('tuning scenario registry completeness', () => {
       if (scenario.delegate?.kind === 'paint-source-qa') {
         expect(knownPsqaIds.has(scenario.delegate.scenarioId)).toBe(true)
       }
+    }
+  })
+})
+
+describe('step → PSQA scenario map', () => {
+  it('every step id in the map resolves to a registered step', () => {
+    for (const stepId of Object.keys(STEP_PSQA_SCENARIOS)) {
+      expect(getTuningStep(stepId), `step ${stepId} resolves`).toBeDefined()
+    }
+  })
+
+  it('every PSQA scenario id referenced from any step is a real scenario', () => {
+    for (const id of allReferencedPsqaIds()) {
+      expect(isKnownPsqaId(id), `psqa scenario ${id} resolves`).toBe(true)
     }
   })
 })

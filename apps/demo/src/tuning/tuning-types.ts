@@ -111,6 +111,14 @@ export type TuningStep = {
   readonly scenarios: readonly TuningScenarioRef[]
   readonly qaChecks: readonly TuningQaCheck[]
   readonly debugOverlays: readonly TuningDebugOverlay[]
+  /**
+   * IDs of PaintSource QA scenarios (from
+   * `apps/demo/src/qa/paint-source-scenarios.ts`) that the wizard
+   * should surface inline on this step. The wizard runs them in-
+   * process and shows pass/fail + thumbnails so the user can
+   * validate the step without leaving the wizard.
+   */
+  readonly psqaScenarios?: readonly string[]
 }
 
 export type TuningDebugOverlay = {

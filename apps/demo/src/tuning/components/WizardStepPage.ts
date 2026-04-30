@@ -18,6 +18,7 @@
 
 import { getTuningScenario } from '../tuning-scenarios.js'
 import { getTuningLab } from '../tuning-labs.js'
+import { getPsqaScenariosForStep } from '../tuning-step-psqa-map.js'
 import {
   PIPELINE_STAGE_LABELS, TUNING_STATUS_LABELS,
   type QaCheckResult, type TuningSessionState, type TuningStatus,
@@ -25,6 +26,7 @@ import {
 } from '../tuning-types.js'
 import type { TuningState } from '../tuning-state.js'
 import { createTuningLab, type TuningLabHandle } from './TuningLab.js'
+import { createPsqaPanel, type PsqaPanel } from './PsqaPanel.js'
 import { el, clearChildren, button } from './dom-helpers.js'
 
 export type WizardStepPageDeps = {
@@ -253,6 +255,7 @@ const renderReference = (step: TuningStep): HTMLElement => {
 
 export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage => {
   let activeLab: TuningLabHandle | null = null
+  let activePsqa: PsqaPanel | null = null
   let lastStepId: string | null = null
 
   const render = (step: TuningStep, sessionState: TuningSessionState): void => {
@@ -264,6 +267,8 @@ export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage =
     if (stepChanged) {
       activeLab?.dispose()
       activeLab = null
+      activePsqa?.dispose()
+      activePsqa = null
     }
     if (stepChanged) {
       clearChildren(deps.container)
@@ -279,6 +284,14 @@ export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage =
       if (qa) root.append(qa)
       const scenarios = renderScenarios(step, sessionState, deps.state, deps.onRunScenario)
       if (scenarios) root.append(scenarios)
+      // Per-step PaintSource QA scenarios — surfaced inline so the
+      // user doesn't have to hop to the PaintSource QA tab to
+      // validate their tuning.
+      const psqaIds = getPsqaScenariosForStep(step.id)
+      const psqaContainer = el('div', { className: 'tw-psqa-host' })
+      if (psqaIds.length > 0) {
+        root.append(psqaContainer)
+      }
       const debug = renderDebugOverlays(step, sessionState, deps.state)
       if (debug) root.append(debug)
       root.append(renderNotes(step, sessionState, deps.state))
@@ -289,6 +302,27 @@ export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage =
         activeLab = createTuningLab(labContainer, labSpec)
       } else {
         labContainer.append(renderLabFallback(step))
+      }
+      if (psqaIds.length > 0) {
+        activePsqa = createPsqaPanel({
+          container: psqaContainer,
+          scenarioIds: psqaIds,
+          stepId: step.id,
+          onScenarioComplete: result => {
+            // Mirror the result into the wizard's scenario-results
+            // map so the export carries per-step PSQA outcomes.
+            deps.state.setScenarioResult(`psqa:${result.id}`, {
+              status: result.passed ? 'pass' : 'fail',
+              notes: result.passed
+                ? `PSQA ${result.id} passed in ${result.durationMs.toFixed(1)} ms`
+                : `PSQA ${result.id} failed: ${
+                    result.assertions.filter(a => !a.passed).map(a => a.message ?? a.name).join('; ')
+                    || result.errorMessage || 'see assertions'
+                  }`,
+              recordedAt: new Date().toISOString(),
+            })
+          },
+        })
       }
       lastStepId = step.id
     } else {
@@ -313,6 +347,8 @@ export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage =
     dispose: () => {
       activeLab?.dispose()
       activeLab = null
+      activePsqa?.dispose()
+      activePsqa = null
     },
   }
 }
