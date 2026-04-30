@@ -15,8 +15,11 @@ import type {
 } from '@drawtopia/engine-core'
 import type { LabControl, LabStrip, TuningLabSpec } from './lab-types.js'
 import {
-  horizontalLinearGradient, horizontalRainbow, proceduralPattern,
-  radialGradient, verticalLinearGradient,
+  linearGradient, linearGradientControls,
+  proceduralPattern, proceduralPatternControls,
+  radialGradient, radialGradientControls,
+  rainbowGradient, rainbowGradientControls,
+  solidPaint, solidPaintControls,
 } from './lab-paint-sources.js'
 
 // -- helpers ---------------------------------------------------------------
@@ -87,6 +90,41 @@ const setTextureMapping = (def: BrushDefinition, value: string): BrushDefinition
 const setTextureScale = (def: BrushDefinition, value: number): BrushDefinition => {
   if (!def.texture) return def
   return { ...def, texture: { ...def.texture, scale: value } }
+}
+
+const setTextureRotation = (def: BrushDefinition, valueDeg: number): BrushDefinition => {
+  if (!def.texture) return def
+  return { ...def, texture: { ...def.texture, rotation: (valueDeg * Math.PI) / 180 } }
+}
+
+const setTextureRandomRotation = (def: BrushDefinition, value: boolean): BrushDefinition => {
+  if (!def.texture) return def
+  return { ...def, texture: { ...def.texture, randomRotation: value } }
+}
+
+const textureScaleControl: LabControl = {
+  kind: 'slider', id: 'textureScale', label: 'Texture scale',
+  min: 0.05, max: 8, step: 0.05, defaultValue: 1, apply: setTextureScale,
+}
+
+const textureMappingControl: LabControl = {
+  kind: 'select', id: 'textureMapping', label: 'Texture mapping',
+  options: [
+    { value: 'document', label: 'Document' },
+    { value: 'per-stroke', label: 'Per-stroke' },
+    { value: 'per-stamp', label: 'Per-stamp' },
+  ],
+  defaultValue: 'per-stroke', apply: setTextureMapping,
+}
+
+const textureRotationControl: LabControl = {
+  kind: 'slider', id: 'textureRotation', label: 'Texture rotation',
+  min: 0, max: 360, step: 1, defaultValue: 0, unit: '°', apply: setTextureRotation,
+}
+
+const textureRandomRotationControl: LabControl = {
+  kind: 'toggle', id: 'textureRandomRotation', label: 'Random rotation',
+  defaultValue: false, apply: setTextureRandomRotation,
 }
 
 const setMaterialParam = (
@@ -261,108 +299,123 @@ labs['brush-texture'] = {
   layer: 'paint_raster',
   strokePattern: 'straight',
   headline:
-    'Each row uses a different texture kind. Adjust scale and mapping to dial in the look. '
-    + 'Color should not change across rows — only coverage / mass.',
+    'Each row uses a different texture kind, with the actual brush.texture knobs exposed: '
+    + 'kind (per row), scale, mapping (document / per-stroke / per-stamp), rotation, and '
+    + 'random rotation. Color should not change across rows — only coverage / mass.',
   strips: [
-    sweepStrip('tex-none', 'Texture — none', [
-      {
-        kind: 'select', id: 'kind', label: 'Texture kind',
-        options: [
-          { value: 'none', label: 'None' },
-          { value: 'grain', label: 'Grain' },
-          { value: 'chalk', label: 'Chalk' },
-          { value: 'canvas', label: 'Canvas' },
-        ],
-        defaultValue: 'none', apply: setTextureKind,
-      },
-    ], def => setTextureKind(def, 'none')),
-    sweepStrip('tex-grain', 'Texture — grain', [
-      {
-        kind: 'slider', id: 'scale', label: 'Scale', min: 0.25, max: 4, step: 0.05,
-        defaultValue: 1, apply: setTextureScale,
-      },
-      {
-        kind: 'select', id: 'mapping', label: 'Mapping',
-        options: [
-          { value: 'document', label: 'Document' },
-          { value: 'per-stroke', label: 'Per-stroke' },
-          { value: 'per-stamp', label: 'Per-stamp' },
-        ],
-        defaultValue: 'per-stroke', apply: setTextureMapping,
-      },
-    ], def => setTextureKind(def, 'grain')),
-    sweepStrip('tex-chalk', 'Texture — chalk', [
-      {
-        kind: 'slider', id: 'scale', label: 'Scale', min: 0.25, max: 4, step: 0.05,
-        defaultValue: 1, apply: setTextureScale,
-      },
-    ], def => setTextureKind(def, 'chalk')),
-    sweepStrip('tex-canvas', 'Texture — canvas', [
-      {
-        kind: 'slider', id: 'scale', label: 'Scale', min: 0.25, max: 4, step: 0.05,
-        defaultValue: 1, apply: setTextureScale,
-      },
-    ], def => setTextureKind(def, 'canvas')),
     {
-      id: 'tex-grain-rainbow', label: 'Grain × rainbow PaintSource',
-      paintSource: horizontalRainbow(),
+      id: 'tex-none', label: 'No texture (baseline)',
+      initialMutate: def => setTextureKind(def, 'none'),
+      controls: [
+        sizeControl(36),
+        {
+          kind: 'select', id: 'kind', label: 'Texture kind',
+          options: [
+            { value: 'none', label: 'None' },
+            { value: 'grain', label: 'Grain' },
+            { value: 'chalk', label: 'Chalk' },
+            { value: 'canvas', label: 'Canvas' },
+          ],
+          defaultValue: 'none', apply: setTextureKind,
+        },
+      ],
+    },
+    {
+      id: 'tex-grain', label: 'Grain texture',
       initialMutate: def => setTextureKind(def, 'grain'),
       controls: [
-        {
-          kind: 'slider', id: 'scale', label: 'Scale', min: 0.25, max: 4, step: 0.05,
-          defaultValue: 1, apply: setTextureScale,
-        },
+        sizeControl(36),
+        textureScaleControl,
+        textureMappingControl,
+        textureRotationControl,
+        textureRandomRotationControl,
+      ],
+    },
+    {
+      id: 'tex-chalk', label: 'Chalk texture',
+      initialMutate: def => setTextureKind(def, 'chalk'),
+      controls: [
+        sizeControl(36),
+        textureScaleControl,
+        textureMappingControl,
+        textureRotationControl,
+        textureRandomRotationControl,
+      ],
+    },
+    {
+      id: 'tex-canvas', label: 'Canvas texture',
+      initialMutate: def => setTextureKind(def, 'canvas'),
+      controls: [
+        sizeControl(36),
+        textureScaleControl,
+        textureMappingControl,
+        textureRotationControl,
+      ],
+    },
+    {
+      id: 'tex-grain-rainbow', label: 'Grain × rainbow PaintSource',
+      paintSource: rainbowGradient(),
+      paintSourceControls: rainbowGradientControls(),
+      initialMutate: def => setTextureKind(def, 'grain'),
+      controls: [
+        sizeControl(36),
+        textureScaleControl,
+        textureMappingControl,
       ],
     },
   ],
 }
 
-// PaintSource — real solid / linear / radial / rainbow PaintSources
-// rendered as live engine strokes. The canvas tab is where multi-
-// color PaintSources are also exercised, but every kind is visible
-// here so the user can pick and tune in one place.
+// PaintSource — every PaintSource kind with its real tunable
+// parameters surfaced. The PaintSource section per row exposes the
+// stuff you actually want to tune (gradient stops + extent + repeat,
+// radial center / radius, rainbow alpha) instead of just brush size.
 labs['paintsource-solid-gradient-rainbow'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
   strokePattern: 'straight',
   headline:
-    'Each row uses a different PaintSource kind: solid, horizontal gradient, vertical gradient, '
-    + 'radial, and rainbow. Color should be stable for solids; gradients should show smooth variation; '
-    + 'rainbow should not collapse to one tone.',
+    'Each row demonstrates a different PaintSource kind. The PaintSource controls under each row '
+    + 'expose the actual knobs of that kind — gradient stops & extent, radial center & radius, '
+    + 'rainbow alpha, etc.',
   strips: [
     {
-      id: 'solid-red', label: 'Solid red',
-      strokeColor: { r: 0.85, g: 0.18, b: 0.18, a: 1 },
-      controls: [sizeControl(28), opacityControl(1)],
+      id: 'solid', label: 'Solid color',
+      paintSource: solidPaint({ color: '#e63232' }),
+      paintSourceControls: solidPaintControls({ color: '#e63232' }),
+      controls: [sizeControl(28)],
     },
     {
       id: 'linear-h', label: 'Linear gradient (horizontal)',
-      paintSource: horizontalLinearGradient([
-        { offset: 0, color: { r: 0.92, g: 0.18, b: 0.18, a: 1 } },
-        { offset: 1, color: { r: 0.20, g: 0.42, b: 0.92, a: 1 } },
-      ]),
-      controls: [sizeControl(28), opacityControl(1)],
+      paintSource: linearGradient({
+        colorA: '#e63232', colorB: '#326be8', direction: 'horizontal',
+      }),
+      paintSourceControls: linearGradientControls({
+        colorA: '#e63232', colorB: '#326be8', direction: 'horizontal',
+      }),
+      controls: [sizeControl(28)],
     },
     {
       id: 'linear-v', label: 'Linear gradient (vertical)',
-      paintSource: verticalLinearGradient(
-        { r: 0.96, g: 0.91, b: 0.20, a: 1 },
-        { r: 0.20, g: 0.78, b: 0.30, a: 1 },
-      ),
-      controls: [sizeControl(28), opacityControl(1)],
+      paintSource: linearGradient({
+        colorA: '#f5e833', colorB: '#33c84d', direction: 'vertical',
+      }),
+      paintSourceControls: linearGradientControls({
+        colorA: '#f5e833', colorB: '#33c84d', direction: 'vertical',
+      }),
+      controls: [sizeControl(28)],
     },
     {
       id: 'radial', label: 'Radial gradient',
-      paintSource: radialGradient(
-        { r: 0.96, g: 0.91, b: 0.20, a: 1 },
-        { r: 0.62, g: 0.20, b: 0.92, a: 1 },
-      ),
-      controls: [sizeControl(28), opacityControl(1)],
+      paintSource: radialGradient({ innerColor: '#f5e833', outerColor: '#9e33ed' }),
+      paintSourceControls: radialGradientControls({ innerColor: '#f5e833', outerColor: '#9e33ed' }),
+      controls: [sizeControl(28)],
     },
     {
       id: 'rainbow', label: 'Rainbow gradient',
-      paintSource: horizontalRainbow(),
-      controls: [sizeControl(28), opacityControl(1)],
+      paintSource: rainbowGradient(),
+      paintSourceControls: rainbowGradientControls(),
+      controls: [sizeControl(28)],
     },
   ],
 }
@@ -468,6 +521,47 @@ labs['watercolor-edge-darkening'] = {
 
 // Paper / surface — paper grain at minimum / default / maximum.
 // Engine convention is [0, 1]; default 0.5 (WATERCOLOR_DEFAULTS).
+// Paper / surface — exposes the actual paper material knobs
+// (paperId, paperScale, absorbency, paperTooth) per row, with each
+// row seeded to a different paper preset so you can compare them
+// while tuning each one. Brush.size + opacity are NOT the right
+// thing to tune here; paper is the property under test.
+const paperIdControl: LabControl = {
+  kind: 'select', id: 'paperId', label: 'Paper id',
+  options: [
+    { value: 'cold-press-140', label: 'Cold press 140' },
+    { value: 'hot-press-140', label: 'Hot press 140' },
+    { value: 'rough-300', label: 'Rough 300' },
+    { value: 'synthetic-smooth', label: 'Synthetic smooth' },
+  ],
+  defaultValue: 'cold-press-140',
+  apply: (def, v) => setMaterialParam(def, 'paperId', v),
+}
+
+const paperScaleControl: LabControl = {
+  kind: 'slider', id: 'paperScale', label: 'Paper scale',
+  min: 0.25, max: 4, step: 0.05, defaultValue: 1,
+  apply: (def, v) => setMaterialParam(def, 'paperScale', v),
+}
+
+const paperGrainStrengthControl = (defaultValue: number): LabControl => ({
+  kind: 'slider', id: 'paperGrainStrength', label: 'Grain strength',
+  min: 0, max: 1, step: 0.01, defaultValue,
+  apply: (def, v) => setMaterialParam(def, 'paperGrainStrength', v),
+})
+
+const paperToothControl: LabControl = {
+  kind: 'slider', id: 'paperTooth', label: 'Paper tooth',
+  min: 0, max: 1, step: 0.01, defaultValue: 0,
+  apply: (def, v) => setMaterialParam(def, 'paperTooth', v),
+}
+
+const absorbencyControl: LabControl = {
+  kind: 'slider', id: 'absorbency', label: 'Absorbency',
+  min: 0, max: 1, step: 0.01, defaultValue: 0.5,
+  apply: (def, v) => setMaterialParam(def, 'absorbency', v),
+}
+
 labs['paper-surface'] = {
   basePresetId: 'preset-watercolor-round',
   layer: 'watercolor',
@@ -475,38 +569,139 @@ labs['paper-surface'] = {
   tickCount: 30,
   animateDrying: true,
   headline:
-    'Paper grain strength at minimum (0 = flat paper), default (0.5), and maximum '
-    + '(1.0 = full paper texture). Look for visibly different grain settling; paper grain '
-    + 'stays fixed to the canvas.',
+    'Each row shows a different paper preset. Per-row controls expose the actual paper '
+    + 'material knobs: paperId, paperScale, paperGrainStrength, paperTooth, absorbency. '
+    + 'Paper grain stays fixed to the canvas.',
   strips: [
-    sweepStrip('paper-min', 'Paper grain — minimum (0.0)',
-      [wcParamSlider('paperGrainStrength', 'Paper grain', 0.0)],
-      def => setMaterialParam(def, 'paperGrainStrength', 0.0)),
-    sweepStrip('paper-default', 'Paper grain — default (0.5)',
-      [wcParamSlider('paperGrainStrength', 'Paper grain', 0.5)],
-      def => setMaterialParam(def, 'paperGrainStrength', 0.5)),
-    sweepStrip('paper-max', 'Paper grain — maximum (1.0)',
-      [wcParamSlider('paperGrainStrength', 'Paper grain', 1.0)],
-      def => setMaterialParam(def, 'paperGrainStrength', 1.0)),
+    {
+      id: 'paper-hot', label: 'Hot press 140',
+      initialMutate: def => setMaterialParam(
+        setMaterialParam(def, 'paperId', 'hot-press-140'),
+        'paperGrainStrength', 0.4,
+      ),
+      controls: [
+        { ...paperIdControl, defaultValue: 'hot-press-140' },
+        paperScaleControl,
+        paperGrainStrengthControl(0.4),
+        paperToothControl,
+        absorbencyControl,
+      ],
+    },
+    {
+      id: 'paper-cold', label: 'Cold press 140 (default)',
+      initialMutate: def => setMaterialParam(
+        setMaterialParam(def, 'paperId', 'cold-press-140'),
+        'paperGrainStrength', 0.6,
+      ),
+      controls: [
+        { ...paperIdControl, defaultValue: 'cold-press-140' },
+        paperScaleControl,
+        paperGrainStrengthControl(0.6),
+        paperToothControl,
+        absorbencyControl,
+      ],
+    },
+    {
+      id: 'paper-rough', label: 'Rough 300',
+      initialMutate: def => setMaterialParam(
+        setMaterialParam(def, 'paperId', 'rough-300'),
+        'paperGrainStrength', 0.95,
+      ),
+      controls: [
+        { ...paperIdControl, defaultValue: 'rough-300' },
+        paperScaleControl,
+        paperGrainStrengthControl(0.95),
+        paperToothControl,
+        absorbencyControl,
+      ],
+    },
+    {
+      id: 'paper-synthetic', label: 'Synthetic smooth',
+      initialMutate: def => setMaterialParam(
+        setMaterialParam(def, 'paperId', 'synthetic-smooth'),
+        'paperGrainStrength', 0.2,
+      ),
+      controls: [
+        { ...paperIdControl, defaultValue: 'synthetic-smooth' },
+        paperScaleControl,
+        paperGrainStrengthControl(0.2),
+        paperToothControl,
+        absorbencyControl,
+      ],
+    },
   ],
 }
 
 // Eraser / composite / history — opacity at minimum / default / maximum.
 // Engine convention is [0, 1].
+// Eraser / composite — exposes brush.stamp.opacity, brush.composite.
+// strokeOpacity, and brush.composite.blendMode per row. Real
+// erase-mode strokes still require the Canvas tab.
+const setStrokeOpacity = (def: BrushDefinition, value: number): BrushDefinition => ({
+  ...def,
+  composite: { ...(def.composite ?? {}), strokeOpacity: value },
+})
+
+const setBlendMode = (def: BrushDefinition, value: string): BrushDefinition => ({
+  ...def,
+  composite: { ...(def.composite ?? {}), blendMode: value },
+})
+
+const blendModeControl: LabControl = {
+  kind: 'select', id: 'blendMode', label: 'Blend mode',
+  options: [
+    { value: 'normal', label: 'Normal' },
+    { value: 'multiply', label: 'Multiply' },
+    { value: 'screen', label: 'Screen' },
+    { value: 'darken', label: 'Darken' },
+    { value: 'lighten', label: 'Lighten' },
+    { value: 'destination-out', label: 'Destination-out (erase)' },
+  ],
+  defaultValue: 'normal', apply: setBlendMode,
+}
+
+const strokeOpacityControl = (defaultValue: number): LabControl => ({
+  kind: 'slider', id: 'strokeOpacity', label: 'Stroke opacity',
+  min: 0, max: 1, step: 0.01, defaultValue, apply: setStrokeOpacity,
+})
+
 labs['eraser-composite-history'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
   strokePattern: 'scurve',
   headline:
-    'V1 lab limitation: erase mode requires another stroke layer. The lab shows opacity '
-    + 'progression; use the Canvas tab to exercise eraser + undo/redo end-to-end.',
+    'Each row exposes the actual brush.composite knobs: stamp opacity (per-stamp), '
+    + 'strokeOpacity (per-stroke alpha applied at composite), and blendMode. Real '
+    + 'erase-mode strokes still require the Canvas tab.',
   strips: [
-    sweepStrip('opacity-min', 'Opacity — minimum (0.0 = invisible)', [opacityControl(0.0)],
-      def => setStampOpacity(def, 0.0)),
-    sweepStrip('opacity-default', 'Opacity — default (0.5)', [opacityControl(0.5)],
-      def => setStampOpacity(def, 0.5)),
-    sweepStrip('opacity-max', 'Opacity — maximum (1.0)', [opacityControl(1.0)],
-      def => setStampOpacity(def, 1.0)),
+    {
+      id: 'normal-low', label: 'Normal blend, low opacity',
+      initialMutate: def => setStampOpacity(setBlendMode(def, 'normal'), 0.2),
+      controls: [opacityControl(0.2), strokeOpacityControl(1.0), blendModeControl],
+    },
+    {
+      id: 'normal-default', label: 'Normal blend, default',
+      initialMutate: def => setStampOpacity(setBlendMode(def, 'normal'), 0.6),
+      controls: [opacityControl(0.6), strokeOpacityControl(1.0), blendModeControl],
+    },
+    {
+      id: 'multiply', label: 'Multiply blend',
+      initialMutate: def => setStampOpacity(setBlendMode(def, 'multiply'), 1.0),
+      controls: [
+        opacityControl(1.0),
+        strokeOpacityControl(1.0),
+        { ...blendModeControl, defaultValue: 'multiply' },
+      ],
+    },
+    {
+      id: 'screen', label: 'Screen blend',
+      initialMutate: def => setStampOpacity(setBlendMode(def, 'screen'), 1.0),
+      controls: [
+        opacityControl(1.0),
+        strokeOpacityControl(1.0),
+        { ...blendModeControl, defaultValue: 'screen' },
+      ],
+    },
   ],
 }
 
@@ -514,64 +709,150 @@ labs['eraser-composite-history'] = {
 // together. The shape comes from the round brush (custom tip
 // uploads still happen on the canvas tab) but PaintSource demos
 // here let the user feel how alpha + paint stack.
+// Custom tip / shape — exposes brush.shape knobs (aspect ratio,
+// rotation, random rotation). Custom tip *uploads* still happen on
+// the Canvas tab, but shape rotation / aspect are tunable here.
+const setShapeAspect = (def: BrushDefinition, value: number): BrushDefinition => ({
+  ...def, shape: { ...def.shape, aspectRatio: value },
+})
+const setShapeRotation = (def: BrushDefinition, valueDeg: number): BrushDefinition => ({
+  ...def, shape: { ...def.shape, rotation: (valueDeg * Math.PI) / 180 },
+})
+const setShapeRandomRotation = (def: BrushDefinition, value: boolean): BrushDefinition => ({
+  ...def, shape: { ...def.shape, randomRotation: value },
+})
+
+const aspectControl: LabControl = {
+  kind: 'slider', id: 'aspect', label: 'Aspect ratio',
+  min: 0.1, max: 4, step: 0.05, defaultValue: 1, apply: setShapeAspect,
+}
+const shapeRotationControl: LabControl = {
+  kind: 'slider', id: 'shapeRotation', label: 'Tip rotation',
+  min: 0, max: 360, step: 1, defaultValue: 0, unit: '°', apply: setShapeRotation,
+}
+const shapeRandomRotationControl: LabControl = {
+  kind: 'toggle', id: 'shapeRandomRotation', label: 'Random rotation',
+  defaultValue: false, apply: setShapeRandomRotation,
+}
+
 labs['custom-tip'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
   strokePattern: 'scurve',
   headline:
-    'Custom tip uploads happen on the Canvas tab. Here you can see how the default round '
-    + 'silhouette combines with PaintSource — alpha-modulated coverage + paint-driven color.',
+    'Each row exposes the brush.shape knobs you can tune without uploading a custom tip: '
+    + 'aspect ratio, rotation, random rotation. PaintSource controls show how the silhouette '
+    + 'combines with color. Custom-tip uploads still happen on the Canvas tab.',
   strips: [
-    sweepStrip('round-solid', 'Round + solid', [sizeControl(40), opacityControl(1)]),
     {
-      id: 'round-rainbow', label: 'Round + rainbow',
-      paintSource: horizontalRainbow(),
-      controls: [sizeControl(40), opacityControl(1)],
+      id: 'round-default', label: 'Round (default)',
+      initialMutate: def => setShapeAspect(def, 1),
+      controls: [
+        sizeControl(40),
+        aspectControl,
+        shapeRotationControl,
+      ],
     },
     {
-      id: 'round-stripes', label: 'Round + stripes',
-      paintSource: proceduralPattern('stripes', { r: 0.20, g: 0.42, b: 0.92, a: 1 }, 4, 12),
-      controls: [sizeControl(40), opacityControl(1)],
+      id: 'flat', label: 'Flat (aspect 0.3)',
+      initialMutate: def => setShapeAspect(setShapeRotation(def, 0), 0.3),
+      controls: [
+        sizeControl(40),
+        { ...aspectControl, defaultValue: 0.3 },
+        shapeRotationControl,
+      ],
+    },
+    {
+      id: 'tall', label: 'Tall (aspect 2.5, rotated 30°)',
+      initialMutate: def => setShapeAspect(setShapeRotation(def, 30), 2.5),
+      controls: [
+        sizeControl(40),
+        { ...aspectControl, defaultValue: 2.5 },
+        { ...shapeRotationControl, defaultValue: 30 },
+        shapeRandomRotationControl,
+      ],
+    },
+    {
+      id: 'rainbow-rotated', label: 'Rotated × rainbow PaintSource',
+      paintSource: rainbowGradient(),
+      paintSourceControls: rainbowGradientControls(),
+      initialMutate: def => setShapeAspect(setShapeRotation(def, 45), 1.5),
+      controls: [
+        sizeControl(40),
+        { ...aspectControl, defaultValue: 1.5 },
+        { ...shapeRotationControl, defaultValue: 45 },
+      ],
+    },
+    {
+      id: 'random-rotation', label: 'Random rotation per stamp',
+      initialMutate: def => setShapeRandomRotation(setShapeAspect(def, 1.8), true),
+      controls: [
+        sizeControl(28),
+        { ...aspectControl, defaultValue: 1.8 },
+        { ...shapeRandomRotationControl, defaultValue: true },
+      ],
     },
   ],
 }
 
-// Pattern PaintSource — every built-in procedural pattern as a live
-// stroke. Image-pattern PaintSources still need an image upload
-// (canvas tab) but procedural patterns work purely from settings.
+// Pattern PaintSource — every built-in procedural pattern with its
+// real tunable parameters: foreground / background colors, pattern-
+// local size (dot radius / stripe width / checker square / star
+// half-size), tile spacing, rotation, opacity, and repeat mode.
 labs['paintsource-pattern-image'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
   strokePattern: 'straight',
   headline:
-    'Each row is a real procedural-pattern PaintSource stroke. Patterns are document-fixed — '
-    + 'the brush coverage punches through the pattern field. Image PaintSources still require an '
-    + 'upload on the Canvas tab.',
+    'Each row is a real procedural-pattern PaintSource stroke. The PaintSource controls below '
+    + 'each row expose the actual pattern knobs: foreground / background, pattern-local size, '
+    + 'tile spacing, rotation, opacity, and repeat. Image PaintSources still require an upload '
+    + 'on the Canvas tab.',
   strips: [
     {
       id: 'dots', label: 'Dots',
-      paintSource: proceduralPattern('dots', { r: 0.16, g: 0.16, b: 0.16, a: 1 }, 4, 14),
-      controls: [sizeControl(36), opacityControl(1)],
+      paintSource: proceduralPattern('dots', { foreground: '#202020', size: 4, spacing: 14 }),
+      paintSourceControls: proceduralPatternControls({
+        pattern: 'dots', foreground: '#202020', size: 4, spacing: 14,
+        includePatternSelect: false,
+      }),
+      controls: [sizeControl(36)],
     },
     {
       id: 'stripes', label: 'Stripes',
-      paintSource: proceduralPattern('stripes', { r: 0.20, g: 0.42, b: 0.92, a: 1 }, 4, 12),
-      controls: [sizeControl(36), opacityControl(1)],
+      paintSource: proceduralPattern('stripes', { foreground: '#326be8', size: 4, spacing: 12 }),
+      paintSourceControls: proceduralPatternControls({
+        pattern: 'stripes', foreground: '#326be8', size: 4, spacing: 12,
+        includePatternSelect: false,
+      }),
+      controls: [sizeControl(36)],
     },
     {
       id: 'checker', label: 'Checker',
-      paintSource: proceduralPattern('checker', { r: 0.10, g: 0.10, b: 0.10, a: 1 }, 8),
-      controls: [sizeControl(36), opacityControl(1)],
+      paintSource: proceduralPattern('checker', { foreground: '#101010', size: 8 }),
+      paintSourceControls: proceduralPatternControls({
+        pattern: 'checker', foreground: '#101010', size: 8,
+        includePatternSelect: false,
+      }),
+      controls: [sizeControl(36)],
     },
     {
       id: 'stars', label: 'Stars',
-      paintSource: proceduralPattern('stars', { r: 0.96, g: 0.65, b: 0.18, a: 1 }, 6, 22),
-      controls: [sizeControl(36), opacityControl(1)],
+      paintSource: proceduralPattern('stars', { foreground: '#f5a533', size: 6, spacing: 22 }),
+      paintSourceControls: proceduralPatternControls({
+        pattern: 'stars', foreground: '#f5a533', size: 6, spacing: 22,
+        includePatternSelect: false,
+      }),
+      controls: [sizeControl(36)],
     },
     {
       id: 'paper-grain', label: 'Paper-grain',
-      paintSource: proceduralPattern('paper-grain', { r: 0.30, g: 0.20, b: 0.65, a: 1 }),
-      controls: [sizeControl(36), opacityControl(1)],
+      paintSource: proceduralPattern('paper-grain', { foreground: '#4d33a6' }),
+      paintSourceControls: proceduralPatternControls({
+        pattern: 'paper-grain', foreground: '#4d33a6',
+        includePatternSelect: false,
+      }),
+      controls: [sizeControl(36)],
     },
   ],
 }
@@ -587,35 +868,47 @@ labs['sampling-spaces'] = {
   strokePattern: 'straight',
   headline:
     'Same PaintSource sampled three different ways. Document = pinned to canvas; Stroke = flows '
-    + 'along stroke direction; Stamp = resets inside each footprint. Look for visibly distinct rows.',
+    + 'along stroke direction; Stamp = resets inside each footprint. The PaintSource controls '
+    + 'tune the actual rainbow / stripes parameters per row.',
   strips: [
     {
       id: 'rainbow-doc', label: 'Rainbow — document',
-      paintSource: horizontalRainbow(),
+      paintSource: rainbowGradient(),
+      paintSourceControls: rainbowGradientControls(),
       samplingSpace: 'document',
       controls: [sizeControl(28), spacingControl(0.18)],
     },
     {
       id: 'rainbow-stroke', label: 'Rainbow — stroke',
-      paintSource: horizontalRainbow(),
+      paintSource: rainbowGradient(),
+      paintSourceControls: rainbowGradientControls(),
       samplingSpace: 'stroke',
       controls: [sizeControl(28), spacingControl(0.18)],
     },
     {
       id: 'rainbow-stamp', label: 'Rainbow — stamp',
-      paintSource: horizontalRainbow(),
+      paintSource: rainbowGradient(),
+      paintSourceControls: rainbowGradientControls(),
       samplingSpace: 'stamp',
       controls: [sizeControl(28), spacingControl(0.18)],
     },
     {
       id: 'stripes-doc', label: 'Stripes — document',
-      paintSource: proceduralPattern('stripes', { r: 0.20, g: 0.42, b: 0.92, a: 1 }, 4, 12),
+      paintSource: proceduralPattern('stripes', { foreground: '#326be8', size: 4, spacing: 12 }),
+      paintSourceControls: proceduralPatternControls({
+        pattern: 'stripes', foreground: '#326be8', size: 4, spacing: 12,
+        includePatternSelect: false,
+      }),
       samplingSpace: 'document',
       controls: [sizeControl(36), spacingControl(0.18)],
     },
     {
       id: 'stripes-stamp', label: 'Stripes — stamp',
-      paintSource: proceduralPattern('stripes', { r: 0.20, g: 0.42, b: 0.92, a: 1 }, 4, 12),
+      paintSource: proceduralPattern('stripes', { foreground: '#326be8', size: 4, spacing: 12 }),
+      paintSourceControls: proceduralPatternControls({
+        pattern: 'stripes', foreground: '#326be8', size: 4, spacing: 12,
+        includePatternSelect: false,
+      }),
       samplingSpace: 'stamp',
       controls: [sizeControl(36), spacingControl(0.32)],
     },
@@ -636,12 +929,17 @@ labs['constraints-regions'] = {
     sweepStrip('solid-stroke', 'Solid', [sizeControl(28), opacityControl(1)]),
     {
       id: 'rainbow-stroke', label: 'Rainbow PaintSource',
-      paintSource: horizontalRainbow(),
+      paintSource: rainbowGradient(),
+      paintSourceControls: rainbowGradientControls(),
       controls: [sizeControl(28), opacityControl(1)],
     },
     {
       id: 'pattern-stroke', label: 'Stripes PaintSource',
-      paintSource: proceduralPattern('stripes', { r: 0.20, g: 0.42, b: 0.92, a: 1 }, 4, 12),
+      paintSource: proceduralPattern('stripes', { foreground: '#326be8', size: 4, spacing: 12 }),
+      paintSourceControls: proceduralPatternControls({
+        pattern: 'stripes', foreground: '#326be8', size: 4, spacing: 12,
+        includePatternSelect: false,
+      }),
       controls: [sizeControl(28), opacityControl(1)],
     },
   ],
@@ -669,7 +967,7 @@ labs['paintsource-plus-brush-texture'] = {
       def => setTextureKind(def, 'grain')),
     {
       id: 'rainbow-grain', label: 'Rainbow + grain',
-      paintSource: horizontalRainbow(),
+      paintSource: rainbowGradient(),
       initialMutate: def => setTextureKind(def, 'grain'),
       controls: [{
         kind: 'slider', id: 'scale', label: 'Texture scale', min: 0.25, max: 4, step: 0.05,
@@ -678,7 +976,7 @@ labs['paintsource-plus-brush-texture'] = {
     },
     {
       id: 'rainbow-chalk', label: 'Rainbow + chalk',
-      paintSource: horizontalRainbow(),
+      paintSource: rainbowGradient(),
       initialMutate: def => setTextureKind(def, 'chalk'),
       controls: [{
         kind: 'slider', id: 'scale', label: 'Texture scale', min: 0.25, max: 4, step: 0.05,
@@ -687,7 +985,7 @@ labs['paintsource-plus-brush-texture'] = {
     },
     {
       id: 'rainbow-canvas', label: 'Rainbow + canvas',
-      paintSource: horizontalRainbow(),
+      paintSource: rainbowGradient(),
       initialMutate: def => setTextureKind(def, 'canvas'),
       controls: [{
         kind: 'slider', id: 'scale', label: 'Texture scale', min: 0.25, max: 4, step: 0.05,
@@ -711,22 +1009,22 @@ labs['paintsource-plus-sampling-space'] = {
   strips: [
     {
       id: 'rainbow-doc', label: 'Rainbow — document',
-      paintSource: horizontalRainbow(), samplingSpace: 'document',
+      paintSource: rainbowGradient(), samplingSpace: 'document',
       controls: [sizeControl(32)],
     },
     {
       id: 'rainbow-stroke', label: 'Rainbow — stroke',
-      paintSource: horizontalRainbow(), samplingSpace: 'stroke',
+      paintSource: rainbowGradient(), samplingSpace: 'stroke',
       controls: [sizeControl(32)],
     },
     {
       id: 'rainbow-stamp', label: 'Rainbow — stamp',
-      paintSource: horizontalRainbow(), samplingSpace: 'stamp',
+      paintSource: rainbowGradient(), samplingSpace: 'stamp',
       controls: [sizeControl(32)],
     },
     {
       id: 'stripes-stamp', label: 'Stripes — stamp',
-      paintSource: proceduralPattern('stripes', { r: 0.20, g: 0.42, b: 0.92, a: 1 }, 4, 12),
+      paintSource: proceduralPattern('stripes', { foreground: '#326be8', size: 4, spacing: 12 }),
       samplingSpace: 'stamp',
       controls: [sizeControl(36), spacingControl(0.32)],
     },
@@ -753,23 +1051,17 @@ labs['watercolor-plus-paintsource'] = {
     },
     {
       id: 'wc-rainbow', label: 'Rainbow watercolor',
-      paintSource: horizontalRainbow(),
+      paintSource: rainbowGradient(),
       controls: [sizeControl(32), opacityControl(1)],
     },
     {
       id: 'wc-vgrad', label: 'Vertical gradient watercolor',
-      paintSource: verticalLinearGradient(
-        { r: 0.96, g: 0.91, b: 0.20, a: 1 },
-        { r: 0.20, g: 0.78, b: 0.30, a: 1 },
-      ),
+      paintSource: linearGradient({ colorA: '#f5e833', colorB: '#33c84d', direction: 'vertical' }),
       controls: [sizeControl(32), opacityControl(1)],
     },
     {
       id: 'wc-radial', label: 'Radial gradient watercolor',
-      paintSource: radialGradient(
-        { r: 0.96, g: 0.91, b: 0.20, a: 1 },
-        { r: 0.62, g: 0.20, b: 0.92, a: 1 },
-      ),
+      paintSource: radialGradient({ innerColor: '#f5e833', outerColor: '#9e33ed' }),
       controls: [sizeControl(36), opacityControl(1)],
     },
   ],
@@ -823,11 +1115,11 @@ labs['constraints-plus-fill-plus-brush'] = {
     sweepStrip('solid', 'Solid', [sizeControl(28)]),
     {
       id: 'rainbow', label: 'Rainbow',
-      paintSource: horizontalRainbow(), controls: [sizeControl(28)],
+      paintSource: rainbowGradient(), controls: [sizeControl(28)],
     },
     {
       id: 'pattern-dots', label: 'Dots pattern',
-      paintSource: proceduralPattern('dots', { r: 0.16, g: 0.16, b: 0.16, a: 1 }, 4, 14),
+      paintSource: proceduralPattern('dots', { foreground: '#202020', size: 4, spacing: 14 }),
       controls: [sizeControl(32)],
     },
   ],
@@ -860,7 +1152,7 @@ labs['preview-final-pen-up'] = {
     },
     {
       id: 'rainbow', label: 'Rainbow (large)',
-      paintSource: horizontalRainbow(),
+      paintSource: rainbowGradient(),
       controls: [sizeControl(48), opacityControl(1)],
     },
   ],
@@ -881,19 +1173,19 @@ labs['combined-rainbow-watercolor-rough-paper-step'] = {
   strips: [
     {
       id: 'doc-rainbow', label: 'Rainbow — document',
-      paintSource: horizontalRainbow(), samplingSpace: 'document',
+      paintSource: rainbowGradient(), samplingSpace: 'document',
       initialMutate: def => setMaterialParam(def, 'paperGrainStrength', 0.85),
       controls: [sizeControl(48), opacityControl(1)],
     },
     {
       id: 'stroke-rainbow', label: 'Rainbow — stroke',
-      paintSource: horizontalRainbow(), samplingSpace: 'stroke',
+      paintSource: rainbowGradient(), samplingSpace: 'stroke',
       initialMutate: def => setMaterialParam(def, 'paperGrainStrength', 0.85),
       controls: [sizeControl(48), opacityControl(1)],
     },
     {
       id: 'stamp-rainbow', label: 'Rainbow — stamp',
-      paintSource: horizontalRainbow(), samplingSpace: 'stamp',
+      paintSource: rainbowGradient(), samplingSpace: 'stamp',
       initialMutate: def => setMaterialParam(def, 'paperGrainStrength', 0.85),
       controls: [sizeControl(48), opacityControl(1)],
     },
@@ -914,27 +1206,22 @@ labs['combined-two-tone-stamp-watercolor-custom-tip-step'] = {
   strips: [
     {
       id: 'two-tone-stamp', label: 'Two-tone — stamp',
-      paintSource: verticalLinearGradient(
-        { r: 0.92, g: 0.18, b: 0.18, a: 1 },
-        { r: 0.96, g: 0.91, b: 0.20, a: 1 },
-      ),
+      paintSource: linearGradient({ colorA: '#e63232', colorB: '#f5e833', direction: 'vertical' }),
       samplingSpace: 'stamp',
       controls: [sizeControl(40), opacityControl(1)],
     },
     {
       id: 'two-tone-doc', label: 'Two-tone — document (compare)',
-      paintSource: verticalLinearGradient(
-        { r: 0.92, g: 0.18, b: 0.18, a: 1 },
-        { r: 0.96, g: 0.91, b: 0.20, a: 1 },
-      ),
+      paintSource: linearGradient({ colorA: '#e63232', colorB: '#f5e833', direction: 'vertical' }),
       samplingSpace: 'document',
       controls: [sizeControl(40), opacityControl(1)],
     },
     {
       id: 'three-tone-stamp', label: 'Three-tone — stamp',
-      paintSource: () => ({
+      paintSource: (rect) => ({
         kind: 'linear-gradient',
-        from: { x: 0, y: 0 }, to: { x: 0, y: 1 },
+        from: { x: rect.x + rect.width / 2, y: rect.y + 4 },
+        to: { x: rect.x + rect.width / 2, y: rect.y + rect.height - 4 },
         stops: [
           { offset: 0.00, color: { r: 0.92, g: 0.18, b: 0.18, a: 1 } },
           { offset: 0.50, color: { r: 0.96, g: 0.91, b: 0.20, a: 1 } },
@@ -960,12 +1247,12 @@ labs['combined-region-fill-constrained-brush-step'] = {
     sweepStrip('solid', 'Solid', [sizeControl(28)]),
     {
       id: 'pattern', label: 'Stripes pattern',
-      paintSource: proceduralPattern('stripes', { r: 0.20, g: 0.42, b: 0.92, a: 1 }, 4, 12),
+      paintSource: proceduralPattern('stripes', { foreground: '#326be8', size: 4, spacing: 12 }),
       controls: [sizeControl(28)],
     },
     {
       id: 'rainbow', label: 'Rainbow',
-      paintSource: horizontalRainbow(),
+      paintSource: rainbowGradient(),
       controls: [sizeControl(28)],
     },
   ],
@@ -983,19 +1270,19 @@ labs['combined-document-pattern-document-texture-step'] = {
   strips: [
     {
       id: 'doc-pattern-grain', label: 'Stripes (doc) × grain',
-      paintSource: proceduralPattern('stripes', { r: 0.20, g: 0.42, b: 0.92, a: 1 }, 4, 12),
+      paintSource: proceduralPattern('stripes', { foreground: '#326be8', size: 4, spacing: 12 }),
       initialMutate: def => setTextureKind(def, 'grain'),
       controls: [sizeControl(40), opacityControl(1)],
     },
     {
       id: 'doc-pattern-canvas', label: 'Dots (doc) × canvas',
-      paintSource: proceduralPattern('dots', { r: 0.62, g: 0.20, b: 0.92, a: 1 }, 5, 16),
+      paintSource: proceduralPattern('dots', { foreground: '#9e33ed', size: 5, spacing: 16 }),
       initialMutate: def => setTextureKind(def, 'canvas'),
       controls: [sizeControl(40), opacityControl(1)],
     },
     {
       id: 'doc-checker-grain', label: 'Checker (doc) × grain',
-      paintSource: proceduralPattern('checker', { r: 0.10, g: 0.10, b: 0.10, a: 1 }, 8),
+      paintSource: proceduralPattern('checker', { foreground: '#101010', size: 8 }),
       initialMutate: def => setTextureKind(def, 'grain'),
       controls: [sizeControl(40), opacityControl(1)],
     },
@@ -1014,19 +1301,19 @@ labs['combined-stroke-rainbow-per-stroke-texture-step'] = {
   strips: [
     {
       id: 'rainbow-grain', label: 'Rainbow + grain (stroke)',
-      paintSource: horizontalRainbow(), samplingSpace: 'stroke',
+      paintSource: rainbowGradient(), samplingSpace: 'stroke',
       initialMutate: def => setTextureKind(def, 'grain'),
       controls: [sizeControl(40), opacityControl(1)],
     },
     {
       id: 'rainbow-chalk', label: 'Rainbow + chalk (stroke)',
-      paintSource: horizontalRainbow(), samplingSpace: 'stroke',
+      paintSource: rainbowGradient(), samplingSpace: 'stroke',
       initialMutate: def => setTextureKind(def, 'chalk'),
       controls: [sizeControl(40), opacityControl(1)],
     },
     {
       id: 'rainbow-crayon', label: 'Rainbow + crayon (stroke)',
-      paintSource: horizontalRainbow(), samplingSpace: 'stroke',
+      paintSource: rainbowGradient(), samplingSpace: 'stroke',
       initialMutate: def => setTextureKind(def, 'crayon'),
       controls: [sizeControl(40), opacityControl(1)],
     },
@@ -1046,15 +1333,16 @@ labs['combined-boss-fight-step'] = {
   strips: [
     {
       id: 'rainbow-stroke', label: 'Rainbow (stroke) on rough paper',
-      paintSource: horizontalRainbow(), samplingSpace: 'stroke',
+      paintSource: rainbowGradient(), samplingSpace: 'stroke',
       initialMutate: def => setMaterialParam(def, 'paperGrainStrength', 0.95),
       controls: [sizeControl(48), opacityControl(1)],
     },
     {
       id: 'three-tone-stamp', label: 'Three-tone (stamp) on rough paper',
-      paintSource: () => ({
+      paintSource: (rect) => ({
         kind: 'linear-gradient',
-        from: { x: 0, y: 0 }, to: { x: 0, y: 1 },
+        from: { x: rect.x + rect.width / 2, y: rect.y + 4 },
+        to: { x: rect.x + rect.width / 2, y: rect.y + rect.height - 4 },
         stops: [
           { offset: 0.00, color: { r: 0.92, g: 0.18, b: 0.18, a: 1 } },
           { offset: 0.50, color: { r: 0.96, g: 0.91, b: 0.20, a: 1 } },
@@ -1067,10 +1355,7 @@ labs['combined-boss-fight-step'] = {
     },
     {
       id: 'radial-doc', label: 'Radial gradient (document) on rough paper',
-      paintSource: radialGradient(
-        { r: 0.96, g: 0.91, b: 0.20, a: 1 },
-        { r: 0.62, g: 0.20, b: 0.92, a: 1 },
-      ),
+      paintSource: radialGradient({ innerColor: '#f5e833', outerColor: '#9e33ed' }),
       samplingSpace: 'document',
       initialMutate: def => setMaterialParam(def, 'paperGrainStrength', 0.95),
       controls: [sizeControl(56), opacityControl(1)],

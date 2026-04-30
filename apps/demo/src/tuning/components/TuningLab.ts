@@ -32,7 +32,7 @@ import {
   type Cell, type DiagCounters, type StrokePattern,
 } from '../../eval/render-harness.js'
 import type {
-  LabControl, LabStrip, LabStripRect, TuningLabSpec,
+  LabControl, LabPaintSourceControl, LabStrip, LabStripRect, TuningLabSpec,
 } from '../lab-types.js'
 import { el, clearChildren, button } from './dom-helpers.js'
 
@@ -63,6 +63,15 @@ const findBasePreset = (basePresetId: string): BrushDefinition => {
 const initialStripValues = (strip: LabStrip): StripValues => {
   const out: StripValues = {}
   for (const c of strip.controls) {
+    out[c.id] = c.defaultValue
+  }
+  return out
+}
+
+const initialPaintSourceValues = (strip: LabStrip): StripValues => {
+  const out: StripValues = {}
+  const paintSourceControls = strip.paintSourceControls ?? strip.paintSource?.defaultControls ?? []
+  for (const c of paintSourceControls) {
     out[c.id] = c.defaultValue
   }
   return out
@@ -141,6 +150,10 @@ export const createTuningLab = (
   // the strip's controls so the user never has to scroll between
   // a strip's stroke and its sliders.
   const stripValues: StripValues[] = spec.strips.map(s => initialStripValues(s))
+  // Separate state bag for PaintSource controls so the brush-control
+  // and paint-source-control namespaces don't collide on shared ids
+  // like `opacity` (brush stamp opacity vs. PaintSource alpha).
+  const paintSourceValues: StripValues[] = spec.strips.map(initialPaintSourceValues)
   const stripsContainer = el('div', { className: 'tw-lab-strips' })
   type StripPreview = {
     readonly canvas: HTMLCanvasElement
@@ -183,6 +196,23 @@ export const createTuningLab = (
       const widget = renderControl(c, stripValues[idx]!, () => scheduleRender())
       row.append(widget)
       controls.append(row)
+    }
+    const psControls = strip.paintSourceControls
+      ?? strip.paintSource?.defaultControls
+      ?? []
+    if (psControls.length > 0) {
+      controls.append(el('div', {
+        className: 'tw-control-section-heading',
+      }, ['PaintSource']))
+      for (const c of psControls) {
+        const row = el('label', { className: 'tw-control-row' })
+        row.append(el('span', { className: 'tw-control-label' }, [c.label]))
+        const widget = renderPaintSourceControl(
+          c, paintSourceValues[idx]!, () => scheduleRender(),
+        )
+        row.append(widget)
+        controls.append(row)
+      }
     }
     card.append(controls)
     stripsContainer.append(card)
@@ -318,7 +348,7 @@ export const createTuningLab = (
         x: cell.x, y: cell.y, width: cell.w, height: cell.h,
       }
       const paint: PaintSource = strip.paintSource
-        ? strip.paintSource(stripRect)
+        ? strip.paintSource(stripRect, paintSourceValues[idx]!)
         : { kind: 'solid', color }
       drawLabStripStroke({
         engine,
@@ -507,6 +537,94 @@ const renderControl = (
         const v = Number(num.value)
         if (!Number.isFinite(v)) return
         apply(v, true, true)
+      })
+      return wrap
+    }
+    case 'select': {
+      const select = el('select')
+      const cur = String(state[control.id] ?? control.defaultValue)
+      for (const opt of control.options) {
+        const option = el('option', { value: opt.value }, [opt.label])
+        if (opt.value === cur) option.setAttribute('selected', 'selected')
+        select.append(option)
+      }
+      select.addEventListener('change', () => {
+        state[control.id] = select.value
+        onChange()
+      })
+      return select
+    }
+    case 'toggle': {
+      const cb = el('input', { type: 'checkbox' })
+      if (state[control.id] ?? control.defaultValue) cb.setAttribute('checked', 'checked')
+      cb.addEventListener('change', () => {
+        state[control.id] = cb.checked
+        onChange()
+      })
+      return cb
+    }
+    case 'color': {
+      const cur = String(state[control.id] ?? control.defaultValue)
+      const input = el('input', { type: 'color', value: cur })
+      input.addEventListener('change', () => {
+        state[control.id] = input.value
+        onChange()
+      })
+      return input
+    }
+  }
+}
+
+/**
+ * PaintSource controls share the same widget kinds as brush
+ * controls, but they live in a separate state bag so id collisions
+ * (e.g. `opacity`) don't conflict between the two namespaces. The
+ * widgets themselves are small and only differ in not having an
+ * `apply` callback (the lab passes the whole state bag straight
+ * into the PaintSource factory).
+ */
+const renderPaintSourceControl = (
+  control: LabPaintSourceControl,
+  state: StripValues,
+  onChange: () => void,
+): HTMLElement => {
+  switch (control.kind) {
+    case 'slider': {
+      const wrap = el('div', { className: 'tw-control-widget' })
+      const initial = Number(state[control.id] ?? control.defaultValue)
+      const range = el('input', {
+        type: 'range',
+        min: String(control.min),
+        max: String(control.max),
+        step: String(control.step),
+        value: String(clamp(initial, control.min, control.max)),
+      })
+      const num = el('input', {
+        type: 'number',
+        step: String(control.step),
+        value: String(initial),
+        className: 'tw-control-number',
+      })
+      if (control.unit) {
+        wrap.append(range, num, el('span', { className: 'tw-control-unit' }, [control.unit]))
+      } else {
+        wrap.append(range, num)
+      }
+      const apply = (v: number, syncRange: boolean, syncNum: boolean): void => {
+        if (!Number.isFinite(v)) return
+        state[control.id] = v
+        if (syncRange) range.value = String(clamp(v, control.min, control.max))
+        if (syncNum) num.value = String(v)
+        onChange()
+      }
+      range.addEventListener('input', () => apply(Number(range.value), false, true))
+      num.addEventListener('input', () => {
+        const v = Number(num.value)
+        if (Number.isFinite(v)) apply(v, true, false)
+      })
+      num.addEventListener('change', () => {
+        const v = Number(num.value)
+        if (Number.isFinite(v)) apply(v, true, true)
       })
       return wrap
     }

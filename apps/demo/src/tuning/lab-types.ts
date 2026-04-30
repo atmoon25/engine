@@ -81,11 +81,19 @@ export type LabStrip = {
   /**
    * Optional PaintSource for this strip. Lets a strip render with a
    * gradient / rainbow / pattern instead of the default solid
-   * color. The strip-relative coordinates are computed by the lab
-   * (strips don't see absolute document coords) so PaintSources can
-   * reference `0..1` U/V which the lab maps onto the strip's band.
+   * color. The factory receives the strip rect plus the current
+   * `paintSourceControls` values so the user can tune gradient
+   * stops, pattern size, repeat mode, etc.
    */
   readonly paintSource?: LabPaintSourceFactory
+  /**
+   * Per-strip controls that mutate the PaintSource (gradient stops,
+   * pattern size, etc.). The lab renders these inline next to the
+   * brush controls so the user can tune the actual nuts and bolts of
+   * the PaintSource being demonstrated, not just brush size and
+   * opacity.
+   */
+  readonly paintSourceControls?: readonly LabPaintSourceControl[]
   /**
    * `paintSamplingSpace` for the strip's stroke. Defaults to
    * `'document'` to match engine semantics. Useful for the
@@ -111,7 +119,57 @@ export type LabStripRect = {
   readonly height: number
 }
 
-export type LabPaintSourceFactory = (rect: LabStripRect) => PaintSource
+/**
+ * A single editable control bound to a strip's PaintSource. Mirrors
+ * `LabControl` but the value flows into the PaintSource factory's
+ * params bag rather than a brush mutation.
+ */
+export type LabPaintSourceControl =
+  | {
+      readonly kind: 'slider'
+      readonly id: string
+      readonly label: string
+      readonly min: number
+      readonly max: number
+      readonly step: number
+      readonly defaultValue: number
+      readonly unit?: string
+    }
+  | {
+      readonly kind: 'select'
+      readonly id: string
+      readonly label: string
+      readonly options: readonly { value: string; label: string }[]
+      readonly defaultValue: string
+    }
+  | {
+      readonly kind: 'toggle'
+      readonly id: string
+      readonly label: string
+      readonly defaultValue: boolean
+    }
+  | {
+      readonly kind: 'color'
+      readonly id: string
+      readonly label: string
+      readonly defaultValue: string
+    }
+
+export type LabPaintSourceParams = Readonly<Record<string, number | string | boolean>>
+
+export type LabPaintSourceFactory = ((
+  rect: LabStripRect,
+  params: LabPaintSourceParams,
+) => PaintSource) & {
+  /**
+   * Optional default control set for this factory. The lab uses
+   * these when a strip declares `paintSource` without an explicit
+   * `paintSourceControls` so adding a new strip doesn't require
+   * specifying both. Strip-level `paintSourceControls` always wins
+   * if provided.
+   */
+  readonly defaultControls?: readonly LabPaintSourceControl[]
+}
 
 export type TuningLabSpec = {
   readonly basePresetId: string
