@@ -332,6 +332,11 @@ export const createTuningLab = (
 
     const diag = makeDiag()
     let ranWatercolor = false
+    // If ANY strip overrides tickCount, we can't animate the wet sim
+    // globally — each strip needs its own bake at its own tick count
+    // so the previous strip's pigment doesn't keep moving when we
+    // tick for the next strip.
+    const perStripTicks = spec.strips.some(s => s.tickCount !== undefined)
 
     spec.strips.forEach((strip, idx) => {
       const def = applyControls(baseDef, strip, stripValues[idx]!)
@@ -347,6 +352,31 @@ export const createTuningLab = (
       const stripRect: LabStripRect = {
         x: cell.x, y: cell.y, width: cell.w, height: cell.h,
       }
+
+      // Underlay — drawn FIRST so the main stroke composites against
+      // it. Used by blend / eraser strips that need an existing
+      // colored substrate to be visible.
+      if (strip.underlay) {
+        const underlayDef = strip.underlay.brushMutate
+          ? strip.underlay.brushMutate(def)
+          : def
+        const underlayPaint: PaintSource = typeof strip.underlay.paint === 'function'
+          ? strip.underlay.paint(stripRect)
+          : strip.underlay.paint
+        drawLabStripStroke({
+          engine,
+          layerId: targetLayerId,
+          brush: underlayDef,
+          brushIdOverride: `${variantId}-underlay`,
+          cell,
+          paint: underlayPaint,
+          ...(strip.underlay.samplingSpace ? { samplingSpace: strip.underlay.samplingSpace } : {}),
+          strokeShape: strip.underlay.strokeShape ?? 'straight',
+          diag,
+          tileTag: `lab:${spec.basePresetId}:${strip.id}:underlay`,
+        })
+      }
+
       const paint: PaintSource = strip.paintSource
         ? strip.paintSource(stripRect, paintSourceValues[idx]!)
         : { kind: 'solid', color }
@@ -363,6 +393,26 @@ export const createTuningLab = (
         tileTag: `lab:${spec.basePresetId}:${strip.id}`,
       })
       if (targetLayerKind === 'material_raster') ranWatercolor = true
+
+      // Per-strip tick + bake for watercolor: lets each strip show
+      // a different tick count (e.g. drying-time progression at
+      // 0 / 10 / 30 / 80 ticks). Bake-between-strips also isolates
+      // the previous strip's pigment from the next strip's wet sim.
+      if (
+        perStripTicks
+        && targetLayerKind === 'material_raster'
+        && wetLayerId !== null
+        && renderer.tickWetSimulation
+        && renderer.bakeDryWetLayer
+      ) {
+        const stripTicks = strip.tickCount ?? spec.tickCount ?? 0
+        const wcParams = resolveWatercolorParams(def.material?.params, undefined)
+        for (let t = 0; t < stripTicks; t++) {
+          renderer.tickWetSimulation(wetLayerId, 16, wcParams)
+        }
+        renderer.bakeDryWetLayer(wetLayerId)
+        wetSim.notifyLayerBaked(wetLayerId)
+      }
     })
 
     const errors = diag.failRegister + diag.failBegin + diag.failAppend + diag.failFinalize
@@ -376,6 +426,16 @@ export const createTuningLab = (
     if (dryAnim) {
       cancelAnimationFrame(dryAnim)
       dryAnim = 0
+    }
+
+    // Per-strip ticks already baked above — done.
+    if (perStripTicks) {
+      engine.requestRender()
+      requestAnimationFrame(blitStripPreviews)
+      status.textContent = errors === 0
+        ? `Drew ${diag.ok} strip${diag.ok === 1 ? '' : 's'} (per-strip drying baked).`
+        : `Drew ${diag.ok}${errorSuffix}`
+      return
     }
 
     if (

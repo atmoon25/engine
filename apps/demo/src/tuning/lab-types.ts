@@ -104,6 +104,27 @@ export type LabStrip = {
    * Per-strip controls. The order is preserved in the UI.
    */
   readonly controls: readonly LabControl[]
+  /**
+   * An optional underlay stroke drawn BEFORE the main stroke. Used
+   * by composite / eraser strips so the blend mode (or
+   * destination-out erase) has something to composite against. The
+   * underlay uses the same brush family but with its own optional
+   * mutation + paint source.
+   */
+  readonly underlay?: LabUnderlay
+}
+
+export type LabUnderlay = {
+  /**
+   * Either a fully-formed PaintSource (e.g. solid color) or a
+   * factory that takes the strip rect and returns one. The lab
+   * passes the strip's pixel band so the underlay can be sized to
+   * the strip.
+   */
+  readonly paint: PaintSource | ((rect: LabStripRect) => PaintSource)
+  readonly brushMutate?: (def: BrushDefinition) => BrushDefinition
+  readonly samplingSpace?: PaintSourceStrokeSamplingSpace
+  readonly strokeShape?: LabStrokePattern
 }
 
 /**

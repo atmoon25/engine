@@ -256,13 +256,16 @@ labs['brush-spacing'] = {
 
 // Brush hardness — minimum / default / maximum.
 // Engine convention is [0, 1]: 0 = fully feathered, 1 = no falloff.
+// Uses a straight stroke pattern so the edge falloff is the easiest
+// thing to see — a curving / variable-pressure stroke distracts from
+// the edge profile that hardness is actually controlling.
 labs['brush-hardness'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
-  strokePattern: 'scurve',
+  strokePattern: 'straight',
   headline:
     'Brush hardness at minimum (0 = fully feathered), default (0.5), and maximum '
-    + '(1.0 = crisp edges, no falloff).',
+    + '(1.0 = crisp edges, no falloff). The straight stroke shows the edge falloff cleanly.',
   strips: [
     sweepStrip('hardness-min', 'Hardness — minimum (0.0)', [hardnessControl(0.0)],
       def => setHardness(def, 0.0)),
@@ -469,30 +472,51 @@ labs['watercolor-wetness'] = {
   ],
 }
 
-// Watercolor — drying rate at minimum / default / maximum.
-// Engine convention is [0, 1]; default 0.3 (WATERCOLOR_DEFAULTS).
+// Watercolor — drying *time* progression. Each row uses the SAME
+// brush + drying rate, but the lab bakes each row at a different
+// wet-sim tick count. The user actually sees the same stroke at
+// 0 / 10 / 30 / 80 ticks of drying. Per-row controls let you
+// override the drying-rate slider AND the tick count for that row,
+// so the comparison is between drying-time stages, not just rates.
 labs['watercolor-drying'] = {
   basePresetId: 'preset-watercolor-round',
   layer: 'watercolor',
   strokePattern: 'straight',
-  tickCount: 35,
-  animateDrying: true,
+  // tickCount intentionally omitted at the lab level — strips
+  // declare their own tick counts so the lab uses the per-strip
+  // bake path and shows a real time progression.
   headline:
-    'Drying rate at minimum (0 = never dries), default (0.3), and maximum '
-    + '(1.0 = dries every tick). Slow drying lets pigment migrate; fast drying '
-    + 'locks the deposit. Click "Replay strokes" to re-tick.',
+    'The same watercolor stroke baked at four progressive drying times (0, 10, 30, 80 ticks). '
+    + 'Lower rows have had more wet-sim time to diffuse and dry. Adjust the per-row drying-rate '
+    + 'slider to see how the rate interacts with the time budget.',
   strips: [
-    sweepStrip('drying-min', 'Drying rate — minimum (0.0)',
-      [wcParamSlider('dryingRate', 'Drying rate', 0.0)],
-      def => setMaterialParam(def, 'dryingRate', 0.0)),
-    sweepStrip('drying-default', 'Drying rate — default (0.3)',
-      [wcParamSlider('dryingRate', 'Drying rate', 0.3)],
-      def => setMaterialParam(def, 'dryingRate', 0.3)),
-    sweepStrip('drying-max', 'Drying rate — maximum (1.0)',
-      [wcParamSlider('dryingRate', 'Drying rate', 1.0)],
-      def => setMaterialParam(def, 'dryingRate', 1.0)),
+    {
+      id: 'drying-0', label: 'After 0 ticks (wet deposit)',
+      tickCount: 0,
+      initialMutate: def => setMaterialParam(def, 'dryingRate', 0.3),
+      controls: [wcParamSlider('dryingRate', 'Drying rate', 0.3)],
+    },
+    {
+      id: 'drying-10', label: 'After 10 ticks (early diffusion)',
+      tickCount: 10,
+      initialMutate: def => setMaterialParam(def, 'dryingRate', 0.3),
+      controls: [wcParamSlider('dryingRate', 'Drying rate', 0.3)],
+    },
+    {
+      id: 'drying-30', label: 'After 30 ticks (mid-drying)',
+      tickCount: 30,
+      initialMutate: def => setMaterialParam(def, 'dryingRate', 0.3),
+      controls: [wcParamSlider('dryingRate', 'Drying rate', 0.3)],
+    },
+    {
+      id: 'drying-80', label: 'After 80 ticks (fully dried)',
+      tickCount: 80,
+      initialMutate: def => setMaterialParam(def, 'dryingRate', 0.3),
+      controls: [wcParamSlider('dryingRate', 'Drying rate', 0.3)],
+    },
   ],
 }
+
 
 // Watercolor — edge darkening at minimum / default / maximum.
 // Engine convention is [0, 1]; default 0.1 (WATERCOLOR_DEFAULTS).
@@ -665,27 +689,47 @@ const strokeOpacityControl = (defaultValue: number): LabControl => ({
   min: 0, max: 1, step: 0.01, defaultValue, apply: setStrokeOpacity,
 })
 
+// Each row paints an UNDERLAY stroke first (a wide soft warm wash)
+// then draws the test stroke on top with the configured blend mode
+// — so the user actually sees how multiply / screen / destination-
+// out interact with existing pixels. Without the underlay every row
+// would look identical because there's nothing to blend against.
+const blendUnderlay = {
+  // Soft horizontal gradient under every blend strip so the test
+  // stroke has color to interact with. Uses a very wide brush so
+  // the underlay covers the whole strip, not just a thin line.
+  paint: (rect: { x: number; y: number; width: number; height: number }) => ({
+    kind: 'linear-gradient' as const,
+    from: { x: rect.x, y: rect.y + rect.height / 2 },
+    to: { x: rect.x + rect.width, y: rect.y + rect.height / 2 },
+    stops: [
+      { offset: 0, color: { r: 0.95, g: 0.85, b: 0.55, a: 1 } },
+      { offset: 1, color: { r: 0.55, g: 0.85, b: 0.95, a: 1 } },
+    ],
+  }),
+  brushMutate: (def: BrushDefinition): BrushDefinition =>
+    setStampSize(setHardness(setStampOpacity(def, 1.0), 0.3), 90),
+  strokeShape: 'straight' as const,
+}
+
 labs['eraser-composite-history'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
   strokePattern: 'scurve',
   headline:
-    'Each row exposes the actual brush.composite knobs: stamp opacity (per-stamp), '
-    + 'strokeOpacity (per-stroke alpha applied at composite), and blendMode. Real '
-    + 'erase-mode strokes still require the Canvas tab.',
+    'Each row paints a soft warm-to-cool gradient underlay first, then draws the test stroke on '
+    + 'top with the configured blend mode — so multiply / screen / destination-out actually have '
+    + 'something to blend against. Tune stamp opacity, strokeOpacity, and blendMode per row.',
   strips: [
     {
       id: 'normal-low', label: 'Normal blend, low opacity',
+      underlay: blendUnderlay,
       initialMutate: def => setStampOpacity(setBlendMode(def, 'normal'), 0.2),
       controls: [opacityControl(0.2), strokeOpacityControl(1.0), blendModeControl],
     },
     {
-      id: 'normal-default', label: 'Normal blend, default',
-      initialMutate: def => setStampOpacity(setBlendMode(def, 'normal'), 0.6),
-      controls: [opacityControl(0.6), strokeOpacityControl(1.0), blendModeControl],
-    },
-    {
-      id: 'multiply', label: 'Multiply blend',
+      id: 'multiply', label: 'Multiply (darkens underlay)',
+      underlay: blendUnderlay,
       initialMutate: def => setStampOpacity(setBlendMode(def, 'multiply'), 1.0),
       controls: [
         opacityControl(1.0),
@@ -694,12 +738,23 @@ labs['eraser-composite-history'] = {
       ],
     },
     {
-      id: 'screen', label: 'Screen blend',
+      id: 'screen', label: 'Screen (lightens underlay)',
+      underlay: blendUnderlay,
       initialMutate: def => setStampOpacity(setBlendMode(def, 'screen'), 1.0),
       controls: [
         opacityControl(1.0),
         strokeOpacityControl(1.0),
         { ...blendModeControl, defaultValue: 'screen' },
+      ],
+    },
+    {
+      id: 'erase', label: 'Destination-out (erase)',
+      underlay: blendUnderlay,
+      initialMutate: def => setStampOpacity(setBlendMode(def, 'destination-out'), 1.0),
+      controls: [
+        opacityControl(1.0),
+        strokeOpacityControl(1.0),
+        { ...blendModeControl, defaultValue: 'destination-out' },
       ],
     },
   ],
@@ -1125,35 +1180,55 @@ labs['constraints-plus-fill-plus-brush'] = {
   ],
 }
 
-// Preview / final / pen-up stability — same stroke at different
-// sizes / opacities. The replay button is the key UX: clicking it
-// re-runs strokes and ticks so the user can spot pen-up "pop".
+// Preview / final / pen-up stability — same stroke compared at the
+// raw-deposit moment (what the user sees mid-stroke, before any
+// wet-sim ticks) versus a fully-settled final commit. If the
+// macro shape, color, and edges differ between the two rows, that's
+// the pen-up "pop" the user is hunting for.
 labs['preview-final-pen-up'] = {
   basePresetId: 'preset-watercolor-round',
   layer: 'watercolor',
   strokePattern: 'pressure-ramp',
-  tickCount: 30,
-  animateDrying: true,
+  // No global tickCount — strips declare their own so the lab uses
+  // the per-strip bake path and compares 0 ticks vs settled.
   headline:
-    'Pressure-ramp watercolor strokes. Click "Replay strokes" — the final committed result should '
-    + 'match what was visible mid-stroke. Pen-up "pop" means the bake recolors the stroke.',
+    'Same pressure-ramp stroke at the raw-deposit moment vs. fully-settled final commit. If '
+    + 'shape / color / edges differ between rows, that\'s pen-up "pop". Repeat for rainbow + '
+    + 'gradient PaintSources to confirm color survives the bake.',
   strips: [
     {
-      id: 'small', label: 'Small',
-      controls: [sizeControl(16), opacityControl(1)],
+      id: 'preview-solid', label: 'Solid — preview (0 ticks)',
+      tickCount: 0,
+      controls: [sizeControl(40), opacityControl(1)],
     },
     {
-      id: 'medium', label: 'Medium',
-      controls: [sizeControl(32), opacityControl(1)],
+      id: 'final-solid', label: 'Solid — final commit (35 ticks)',
+      tickCount: 35,
+      controls: [sizeControl(40), opacityControl(1)],
     },
     {
-      id: 'large', label: 'Large',
-      controls: [sizeControl(56), opacityControl(1)],
-    },
-    {
-      id: 'rainbow', label: 'Rainbow (large)',
+      id: 'preview-rainbow', label: 'Rainbow — preview (0 ticks)',
+      tickCount: 0,
       paintSource: rainbowGradient(),
-      controls: [sizeControl(48), opacityControl(1)],
+      controls: [sizeControl(40), opacityControl(1)],
+    },
+    {
+      id: 'final-rainbow', label: 'Rainbow — final commit (35 ticks)',
+      tickCount: 35,
+      paintSource: rainbowGradient(),
+      controls: [sizeControl(40), opacityControl(1)],
+    },
+    {
+      id: 'preview-gradient', label: 'Gradient — preview (0 ticks)',
+      tickCount: 0,
+      paintSource: linearGradient({ colorA: '#e63232', colorB: '#33c84d' }),
+      controls: [sizeControl(40), opacityControl(1)],
+    },
+    {
+      id: 'final-gradient', label: 'Gradient — final commit (35 ticks)',
+      tickCount: 35,
+      paintSource: linearGradient({ colorA: '#e63232', colorB: '#33c84d' }),
+      controls: [sizeControl(40), opacityControl(1)],
     },
   ],
 }
