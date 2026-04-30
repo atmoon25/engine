@@ -28,8 +28,10 @@ import { wireColoringPageRegionTestPanel } from './ui/coloring-page-region-test.
 import { wireColoringPageMode } from './ui/coloring-page-mode.js'
 import { wirePaintSourceQAPanel } from './ui/paint-source-qa-panel.js'
 import { installPaintSourceQAGlobal } from './qa/paint-source-qa-global.js'
+import { createEngineTuningWizard } from './tuning/EngineTuningWizard.js'
 import './ui/coloring-page-region-test.css'
 import './ui/paint-source-qa.css'
+import './tuning/tuning-wizard.css'
 
 const stage = document.querySelector<HTMLCanvasElement>('#stage')
 const overlay = document.querySelector<HTMLCanvasElement>('#overlay')
@@ -552,22 +554,39 @@ let testsRenderedOnce = false
 let evalRenderedOnce = false
 let coloringPageRenderedOnce = false
 let paintSourceQARenderedOnce = false
+let tuningWizardMounted = false
 const tabCanvas = document.getElementById('tab-canvas') as HTMLButtonElement | null
 const tabTests = document.getElementById('tab-tests') as HTMLButtonElement | null
 const tabEval = document.getElementById('tab-eval') as HTMLButtonElement | null
 const tabColoringPage = document.getElementById('tab-coloring-page') as HTMLButtonElement | null
 const tabPaintSourceQA = document.getElementById('tab-paint-source-qa') as HTMLButtonElement | null
-const setView = (view: 'canvas' | 'tests' | 'eval' | 'coloring-page' | 'paint-source-qa'): void => {
+const tabTuningWizard = document.getElementById('tab-tuning-wizard') as HTMLButtonElement | null
+const tuningWizardRoot = document.getElementById('tuning-wizard-root') as HTMLElement | null
+
+// Wizard is created lazily on first tab open so its localStorage
+// load and DOM build don't run until the user actually opens it.
+let tuningWizardHandle: ReturnType<typeof createEngineTuningWizard> | null = null
+const ensureTuningWizard = (): void => {
+  if (tuningWizardMounted || !tuningWizardRoot) return
+  tuningWizardMounted = true
+  tuningWizardHandle = createEngineTuningWizard({ root: tuningWizardRoot })
+}
+
+const setView = (
+  view: 'canvas' | 'tests' | 'eval' | 'coloring-page' | 'paint-source-qa' | 'tuning-wizard',
+): void => {
   document.body.classList.toggle('view-canvas', view === 'canvas')
   document.body.classList.toggle('view-tests', view === 'tests')
   document.body.classList.toggle('view-eval', view === 'eval')
   document.body.classList.toggle('view-coloring-page', view === 'coloring-page')
   document.body.classList.toggle('view-paint-source-qa', view === 'paint-source-qa')
+  document.body.classList.toggle('view-tuning-wizard', view === 'tuning-wizard')
   tabCanvas?.setAttribute('aria-selected', view === 'canvas' ? 'true' : 'false')
   tabTests?.setAttribute('aria-selected', view === 'tests' ? 'true' : 'false')
   tabEval?.setAttribute('aria-selected', view === 'eval' ? 'true' : 'false')
   tabColoringPage?.setAttribute('aria-selected', view === 'coloring-page' ? 'true' : 'false')
   tabPaintSourceQA?.setAttribute('aria-selected', view === 'paint-source-qa' ? 'true' : 'false')
+  tabTuningWizard?.setAttribute('aria-selected', view === 'tuning-wizard' ? 'true' : 'false')
   if (view === 'tests' && !testsRenderedOnce) {
     testsRenderedOnce = true
     visualTests.refresh()
@@ -584,12 +603,44 @@ const setView = (view: 'canvas' | 'tests' | 'eval' | 'coloring-page' | 'paint-so
     paintSourceQARenderedOnce = true
     paintSourceQAPanel?.refresh()
   }
+  if (view === 'tuning-wizard') {
+    ensureTuningWizard()
+    tuningWizardHandle?.refresh()
+  }
 }
 tabCanvas?.addEventListener('click', () => setView('canvas'))
 tabTests?.addEventListener('click', () => setView('tests'))
 tabEval?.addEventListener('click', () => setView('eval'))
 tabColoringPage?.addEventListener('click', () => setView('coloring-page'))
 tabPaintSourceQA?.addEventListener('click', () => setView('paint-source-qa'))
+tabTuningWizard?.addEventListener('click', () => setView('tuning-wizard'))
+
+// Cross-tab signaling from the Tuning Wizard. The wizard's per-step
+// eval / visual-tests panels emit these events when the user clicks
+// "Open in …"; we switch the active tab and route to the right
+// intent / row.
+window.addEventListener('tuning-wizard:open-eval-intent', (e: Event) => {
+  const detail = (e as CustomEvent<{ intentId: string }>).detail
+  setView('eval')
+  // Defer a frame so the eval panel mounts before we try to select.
+  requestAnimationFrame(() => {
+    const list = document.getElementById('eval-scenario-list')
+    if (!list) return
+    const target = list.querySelector(`[data-intent-id="${detail.intentId}"]`) as HTMLElement | null
+    target?.click()
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  })
+})
+window.addEventListener('tuning-wizard:open-vtest-row', (e: Event) => {
+  const detail = (e as CustomEvent<{ rowKey: string }>).detail
+  setView('tests')
+  requestAnimationFrame(() => {
+    const labels = document.getElementById('visual-tests-labels')
+    if (!labels) return
+    const target = labels.querySelector(`[data-row-key="${detail.rowKey}"]`) as HTMLElement | null
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  })
+})
 
 // PaintSource stroke panel — when toggled on, supplies a PaintSource +
 // sampling space for every new stroke so the engine takes the
@@ -698,6 +749,7 @@ window.addEventListener('beforeunload', () => {
   psPanel?.dispose()
   paintSourceQAPanel?.dispose()
   coloringPageMode?.dispose()
+  tuningWizardHandle?.dispose()
   adapter.dispose()
   engine.dispose()
 })

@@ -45,3 +45,4 @@ Stage-specific docs:
 - [`docs/constraints.md`](./docs/constraints.md) — `RasterConstraint`, `MaskAsset`
 - [`docs/region-maps.md`](./docs/region-maps.md) — region maps
 - [`docs/paint-source-qa.md`](./docs/paint-source-qa.md) — QA harness
+- [`docs/engine-tuning-wizard.md`](./docs/engine-tuning-wizard.md) — Engine Tuning Wizard (designer-grade tuning + Codex handoff)

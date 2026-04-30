@@ -33,7 +33,17 @@ import { exportFlat } from './export/flat-export.js'
 const texturesEnabledForTier = (tier: 'low' | 'medium' | 'high'): boolean => tier !== 'low'
 
 export type CreateWebGLRendererOptions = {
-  // Reserved for future tuning. Intentionally empty in Phase 1.
+  /**
+   * When true, the underlying WebGL2 context is created with
+   * `preserveDrawingBuffer: true`, so a host can read the canvas
+   * (`drawImage`, `readPixels`, `toDataURL`) at any time without
+   * the browser's compositor having cleared the buffer first.
+   *
+   * Defaults to false. The demo's tuning lab opts in so it can
+   * blit the off-screen WebGL canvas into per-strip preview
+   * canvases on demand, even outside the active animation frame.
+   */
+  readonly preserveDrawingBuffer?: boolean
 }
 
 const PIXEL_TILE = 128
@@ -129,7 +139,10 @@ const introspectCapabilities = (gl: WebGL2RenderingContext): RendererCapabilitie
   return caps
 }
 
-export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): DrawingRenderer => {
+export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): DrawingRenderer => {
+  const contextOptions = {
+    preserveDrawingBuffer: options.preserveDrawingBuffer ?? false,
+  }
   let gl: WebGL2RenderingContext | null = null
   let canvas: HTMLCanvasElement | null = null
   let state: GLState | null = null
@@ -211,7 +224,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     if (!canvas) return
     // Context was lost and may now be restored by the browser. Re-acquire the
     // WebGL2 context from the same canvas and rebuild every GPU-owned surface.
-    gl = acquireContext(canvas)
+    gl = acquireContext(canvas, contextOptions)
     state = new GLState(gl)
     layers = new LayerTextureStore(gl)
     active = new ActiveStrokeSurface(gl)
@@ -242,7 +255,7 @@ export const createWebGLRenderer = (_options: CreateWebGLRendererOptions = {}): 
     initialize(c: HTMLCanvasElement) {
       if (gl) throw new Error('renderer already initialized')
       canvas = c
-      gl = acquireContext(c)
+      gl = acquireContext(c, contextOptions)
       loss = attachLossHandlers(c)
       state = new GLState(gl)
       layers = new LayerTextureStore(gl)
