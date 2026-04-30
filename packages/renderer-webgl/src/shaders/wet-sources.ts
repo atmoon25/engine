@@ -52,7 +52,9 @@ flat out float v_pigmentSplatIdx;
 
 void main() {
   float radius = a_size * 0.5;
-  vec2 shaped = vec2(a_corner.x, a_corner.y * a_aspect);
+  // aspectRatio follows the engine convention: width / height. Values below
+  // 1 are tall/narrow; values above 1 are wide/flat.
+  vec2 shaped = vec2(a_corner.x, a_corner.y / max(a_aspect, 0.0001));
   float c = cos(a_rotation);
   float s = sin(a_rotation);
   vec2 rotated = vec2(shaped.x * c - shaped.y * s,
@@ -265,13 +267,18 @@ vec2 bc_textureUv(float naturalPeriodPx) {
 float bc_proceduralAlpha(int kind, vec2 uv) {
   // grain
   if (kind == 1) {
-    float n = bc_fbm2(uv * 4.0);
-    return bc_clamp01(0.45 + 0.55 * pow(n, 1.3));
+    float coarse = bc_fbm2(uv * 0.85);
+    float fine = bc_fbm2(vec2(uv.x * 4.0 + 17.1, uv.y * 4.0 - 9.3));
+    float n = coarse * 0.65 + fine * 0.35;
+    float base = 0.02 + 0.98 * bc_smoothstep(0.28, 0.78, n);
+    float tooth = bc_hash01(floor(uv * 6.0));
+    float dropout = tooth < 0.42 ? 0.04 + tooth * 0.35 : 1.0;
+    return bc_clamp01(base * dropout);
   }
   // paper-grain
   if (kind == 2) {
     float n = bc_fbm2(uv * 7.0);
-    return bc_clamp01(0.7 + 0.3 * (n - 0.5) * 2.0);
+    return bc_clamp01(0.55 + 0.45 * (n - 0.5) * 2.0);
   }
   // chalk
   if (kind == 3) {
@@ -296,17 +303,18 @@ float bc_proceduralAlpha(int kind, vec2 uv) {
     bool horizontalOnTop = mod(ix + iy, 2.0) < 0.5;
     float top = horizontalOnTop ? thx : thy;
     float bottom = horizontalOnTop ? thy : thx;
-    float woven = top * 0.95 + bottom * 0.55 * (1.0 - top * 0.6);
-    return bc_clamp01(woven);
+    float woven = top * 0.95 + bottom * 0.45 * (1.0 - top * 0.85);
+    return bc_clamp01(0.12 + 0.88 * woven);
   }
   // canvas
   if (kind == 6) {
-    const float TWO_PI = 6.2831853;
-    float tx = 0.5 + 0.5 * cos(uv.x * TWO_PI * 2.0);
-    float ty = 0.5 + 0.5 * cos(uv.y * TWO_PI * 2.0);
-    float diag = 0.5 + 0.5 * cos((uv.x + uv.y) * TWO_PI * 2.0);
-    float tooth = (tx + ty) * 0.45 + diag * 0.1;
-    return bc_clamp01(0.55 + 0.45 * tooth);
+    float fx = abs(fract(uv.x * 4.0) - 0.5);
+    float fy = abs(fract(uv.y * 4.0) - 0.5);
+    float gx = bc_smoothstep(0.08, 0.22, fx);
+    float gy = bc_smoothstep(0.08, 0.22, fy);
+    float diag = 0.5 + 0.5 * cos((uv.x + uv.y) * 3.14159265 * 4.0);
+    float tooth = gx * (0.65 + 0.35 * gy) * 0.85 + diag * 0.15;
+    return bc_clamp01(0.18 + 0.82 * tooth);
   }
   // dots
   if (kind == 7) {

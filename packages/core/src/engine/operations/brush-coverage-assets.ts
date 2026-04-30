@@ -427,19 +427,26 @@ export const sampleProceduralTextureAlpha = (
   switch (kind) {
     case 'grain': {
       // Fractal value noise, biased toward the upper end so most pixels
-      // stay painted but visible bristly dropouts come through. Two
-      // octaves give organic structure without per-pixel cost spikes.
-      const n = fbm2(u * 4, v * 4)
-      // Center on ~0.7 so the texture leaves coverage mostly intact and
-      // adds noticeable but non-destructive variation.
-      return clamp01(0.45 + 0.55 * Math.pow(n, 1.3))
+      // stay painted but visible bristly dropouts come through. Blend a
+      // slow canvas-fixed mottle with fine tooth so document mapping reads
+      // as one continuous field instead of per-dab noise.
+      const coarse = fbm2(u * 0.85, v * 0.85)
+      const fine = fbm2(u * 4 + 17.1, v * 4 - 9.3)
+      const n = coarse * 0.65 + fine * 0.35
+      // A very low floor is intentional: document-mapped grain needs real
+      // holes so overlapping stamps cannot immediately fill the texture
+      // back into a solid stroke. Paper-grain remains the gentler option.
+      const base = 0.02 + 0.98 * smoothstep(0.28, 0.78, n)
+      const tooth = hash01(Math.floor(u * 6), Math.floor(v * 6))
+      const dropout = tooth < 0.42 ? 0.04 + tooth * 0.35 : 1
+      return clamp01(base * dropout)
     }
     case 'paper-grain': {
       // Finer, denser noise with shallower contrast — cold-press paper
       // tooth rather than bristly grain. Higher frequency, gentler
       // bias, smaller dynamic range.
       const n = fbm2(u * 7, v * 7)
-      return clamp01(0.7 + 0.3 * (n - 0.5) * 2)
+      return clamp01(0.55 + 0.45 * (n - 0.5) * 2)
     }
     case 'chalk': {
       // Broken chunky breakup: low-frequency noise creates large
@@ -488,21 +495,20 @@ export const sampleProceduralTextureAlpha = (
       // Combine: the on-top thread carries near-full alpha; the
       // under thread is dimmed but still visible (so the weave looks
       // continuous). Where neither thread is bright, gaps form holes.
-      const woven = top * 0.95 + bottom * 0.55 * (1 - top * 0.6)
-      return clamp01(woven)
+      const woven = top * 0.95 + bottom * 0.45 * (1 - top * 0.85)
+      return clamp01(0.12 + 0.88 * woven)
     }
     case 'canvas': {
       // Finer, more regular than weave — canvas tooth rather than
-      // burlap thread. Two high-frequency cosines along x and y, with
-      // a faint diagonal modulation that keeps it from looking like a
-      // perfect grid. No over/under cell parity; canvas threads sit
-      // at the same level.
-      const TWO_PI = Math.PI * 2
-      const tx = 0.5 + 0.5 * Math.cos(u * TWO_PI * 2)
-      const ty = 0.5 + 0.5 * Math.cos(v * TWO_PI * 2)
-      const diag = 0.5 + 0.5 * Math.cos((u + v) * TWO_PI * 2)
-      const tooth = (tx + ty) * 0.45 + diag * 0.1
-      return clamp01(0.55 + 0.45 * tooth)
+      // burlap thread. Crossed groove bands make the material read at
+      // normal zoom, while the diagonal term prevents a sterile grid.
+      const fx = Math.abs(wrap01(u * 4) - 0.5)
+      const fy = Math.abs(wrap01(v * 4) - 0.5)
+      const gx = smoothstep(0.08, 0.22, fx)
+      const gy = smoothstep(0.08, 0.22, fy)
+      const diag = 0.5 + 0.5 * Math.cos((u + v) * Math.PI * 4)
+      const tooth = gx * (0.65 + 0.35 * gy) * 0.85 + diag * 0.15
+      return clamp01(0.18 + 0.82 * tooth)
     }
     case 'dots': {
       // Repeated soft-disc lattice. One disc per unit cell, centered;

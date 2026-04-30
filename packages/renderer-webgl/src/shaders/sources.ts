@@ -18,11 +18,10 @@ out vec4 v_color;
 
 void main() {
   float radius = a_size * 0.5;
-  // Squish the quad on the y axis by aspect BEFORE rotating so the elliptical
-  // major axis follows a_rotation. v_uv keeps the original (-1..1) corner so
-  // the fragment shader can evaluate the radial falloff as a circle in
-  // normalized-local space — the geometry does the ellipse work.
-  vec2 shaped = vec2(a_corner.x, a_corner.y * a_aspect);
+  // aspectRatio follows the engine convention: width / height. Values below
+  // 1 are tall/narrow; values above 1 are wide/flat. Shape the quad before
+  // rotating so the elliptical major axis follows a_rotation.
+  vec2 shaped = vec2(a_corner.x, a_corner.y / max(a_aspect, 0.0001));
   float c = cos(a_rotation);
   float s = sin(a_rotation);
   vec2 rotated = vec2(shaped.x * c - shaped.y * s,
@@ -49,7 +48,9 @@ in vec4 v_color;
 // u_shapeKind enum: 0 soft-circle (default), 1 circle (hard), 2 rectangle,
 // 3 ring, 4 custom (asset path — Phase 4; falls back to soft-circle for now).
 uniform int u_shapeKind;
-// u_textureKind enum: 0 none, 1 grain, 2 weave, 3 dots, 4 sampler (asset)
+// u_textureKind enum: 0 none, 1 grain, 2 paper-grain, 3 chalk,
+// 4 crayon, 5 weave, 6 canvas, 7 dots, 8 speckle, 9 sponge, 10 hatch,
+// 11 crosshatch, 12 sampler (asset)
 uniform int u_textureKind;
 // u_textureMapping enum: 0 per-stamp (default), 1 per-stroke, 2 rolling.
 // Decides how per-fragment UVs are sourced for texture sampling.
@@ -65,9 +66,9 @@ uniform sampler2D u_shapeAsset;
 // so a missing asset never leaves stamps invisible.
 uniform int u_shapeAssetReady;
 
-// Doc-space pattern pitch for rolling mode. Lower = bigger pattern per tile,
-// so u_textureScale behaves consistently with the other mapping modes
-// (higher = more repeats per tile).
+// Doc-space pattern pitch for rolling mode. u_textureScale is a material
+// scale: larger values create larger/coarser features, smaller values create
+// tighter/finer repeats.
 const float ROLLING_PITCH_PX = 64.0;
 
 out vec4 fragColor;
@@ -82,53 +83,126 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-// Produces the pattern-space UV used by every texture kind. The caller
-// passes kindMult — how many pattern cycles fit across a reference stamp
-// width. Mapping modes match the CPU PaintSource coverage path:
-//   per-stamp        — uv = stamp-local (0..1) × scale × kindMult. Every
-//                      stamp restarts the pattern at its local corner.
-//   per-stroke       — uv = (docPos + per-stroke phase) × scale × kindMult
-//                      / ROLLING_PITCH_PX. Each stroke samples the same
-//                      canvas-fixed pattern as document/rolling, just
-//                      offset by a stable per-stroke phase derived from
-//                      v_texStrokeSeed so adjacent strokes land on
-//                      different parts of the pattern.
-//   rolling/document — uv = docPos × scale × kindMult / ROLLING_PITCH_PX.
-//                      The pattern is stationary on the canvas; stamps
-//                      reveal a window onto it.
-vec2 patternUv(float kindMult) {
+// Produces the pattern-space UV used by every texture kind. Mapping modes
+// match the CPU PaintSource coverage path:
+//   per-stamp        — stamp-local, centered on the dab, one texture cycle
+//                      across the footprint at scale=1. Every stamp restarts
+//                      the pattern.
+//   per-stroke       — document-space pattern offset by a stable per-stroke
+//                      phase derived from v_texStrokeSeed.
+//   rolling/document — document-space pattern fixed to the canvas.
+vec2 patternUv() {
   float scale = max(u_textureScale, 0.01);
   if (u_textureMapping == 2) {
-    return v_docPos * scale * kindMult / ROLLING_PITCH_PX;
+    return v_docPos / (ROLLING_PITCH_PX * scale);
   }
   if (u_textureMapping == 1) {
     vec2 phase = vec2(fract(v_texStrokeSeed * 7.13),
                       fract(v_texStrokeSeed * 3.77)) * ROLLING_PITCH_PX;
-    return (v_docPos + phase) * scale * kindMult / ROLLING_PITCH_PX;
+    return (v_docPos + phase) / (ROLLING_PITCH_PX * scale);
   }
-  vec2 base = v_uv * 0.5 + 0.5;
-  return base * scale * kindMult;
+  return (v_uv * 0.5) / scale + 0.5;
 }
 
-float grainAlpha() {
-  vec2 p = patternUv(128.0);
-  return pow(hash12(floor(p)), 1.4);
+float valueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = smoothstep(vec2(0.0), vec2(1.0), fract(p));
+  float a = hash12(i + vec2(0.0, 0.0));
+  float b = hash12(i + vec2(1.0, 0.0));
+  float c = hash12(i + vec2(0.0, 1.0));
+  float d = hash12(i + vec2(1.0, 1.0));
+  float ab = mix(a, b, f.x);
+  float cd = mix(c, d, f.x);
+  return mix(ab, cd, f.y);
 }
 
-float weaveAlpha() {
-  vec2 p = patternUv(8.0);
-  float w = sin(p.x * 3.14159) * sin(p.y * 3.14159);
-  return smoothstep(-0.3, 0.4, w);
+float fbm2(vec2 p) {
+  float a = valueNoise(p);
+  float b = valueNoise(vec2(p.x * 2.07 + 11.3, p.y * 2.07 - 7.1));
+  return a * 0.6 + b * 0.4;
 }
 
-float dotsAlpha() {
-  vec2 p = patternUv(6.0);
-  vec2 cell = fract(p) - 0.5;
-  return 1.0 - smoothstep(0.2, 0.38, length(cell));
+float proceduralTextureAlpha(int kind, vec2 uv) {
+  if (kind == 1) {
+    float coarse = fbm2(uv * 0.85);
+    float fine = fbm2(vec2(uv.x * 4.0 + 17.1, uv.y * 4.0 - 9.3));
+    float n = coarse * 0.65 + fine * 0.35;
+    float base = 0.02 + 0.98 * smoothstep(0.28, 0.78, n);
+    float tooth = hash12(floor(uv * 6.0));
+    float dropout = tooth < 0.42 ? 0.04 + tooth * 0.35 : 1.0;
+    return clamp(base * dropout, 0.0, 1.0);
+  }
+  if (kind == 2) {
+    float n = fbm2(uv * 7.0);
+    return clamp(0.55 + 0.45 * (n - 0.5) * 2.0, 0.0, 1.0);
+  }
+  if (kind == 3) {
+    float slow = fbm2(uv * 2.0);
+    float fast = valueNoise(uv * 9.0);
+    float mass = slow * 0.7 + fast * 0.3;
+    return smoothstep(0.28, 0.55, mass);
+  }
+  if (kind == 4) {
+    float streaks = 0.5 + 0.5 * cos(uv.x * 3.14159265 * 6.0);
+    float grain = valueNoise(vec2(uv.x * 3.0, uv.y * 18.0));
+    return clamp(0.3 + 0.7 * streaks * (0.65 + 0.35 * grain), 0.0, 1.0);
+  }
+  if (kind == 5) {
+    const float TWO_PI = 6.2831853;
+    float thx = pow(0.5 + 0.5 * cos(uv.x * TWO_PI), 1.4);
+    float thy = pow(0.5 + 0.5 * cos(uv.y * TWO_PI), 1.4);
+    float ix = floor(uv.x);
+    float iy = floor(uv.y);
+    bool horizontalOnTop = mod(ix + iy, 2.0) < 0.5;
+    float top = horizontalOnTop ? thx : thy;
+    float bottom = horizontalOnTop ? thy : thx;
+    float woven = top * 0.95 + bottom * 0.45 * (1.0 - top * 0.85);
+    return clamp(0.12 + 0.88 * woven, 0.0, 1.0);
+  }
+  if (kind == 6) {
+    float fx = abs(fract(uv.x * 4.0) - 0.5);
+    float fy = abs(fract(uv.y * 4.0) - 0.5);
+    float gx = smoothstep(0.08, 0.22, fx);
+    float gy = smoothstep(0.08, 0.22, fy);
+    float diag = 0.5 + 0.5 * cos((uv.x + uv.y) * 3.14159265 * 4.0);
+    float tooth = gx * (0.65 + 0.35 * gy) * 0.85 + diag * 0.15;
+    return clamp(0.18 + 0.82 * tooth, 0.0, 1.0);
+  }
+  if (kind == 7) {
+    vec2 w = fract(uv) - 0.5;
+    return 1.0 - smoothstep(0.30, 0.45, length(w));
+  }
+  if (kind == 8) {
+    vec2 ic = floor(uv * 24.0);
+    float h = hash12(ic);
+    if (h > 0.3) return 1.0;
+    return smoothstep(0.0, 0.3, h) * 0.6;
+  }
+  if (kind == 9) {
+    float n = valueNoise(uv * 1.6);
+    return smoothstep(0.30, 0.75, n);
+  }
+  if (kind == 10) {
+    float phase = uv.x + uv.y * 0.6;
+    float f = fract(phase);
+    float dist = abs(f - 0.5);
+    float line = smoothstep(0.20, 0.42, dist);
+    return clamp(0.25 + 0.75 * line, 0.0, 1.0);
+  }
+  if (kind == 11) {
+    float aPhase = uv.x + uv.y * 0.6;
+    float bPhase = uv.x - uv.y * 0.6;
+    float da = abs(fract(aPhase) - 0.5);
+    float db = abs(fract(bPhase) - 0.5);
+    float lineA = smoothstep(0.20, 0.42, da);
+    float lineB = smoothstep(0.20, 0.42, db);
+    return clamp(0.18 + 0.82 * lineA * lineB, 0.0, 1.0);
+  }
+  return 1.0;
 }
 
 float samplerAlpha() {
-  vec2 p = patternUv(1.0);
+  vec2 p = patternUv();
   return texture(u_texture, fract(p)).a;
 }
 
@@ -176,13 +250,9 @@ void main() {
     }
   }
 
-  if (u_textureKind == 1) {
-    alpha *= grainAlpha();
-  } else if (u_textureKind == 2) {
-    alpha *= weaveAlpha();
-  } else if (u_textureKind == 3) {
-    alpha *= dotsAlpha();
-  } else if (u_textureKind == 4) {
+  if (u_textureKind >= 1 && u_textureKind <= 11) {
+    alpha *= proceduralTextureAlpha(u_textureKind, patternUv());
+  } else if (u_textureKind == 12) {
     alpha *= samplerAlpha();
   }
 
