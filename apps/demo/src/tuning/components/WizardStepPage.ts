@@ -19,6 +19,8 @@
 import { getTuningScenario } from '../tuning-scenarios.js'
 import { getTuningLab } from '../tuning-labs.js'
 import { getPsqaScenariosForStep } from '../tuning-step-psqa-map.js'
+import { getEvalIntentsForStep } from '../tuning-step-eval-map.js'
+import { getVtestRowsForStep } from '../tuning-step-vtest-map.js'
 import {
   PIPELINE_STAGE_LABELS, TUNING_STATUS_LABELS,
   type QaCheckResult, type TuningSessionState, type TuningStatus,
@@ -27,6 +29,8 @@ import {
 import type { TuningState } from '../tuning-state.js'
 import { createTuningLab, type TuningLabHandle } from './TuningLab.js'
 import { createPsqaPanel, type PsqaPanel } from './PsqaPanel.js'
+import { createEvalIntentPanel, type EvalIntentPanel } from './EvalIntentPanel.js'
+import { createVtestRowPanel, type VtestRowPanel } from './VtestRowPanel.js'
 import { el, clearChildren, button } from './dom-helpers.js'
 
 export type WizardStepPageDeps = {
@@ -256,6 +260,8 @@ const renderReference = (step: TuningStep): HTMLElement => {
 export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage => {
   let activeLab: TuningLabHandle | null = null
   let activePsqa: PsqaPanel | null = null
+  let activeEvalIntents: EvalIntentPanel | null = null
+  let activeVtestRows: VtestRowPanel | null = null
   let lastStepId: string | null = null
 
   const render = (step: TuningStep, sessionState: TuningSessionState): void => {
@@ -269,6 +275,10 @@ export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage =
       activeLab = null
       activePsqa?.dispose()
       activePsqa = null
+      activeEvalIntents?.dispose()
+      activeEvalIntents = null
+      activeVtestRows?.dispose()
+      activeVtestRows = null
     }
     if (stepChanged) {
       clearChildren(deps.container)
@@ -292,6 +302,22 @@ export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage =
       if (psqaIds.length > 0) {
         root.append(psqaContainer)
       }
+      // Per-step Brush Eval intents — documentation + signals,
+      // with a deep-link button into the Brush Eval tab so the
+      // user can run the full sweep.
+      const evalIntentIds = getEvalIntentsForStep(step.id)
+      const evalContainer = el('div', { className: 'tw-eval-host' })
+      if (evalIntentIds.length > 0) {
+        root.append(evalContainer)
+      }
+      // Per-step Visual Tests row references — list of 5-tile sweep
+      // rows that visualise this knob, with a deep-link button into
+      // the Visual Tests tab.
+      const vtestRowKeys = getVtestRowsForStep(step.id)
+      const vtestContainer = el('div', { className: 'tw-vtest-host' })
+      if (vtestRowKeys.length > 0) {
+        root.append(vtestContainer)
+      }
       const debug = renderDebugOverlays(step, sessionState, deps.state)
       if (debug) root.append(debug)
       root.append(renderNotes(step, sessionState, deps.state))
@@ -302,6 +328,18 @@ export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage =
         activeLab = createTuningLab(labContainer, labSpec)
       } else {
         labContainer.append(renderLabFallback(step))
+      }
+      if (evalIntentIds.length > 0) {
+        activeEvalIntents = createEvalIntentPanel({
+          container: evalContainer,
+          intentIds: evalIntentIds,
+        })
+      }
+      if (vtestRowKeys.length > 0) {
+        activeVtestRows = createVtestRowPanel({
+          container: vtestContainer,
+          rowKeys: vtestRowKeys,
+        })
       }
       if (psqaIds.length > 0) {
         activePsqa = createPsqaPanel({
@@ -349,6 +387,10 @@ export const createWizardStepPage = (deps: WizardStepPageDeps): WizardStepPage =
       activeLab = null
       activePsqa?.dispose()
       activePsqa = null
+      activeEvalIntents?.dispose()
+      activeEvalIntents = null
+      activeVtestRows?.dispose()
+      activeVtestRows = null
     },
   }
 }

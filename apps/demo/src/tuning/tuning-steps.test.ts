@@ -4,6 +4,12 @@ import { TUNING_SCENARIOS, getTuningScenario } from './tuning-scenarios.js'
 import {
   STEP_PSQA_SCENARIOS, allReferencedPsqaIds, isKnownPsqaId,
 } from './tuning-step-psqa-map.js'
+import {
+  STEP_EVAL_INTENTS, allReferencedEvalIntentIds, isKnownEvalIntent,
+} from './tuning-step-eval-map.js'
+import {
+  STEP_VTEST_ROWS, allReferencedVtestRowKeys,
+} from './tuning-step-vtest-map.js'
 
 describe('tuning step registry completeness', () => {
   it('exposes at least one step per phase', () => {
@@ -111,6 +117,34 @@ describe('step → PSQA scenario map', () => {
   it('every PSQA scenario id referenced from any step is a real scenario', () => {
     for (const id of allReferencedPsqaIds()) {
       expect(isKnownPsqaId(id), `psqa scenario ${id} resolves`).toBe(true)
+    }
+  })
+})
+
+describe('step → eval intent map', () => {
+  it('every step id in the map resolves to a registered step', () => {
+    for (const stepId of Object.keys(STEP_EVAL_INTENTS)) {
+      expect(getTuningStep(stepId), `step ${stepId} resolves`).toBeDefined()
+    }
+  })
+
+  it('every eval intent id referenced from any step is registered', () => {
+    for (const id of allReferencedEvalIntentIds()) {
+      expect(isKnownEvalIntent(id), `eval intent ${id} resolves`).toBe(true)
+    }
+  })
+})
+
+describe('step → visual-tests row map', () => {
+  it('every step id in the map resolves to a registered step', () => {
+    for (const stepId of Object.keys(STEP_VTEST_ROWS)) {
+      expect(getTuningStep(stepId), `step ${stepId} resolves`).toBeDefined()
+    }
+  })
+
+  it('referenced row keys all use the section::name format', () => {
+    for (const key of allReferencedVtestRowKeys()) {
+      expect(key.includes('::'), `row key ${key} uses section::name`).toBe(true)
     }
   })
 })

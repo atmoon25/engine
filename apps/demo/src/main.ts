@@ -615,6 +615,33 @@ tabColoringPage?.addEventListener('click', () => setView('coloring-page'))
 tabPaintSourceQA?.addEventListener('click', () => setView('paint-source-qa'))
 tabTuningWizard?.addEventListener('click', () => setView('tuning-wizard'))
 
+// Cross-tab signaling from the Tuning Wizard. The wizard's per-step
+// eval / visual-tests panels emit these events when the user clicks
+// "Open in …"; we switch the active tab and route to the right
+// intent / row.
+window.addEventListener('tuning-wizard:open-eval-intent', (e: Event) => {
+  const detail = (e as CustomEvent<{ intentId: string }>).detail
+  setView('eval')
+  // Defer a frame so the eval panel mounts before we try to select.
+  requestAnimationFrame(() => {
+    const list = document.getElementById('eval-scenario-list')
+    if (!list) return
+    const target = list.querySelector(`[data-intent-id="${detail.intentId}"]`) as HTMLElement | null
+    target?.click()
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  })
+})
+window.addEventListener('tuning-wizard:open-vtest-row', (e: Event) => {
+  const detail = (e as CustomEvent<{ rowKey: string }>).detail
+  setView('tests')
+  requestAnimationFrame(() => {
+    const labels = document.getElementById('visual-tests-labels')
+    if (!labels) return
+    const target = labels.querySelector(`[data-row-key="${detail.rowKey}"]`) as HTMLElement | null
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  })
+})
+
 // PaintSource stroke panel — when toggled on, supplies a PaintSource +
 // sampling space for every new stroke so the engine takes the
 // brush-coverage-mask × PaintSource × composite path. When off, the

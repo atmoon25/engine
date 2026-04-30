@@ -717,6 +717,99 @@
   }
 }
 
+/* ---- Inline Brush Eval intent panel ---------------------------------- */
+
+.tw-eval-panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.tw-eval-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.tw-eval-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tw-eval-title-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.tw-eval-title { font-size: 13px; }
+
+.tw-eval-family {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.tw-eval-meta { font-size: 11px; }
+
+.tw-eval-meta-label {
+  display: inline-block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+@media (max-width: 768px) {
+  .tw-eval-list { grid-template-columns: 1fr; }
+}
+
+/* ---- Inline Visual Tests row panel ----------------------------------- */
+
+.tw-vtest-panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.tw-vtest-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.tw-vtest-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tw-vtest-key {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+@media (max-width: 768px) {
+  .tw-vtest-list { grid-template-columns: 1fr; }
+}
+
 /* ---- Mobile (≤768 px) ------------------------------------------------- */
 
 @media (max-width: 768px) {
