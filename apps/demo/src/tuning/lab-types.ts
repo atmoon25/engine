@@ -119,6 +119,12 @@ export type TuningLabSpec = {
   readonly strokePattern: LabStrokePattern
   readonly tickCount?: number
   /**
+   * Override the per-strip canvas height in pixels. Defaults to ~110;
+   * size-driven labs (where a "max" stroke is large) bump this to
+   * ~200 so the maximum-size brush actually fits in its preview.
+   */
+  readonly stripHeight?: number
+  /**
    * Strips render top-to-bottom. The lab chooses canvas height from
    * the number of strips × the per-strip height.
    */

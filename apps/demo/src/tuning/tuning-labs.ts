@@ -102,7 +102,11 @@ const setMaterialParam = (
 // -- common control factories ---------------------------------------------
 
 const sizeControl = (defaultValue: number): LabControl => ({
-  kind: 'slider', id: 'size', label: 'Size', min: 1, max: 120, step: 1,
+  // Engine accepts any positive size; 200 px is the practical
+  // demo upper bound (anything beyond reads as a fill, not a stroke).
+  // The number input has no max attribute so users can still type
+  // higher values to test edge cases.
+  kind: 'slider', id: 'size', label: 'Size', min: 1, max: 200, step: 1,
   defaultValue, unit: 'px', apply: setStampSize,
 })
 
@@ -117,7 +121,11 @@ const hardnessControl = (defaultValue: number): LabControl => ({
 })
 
 const spacingControl = (defaultValue: number): LabControl => ({
-  kind: 'slider', id: 'spacing', label: 'Spacing', min: 0.05, max: 1, step: 0.01,
+  // Engine accepts any spacing > 0; 0.01..1.0 covers the practical
+  // range (below 0.01 every stamp overlaps; above 1.0 the line
+  // turns into a dotted pattern). Number input is uncapped so
+  // typing >1.0 still works for stamp-style brushes.
+  kind: 'slider', id: 'spacing', label: 'Spacing', min: 0.01, max: 1, step: 0.01,
   defaultValue, apply: setSpacing,
 })
 
@@ -165,72 +173,85 @@ labs['setup-baseline'] = {
   ],
 }
 
-// Brush size — small / default / large.
+// Brush size — min / default / max.
+// Engine accepts any positive size (no hard cap); the demo uses
+// 200 px as the practical upper bound. Strip height is bumped so
+// the maximum-size brush actually fits in its preview.
 labs['brush-size'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
-  strokePattern: 'scurve',
-  headline: 'Brush size at small / default / large. Adjust each row to dial in the size.',
+  strokePattern: 'straight',
+  stripHeight: 220,
+  headline:
+    'Brush size at minimum (1 px), default (24 px), and maximum (200 px). The number input '
+    + 'is uncapped — type a larger value to test beyond the slider.',
   strips: [
-    sweepStrip('size-small', 'Size — small (8 px)', [sizeControl(8)],
-      def => setStampSize(def, 8)),
+    sweepStrip('size-min', 'Size — minimum (1 px)', [sizeControl(1)],
+      def => setStampSize(def, 1)),
     sweepStrip('size-default', 'Size — default (24 px)', [sizeControl(24)],
       def => setStampSize(def, 24)),
-    sweepStrip('size-large', 'Size — large (64 px)', [sizeControl(64)],
-      def => setStampSize(def, 64)),
+    sweepStrip('size-max', 'Size — maximum (200 px)', [sizeControl(200)],
+      def => setStampSize(def, 200)),
   ],
 }
 
-// Brush spacing — tight / default / loose.
+// Brush spacing — min / default / max.
+// Engine accepts any spacing > 0; 0.01..1.0 is the practical demo
+// range. Below 0.01 stamps overlap completely; above 1.0 the
+// stroke reads as a dotted line.
 labs['brush-spacing'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
   strokePattern: 'scurve',
   headline:
-    'Stroke spacing at tight / default / loose. Loose spacing should show individual stamps; '
-    + 'tight should read as a continuous line.',
+    'Stroke spacing at minimum (0.01 = solid), default (0.18), and maximum (1.0 = dotted). '
+    + 'Type a value above 1.0 to see widely separated stamps.',
   strips: [
-    sweepStrip('spacing-tight', 'Spacing — tight (0.05)', [spacingControl(0.05)],
-      def => setSpacing(def, 0.05)),
+    sweepStrip('spacing-min', 'Spacing — minimum (0.01)', [spacingControl(0.01)],
+      def => setSpacing(def, 0.01)),
     sweepStrip('spacing-default', 'Spacing — default (0.18)', [spacingControl(0.18)],
       def => setSpacing(def, 0.18)),
-    sweepStrip('spacing-loose', 'Spacing — loose (0.6)', [spacingControl(0.6)],
-      def => setSpacing(def, 0.6)),
+    sweepStrip('spacing-max', 'Spacing — maximum (1.0)', [spacingControl(1.0)],
+      def => setSpacing(def, 1.0)),
   ],
 }
 
-// Brush hardness — soft / default / firm.
+// Brush hardness — minimum / default / maximum.
+// Engine convention is [0, 1]: 0 = fully feathered, 1 = no falloff.
 labs['brush-hardness'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
   strokePattern: 'scurve',
   headline:
-    'Brush hardness at soft / default / firm. Soft = feathered edges; firm = crisp edges.',
+    'Brush hardness at minimum (0 = fully feathered), default (0.5), and maximum '
+    + '(1.0 = crisp edges, no falloff).',
   strips: [
-    sweepStrip('hardness-soft', 'Hardness — soft (0.05)', [hardnessControl(0.05)],
-      def => setHardness(def, 0.05)),
+    sweepStrip('hardness-min', 'Hardness — minimum (0.0)', [hardnessControl(0.0)],
+      def => setHardness(def, 0.0)),
     sweepStrip('hardness-default', 'Hardness — default (0.5)', [hardnessControl(0.5)],
       def => setHardness(def, 0.5)),
-    sweepStrip('hardness-firm', 'Hardness — firm (0.95)', [hardnessControl(0.95)],
-      def => setHardness(def, 0.95)),
+    sweepStrip('hardness-max', 'Hardness — maximum (1.0)', [hardnessControl(1.0)],
+      def => setHardness(def, 1.0)),
   ],
 }
 
-// Brush smoothing — low / default / high.
+// Brush smoothing — minimum / default / maximum.
+// Engine convention is [0, 1]: 0 = raw pointer; 1 = maximum lag-
+// for-smoothness.
 labs['brush-smoothing'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
   strokePattern: 'scurve',
   headline:
-    'Path smoothing at low / default / high. Low follows pointer jitter; high feels laggy '
-    + 'but smoother. Tune for the responsiveness / smoothness tradeoff you want.',
+    'Path smoothing at minimum (0 = raw pointer), default (0.4), and maximum (1.0 = '
+    + 'maximum smoothing, with visible lag).',
   strips: [
-    sweepStrip('smoothing-low', 'Smoothing — low (0.05)', [smoothingControl(0.05)],
-      def => setSmoothing(def, 0.05)),
+    sweepStrip('smoothing-min', 'Smoothing — minimum (0.0)', [smoothingControl(0.0)],
+      def => setSmoothing(def, 0.0)),
     sweepStrip('smoothing-default', 'Smoothing — default (0.4)', [smoothingControl(0.4)],
       def => setSmoothing(def, 0.4)),
-    sweepStrip('smoothing-high', 'Smoothing — high (0.95)', [smoothingControl(0.95)],
-      def => setSmoothing(def, 0.95)),
+    sweepStrip('smoothing-max', 'Smoothing — maximum (1.0)', [smoothingControl(1.0)],
+      def => setSmoothing(def, 1.0)),
   ],
 }
 
@@ -346,7 +367,8 @@ labs['paintsource-solid-gradient-rainbow'] = {
   ],
 }
 
-// Watercolor — flow at low / default / high.
+// Watercolor — flow at minimum / default / maximum.
+// Engine convention is [0, 1]; default 0.7 (WATERCOLOR_DEFAULTS).
 labs['watercolor-flow'] = {
   basePresetId: 'preset-watercolor-round',
   layer: 'watercolor',
@@ -354,21 +376,23 @@ labs['watercolor-flow'] = {
   tickCount: 30,
   animateDrying: true,
   headline:
-    'Watercolor flow at low / default / high. Click "Replay strokes" to re-run drying ticks.',
+    'Watercolor flow at minimum (0 = no water seeded), default (0.7), and maximum '
+    + '(1.0 = max water per stamp). Click "Replay strokes" to re-run drying ticks.',
   strips: [
-    sweepStrip('flow-low', 'Flow — low (0.2)',
-      [wcParamSlider('flow', 'Flow', 0.2)],
-      def => setMaterialParam(def, 'flow', 0.2)),
-    sweepStrip('flow-default', 'Flow — default (0.6)',
-      [wcParamSlider('flow', 'Flow', 0.6)],
-      def => setMaterialParam(def, 'flow', 0.6)),
-    sweepStrip('flow-high', 'Flow — high (0.9)',
-      [wcParamSlider('flow', 'Flow', 0.9)],
-      def => setMaterialParam(def, 'flow', 0.9)),
+    sweepStrip('flow-min', 'Flow — minimum (0.0)',
+      [wcParamSlider('flow', 'Flow', 0.0)],
+      def => setMaterialParam(def, 'flow', 0.0)),
+    sweepStrip('flow-default', 'Flow — default (0.7)',
+      [wcParamSlider('flow', 'Flow', 0.7)],
+      def => setMaterialParam(def, 'flow', 0.7)),
+    sweepStrip('flow-max', 'Flow — maximum (1.0)',
+      [wcParamSlider('flow', 'Flow', 1.0)],
+      def => setMaterialParam(def, 'flow', 1.0)),
   ],
 }
 
-// Watercolor — wetness at low / default / high.
+// Watercolor — wetness at minimum / default / maximum.
+// Engine convention is [0, 1]; default 0.8 (WATERCOLOR_DEFAULTS).
 labs['watercolor-wetness'] = {
   basePresetId: 'preset-watercolor-round',
   layer: 'watercolor',
@@ -376,22 +400,24 @@ labs['watercolor-wetness'] = {
   tickCount: 35,
   animateDrying: true,
   headline:
-    'Watercolor wetness at low / default / high. Wetness gates diffusion — low rows '
-    + 'should stay sharp, high rows should spread. Click "Replay strokes" to re-tick.',
+    'Watercolor wetness at minimum (0 = dry brush), default (0.8), and maximum '
+    + '(1.0 = fully wet). Wetness gates diffusion — low rows should stay sharp, '
+    + 'high rows spread.',
   strips: [
-    sweepStrip('wetness-low', 'Wetness — low (0.2)',
-      [wcParamSlider('wetness', 'Wetness', 0.2)],
-      def => setMaterialParam(def, 'wetness', 0.2)),
-    sweepStrip('wetness-default', 'Wetness — default (0.5)',
-      [wcParamSlider('wetness', 'Wetness', 0.5)],
-      def => setMaterialParam(def, 'wetness', 0.5)),
-    sweepStrip('wetness-high', 'Wetness — high (0.95)',
-      [wcParamSlider('wetness', 'Wetness', 0.95)],
-      def => setMaterialParam(def, 'wetness', 0.95)),
+    sweepStrip('wetness-min', 'Wetness — minimum (0.0)',
+      [wcParamSlider('wetness', 'Wetness', 0.0)],
+      def => setMaterialParam(def, 'wetness', 0.0)),
+    sweepStrip('wetness-default', 'Wetness — default (0.8)',
+      [wcParamSlider('wetness', 'Wetness', 0.8)],
+      def => setMaterialParam(def, 'wetness', 0.8)),
+    sweepStrip('wetness-max', 'Wetness — maximum (1.0)',
+      [wcParamSlider('wetness', 'Wetness', 1.0)],
+      def => setMaterialParam(def, 'wetness', 1.0)),
   ],
 }
 
-// Watercolor — drying rate at slow / default / fast.
+// Watercolor — drying rate at minimum / default / maximum.
+// Engine convention is [0, 1]; default 0.3 (WATERCOLOR_DEFAULTS).
 labs['watercolor-drying'] = {
   basePresetId: 'preset-watercolor-round',
   layer: 'watercolor',
@@ -399,22 +425,24 @@ labs['watercolor-drying'] = {
   tickCount: 35,
   animateDrying: true,
   headline:
-    'Drying rate at slow / default / fast. Slow drying lets pigment migrate; fast drying '
-    + 'locks the deposit. Click "Replay strokes" to re-tick the wet sim.',
+    'Drying rate at minimum (0 = never dries), default (0.3), and maximum '
+    + '(1.0 = dries every tick). Slow drying lets pigment migrate; fast drying '
+    + 'locks the deposit. Click "Replay strokes" to re-tick.',
   strips: [
-    sweepStrip('drying-slow', 'Drying — slow (0.05)',
-      [wcParamSlider('dryingRate', 'Drying rate', 0.05)],
-      def => setMaterialParam(def, 'dryingRate', 0.05)),
-    sweepStrip('drying-default', 'Drying — default (0.5)',
-      [wcParamSlider('dryingRate', 'Drying rate', 0.5)],
-      def => setMaterialParam(def, 'dryingRate', 0.5)),
-    sweepStrip('drying-fast', 'Drying — fast (0.9)',
-      [wcParamSlider('dryingRate', 'Drying rate', 0.9)],
-      def => setMaterialParam(def, 'dryingRate', 0.9)),
+    sweepStrip('drying-min', 'Drying rate — minimum (0.0)',
+      [wcParamSlider('dryingRate', 'Drying rate', 0.0)],
+      def => setMaterialParam(def, 'dryingRate', 0.0)),
+    sweepStrip('drying-default', 'Drying rate — default (0.3)',
+      [wcParamSlider('dryingRate', 'Drying rate', 0.3)],
+      def => setMaterialParam(def, 'dryingRate', 0.3)),
+    sweepStrip('drying-max', 'Drying rate — maximum (1.0)',
+      [wcParamSlider('dryingRate', 'Drying rate', 1.0)],
+      def => setMaterialParam(def, 'dryingRate', 1.0)),
   ],
 }
 
-// Watercolor — edge darkening at low / default / high.
+// Watercolor — edge darkening at minimum / default / maximum.
+// Engine convention is [0, 1]; default 0.1 (WATERCOLOR_DEFAULTS).
 labs['watercolor-edge-darkening'] = {
   basePresetId: 'preset-watercolor-round',
   layer: 'watercolor',
@@ -422,22 +450,24 @@ labs['watercolor-edge-darkening'] = {
   tickCount: 35,
   animateDrying: true,
   headline:
-    'Edge darkening at low / default / high. Higher values produce a stronger rim around '
-    + 'the stroke edge — too high reads as cartoony.',
+    'Edge darkening at minimum (0 = flat wash), default (0.1), and maximum '
+    + '(1.0 = strong rim). Higher values produce a stronger rim around the '
+    + 'stroke edge — too high reads as cartoony.',
   strips: [
-    sweepStrip('edge-low', 'Edge darkening — low (0.05)',
-      [wcParamSlider('edgeDarkening', 'Edge darkening', 0.05)],
-      def => setMaterialParam(def, 'edgeDarkening', 0.05)),
-    sweepStrip('edge-default', 'Edge darkening — default (0.4)',
-      [wcParamSlider('edgeDarkening', 'Edge darkening', 0.4)],
-      def => setMaterialParam(def, 'edgeDarkening', 0.4)),
-    sweepStrip('edge-high', 'Edge darkening — high (0.95)',
-      [wcParamSlider('edgeDarkening', 'Edge darkening', 0.95)],
-      def => setMaterialParam(def, 'edgeDarkening', 0.95)),
+    sweepStrip('edge-min', 'Edge darkening — minimum (0.0)',
+      [wcParamSlider('edgeDarkening', 'Edge darkening', 0.0)],
+      def => setMaterialParam(def, 'edgeDarkening', 0.0)),
+    sweepStrip('edge-default', 'Edge darkening — default (0.1)',
+      [wcParamSlider('edgeDarkening', 'Edge darkening', 0.1)],
+      def => setMaterialParam(def, 'edgeDarkening', 0.1)),
+    sweepStrip('edge-max', 'Edge darkening — maximum (1.0)',
+      [wcParamSlider('edgeDarkening', 'Edge darkening', 1.0)],
+      def => setMaterialParam(def, 'edgeDarkening', 1.0)),
   ],
 }
 
-// Paper / surface — strip per paper preset, on a single watercolor brush.
+// Paper / surface — paper grain at minimum / default / maximum.
+// Engine convention is [0, 1]; default 0.5 (WATERCOLOR_DEFAULTS).
 labs['paper-surface'] = {
   basePresetId: 'preset-watercolor-round',
   layer: 'watercolor',
@@ -445,22 +475,24 @@ labs['paper-surface'] = {
   tickCount: 30,
   animateDrying: true,
   headline:
-    'Each row uses a different paper preset (via paperGrainStrength steps). Look for visibly '
-    + 'different grain settling; paper grain stays fixed to the canvas, not the stroke.',
+    'Paper grain strength at minimum (0 = flat paper), default (0.5), and maximum '
+    + '(1.0 = full paper texture). Look for visibly different grain settling; paper grain '
+    + 'stays fixed to the canvas.',
   strips: [
-    sweepStrip('paper-light', 'Paper grain — light',
-      [wcParamSlider('paperGrainStrength', 'Paper grain', 0.2)],
-      def => setMaterialParam(def, 'paperGrainStrength', 0.2)),
-    sweepStrip('paper-medium', 'Paper grain — medium',
-      [wcParamSlider('paperGrainStrength', 'Paper grain', 0.6)],
-      def => setMaterialParam(def, 'paperGrainStrength', 0.6)),
-    sweepStrip('paper-heavy', 'Paper grain — heavy',
-      [wcParamSlider('paperGrainStrength', 'Paper grain', 0.95)],
-      def => setMaterialParam(def, 'paperGrainStrength', 0.95)),
+    sweepStrip('paper-min', 'Paper grain — minimum (0.0)',
+      [wcParamSlider('paperGrainStrength', 'Paper grain', 0.0)],
+      def => setMaterialParam(def, 'paperGrainStrength', 0.0)),
+    sweepStrip('paper-default', 'Paper grain — default (0.5)',
+      [wcParamSlider('paperGrainStrength', 'Paper grain', 0.5)],
+      def => setMaterialParam(def, 'paperGrainStrength', 0.5)),
+    sweepStrip('paper-max', 'Paper grain — maximum (1.0)',
+      [wcParamSlider('paperGrainStrength', 'Paper grain', 1.0)],
+      def => setMaterialParam(def, 'paperGrainStrength', 1.0)),
   ],
 }
 
-// Eraser / composite / history — opacity progression.
+// Eraser / composite / history — opacity at minimum / default / maximum.
+// Engine convention is [0, 1].
 labs['eraser-composite-history'] = {
   basePresetId: 'preset-acrylic-round',
   layer: 'paint_raster',
@@ -469,12 +501,12 @@ labs['eraser-composite-history'] = {
     'V1 lab limitation: erase mode requires another stroke layer. The lab shows opacity '
     + 'progression; use the Canvas tab to exercise eraser + undo/redo end-to-end.',
   strips: [
-    sweepStrip('opacity-low', 'Opacity — low', [opacityControl(0.2)],
-      def => setStampOpacity(def, 0.2)),
-    sweepStrip('opacity-mid', 'Opacity — mid', [opacityControl(0.6)],
-      def => setStampOpacity(def, 0.6)),
-    sweepStrip('opacity-high', 'Opacity — high', [opacityControl(1)],
-      def => setStampOpacity(def, 1)),
+    sweepStrip('opacity-min', 'Opacity — minimum (0.0 = invisible)', [opacityControl(0.0)],
+      def => setStampOpacity(def, 0.0)),
+    sweepStrip('opacity-default', 'Opacity — default (0.5)', [opacityControl(0.5)],
+      def => setStampOpacity(def, 0.5)),
+    sweepStrip('opacity-max', 'Opacity — maximum (1.0)', [opacityControl(1.0)],
+      def => setStampOpacity(def, 1.0)),
   ],
 }
 

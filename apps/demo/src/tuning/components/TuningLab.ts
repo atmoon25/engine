@@ -42,7 +42,7 @@ export type TuningLabHandle = {
   dispose(): void
 }
 
-const STRIP_H = 96
+const DEFAULT_STRIP_H = 110
 const CANVAS_W = 960
 const HEADER_PAD = 6
 
@@ -131,7 +131,8 @@ export const createTuningLab = (
   // it. Hidden offscreen so it doesn't appear in the layout.
   const canvas = document.createElement('canvas')
   canvas.className = 'tw-lab-offscreen'
-  const canvasH = HEADER_PAD * 2 + spec.strips.length * STRIP_H
+  const stripH = spec.stripHeight ?? DEFAULT_STRIP_H
+  const canvasH = HEADER_PAD * 2 + spec.strips.length * stripH
   canvas.style.width = `${CANVAS_W}px`
   canvas.style.height = `${canvasH}px`
   wrap.append(canvas)
@@ -162,16 +163,16 @@ export const createTuningLab = (
     const preview = document.createElement('canvas')
     preview.className = 'tw-lab-strip-canvas'
     preview.width = CANVAS_W
-    preview.height = STRIP_H
+    preview.height = stripH
     const previewCtx = preview.getContext('2d')
     if (previewCtx) {
       // Off-white fill so an empty preview reads as "ready to draw"
       // rather than as a transparent hole.
       previewCtx.fillStyle = '#fafafa'
-      previewCtx.fillRect(0, 0, CANVAS_W, STRIP_H)
+      previewCtx.fillRect(0, 0, CANVAS_W, stripH)
       stripPreviews.push({
         canvas: preview, ctx: previewCtx,
-        cssWidth: CANVAS_W, cssHeight: STRIP_H,
+        cssWidth: CANVAS_W, cssHeight: stripH,
       })
     }
     card.append(preview)
@@ -197,13 +198,13 @@ export const createTuningLab = (
     spec.strips.forEach((_strip, idx) => {
       const preview = stripPreviews[idx]
       if (!preview) return
-      const srcY = HEADER_PAD + idx * STRIP_H
+      const srcY = HEADER_PAD + idx * stripH
       preview.ctx.fillStyle = '#fafafa'
       preview.ctx.fillRect(0, 0, preview.canvas.width, preview.canvas.height)
       try {
         preview.ctx.drawImage(
           canvas,
-          0, srcY, CANVAS_W, STRIP_H,
+          0, srcY, CANVAS_W, stripH,
           0, 0, preview.canvas.width, preview.canvas.height,
         )
       } catch {
@@ -307,9 +308,9 @@ export const createTuningLab = (
       const stripPattern: StrokePattern = (strip.stroke ?? spec.strokePattern) as StrokePattern
       const cell: Cell = {
         x: 0,
-        y: HEADER_PAD + idx * STRIP_H,
+        y: HEADER_PAD + idx * stripH,
         w: CANVAS_W,
-        h: STRIP_H,
+        h: stripH,
       }
       const color: ColorRGBA = strip.strokeColor ?? { r: 0.13, g: 0.13, b: 0.13, a: 1 }
       const variantId = `${spec.basePresetId}-strip-${strip.id}`
