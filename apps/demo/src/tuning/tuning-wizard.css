@@ -434,7 +434,15 @@
 
 .tw-lab-canvas-wrap {
   position: relative;
-  background: var(--canvas-bg);
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent calc(var(--lab-strip-h, 96px) - 1px),
+      rgba(0, 0, 0, 0.06) calc(var(--lab-strip-h, 96px) - 1px),
+      rgba(0, 0, 0, 0.06) var(--lab-strip-h, 96px)
+    ),
+    var(--canvas-bg);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0;
@@ -458,14 +466,29 @@
 
 .tw-lab-strip-label {
   position: absolute;
-  left: 8px;
+  left: 10px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  padding-top: 4px;
   font-size: 11px;
-  color: rgba(20, 25, 30, 0.6);
-  font-weight: 500;
-  text-shadow: 0 0 2px rgba(255, 255, 255, 0.7);
+  font-weight: 600;
+  color: rgba(20, 25, 30, 0.78);
+  text-shadow:
+    0 0 2px rgba(255, 255, 255, 0.95),
+    0 0 4px rgba(255, 255, 255, 0.65);
   pointer-events: none;
+  letter-spacing: 0.02em;
+}
+
+.tw-lab-strip-label::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(20, 25, 30, 0.55);
+  margin-right: 6px;
+  margin-top: 4px;
 }
 
 .tw-lab-actions {

@@ -20,6 +20,7 @@ import {
   createDrawingEngine, createMaterialsModule, createWetSimulationModule,
   documentId, resolveWatercolorParams,
   type BrushDefinition, type ColorRGBA, type LayerId,
+  type PaintSource, type PaintSourceStrokeSamplingSpace,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { allDemoPresets } from '../../brushes/families.js'
@@ -27,11 +28,11 @@ import { buildNoiseTexture } from '../../brushes/noise-texture.js'
 import { DEFAULT_PAPER_ASSETS } from '../../brushes/paper-textures.js'
 import { buildStarShape } from '../../brushes/star-shape.js'
 import {
-  drawStrokeInCell, makeDiag,
-  type Cell, type StrokePattern,
+  makeDiag, sampleStroke,
+  type Cell, type DiagCounters, type StrokePattern,
 } from '../../eval/render-harness.js'
 import type {
-  LabControl, LabStrip, TuningLabSpec,
+  LabControl, LabStrip, LabStripRect, TuningLabSpec,
 } from '../lab-types.js'
 import { el, clearChildren, button } from './dom-helpers.js'
 
@@ -41,9 +42,9 @@ export type TuningLabHandle = {
   dispose(): void
 }
 
-const STRIP_H = 86
-const CANVAS_W = 720
-const HEADER_PAD = 4
+const STRIP_H = 96
+const CANVAS_W = 960
+const HEADER_PAD = 6
 
 type StripValues = Record<string, number | string | boolean>
 
@@ -120,6 +121,7 @@ export const createTuningLab = (
 
   // Canvas + replay row
   const canvasRow = el('div', { className: 'tw-lab-canvas-wrap' })
+  canvasRow.style.setProperty('--lab-strip-h', `${STRIP_H}px`)
   const canvas = document.createElement('canvas')
   canvas.className = 'tw-lab-canvas'
   const canvasH = HEADER_PAD * 2 + spec.strips.length * STRIP_H
@@ -183,6 +185,7 @@ export const createTuningLab = (
   let wetLayerId: LayerId | null = null
   let initialized = false
   let scheduledFrame = 0
+  let dryAnim = 0
   let disposed = false
 
   const initIfNeeded = (): void => {
@@ -266,24 +269,39 @@ export const createTuningLab = (
       }
       const color: ColorRGBA = strip.strokeColor ?? { r: 0.13, g: 0.13, b: 0.13, a: 1 }
       const variantId = `${spec.basePresetId}-strip-${strip.id}`
-      // Watercolor brushes have to render onto the material_raster
-      // layer; non-watercolor onto the paint_raster. We never mix per
-      // strip — if the lab spec says `watercolor`, every strip uses
-      // the watercolor layer and the user picks watercolor-aware
-      // base presets for those steps.
-      drawStrokeInCell({
+      const stripRect: LabStripRect = {
+        x: cell.x, y: cell.y, width: cell.w, height: cell.h,
+      }
+      const paint: PaintSource = strip.paintSource
+        ? strip.paintSource(stripRect)
+        : { kind: 'solid', color }
+      drawLabStripStroke({
         engine,
         layerId: targetLayerId,
         brush: def,
         brushIdOverride: variantId,
         cell,
-        color,
+        paint,
+        ...(strip.samplingSpace ? { samplingSpace: strip.samplingSpace } : {}),
         strokeShape: stripPattern,
         diag,
         tileTag: `lab:${spec.basePresetId}:${strip.id}`,
       })
       if (targetLayerKind === 'material_raster') ranWatercolor = true
     })
+
+    const errors = diag.failRegister + diag.failBegin + diag.failAppend + diag.failFinalize
+    const errorSuffix = errors === 0
+      ? ''
+      : ` — ${errors} error${errors === 1 ? '' : 's'}: ${diag.errors.slice(0, 1).join(' · ')}`
+
+    // Cancel any in-flight drying animation from the previous render
+    // so a fresh redraw doesn't keep ticking the previous frame's
+    // residue.
+    if (dryAnim) {
+      cancelAnimationFrame(dryAnim)
+      dryAnim = 0
+    }
 
     if (
       ranWatercolor && wetLayerId !== null
@@ -303,19 +321,55 @@ export const createTuningLab = (
       )
       const wcParams = resolveWatercolorParams(lastDef.material?.params, undefined)
       const ticks = spec.tickCount ?? 25
-      for (let t = 0; t < ticks; t++) {
-        renderer.tickWetSimulation(wetLayerId, 16, wcParams)
+      const wcWetLayerId = wetLayerId
+      const tickRenderer = renderer
+      const bakeRenderer = renderer
+
+      if (spec.animateDrying) {
+        // Spread the ticks across animation frames so the user sees
+        // diffusion / drying play out instead of a single instant
+        // bake. Each frame advances ~3 ticks; that's ~50ms of sim
+        // time per frame, fast enough for responsiveness, slow
+        // enough to be visible.
+        let ticked = 0
+        const TICKS_PER_FRAME = 3
+        const stepFrame = (): void => {
+          if (disposed) return
+          const remaining = ticks - ticked
+          const stepCount = Math.min(TICKS_PER_FRAME, remaining)
+          for (let t = 0; t < stepCount; t++) {
+            tickRenderer.tickWetSimulation!(wcWetLayerId, 16, wcParams)
+          }
+          ticked += stepCount
+          engine.requestRender()
+          status.textContent = `Drew ${diag.ok} strip${diag.ok === 1 ? '' : 's'}; drying ${ticked}/${ticks} ticks${errorSuffix}`
+          if (ticked < ticks) {
+            dryAnim = requestAnimationFrame(stepFrame)
+          } else {
+            bakeRenderer.bakeDryWetLayer!(wcWetLayerId)
+            wetSim.notifyLayerBaked(wcWetLayerId)
+            engine.requestRender()
+            status.textContent = `Drew ${diag.ok} strip${diag.ok === 1 ? '' : 's'}; dried (${ticks} ticks)${errorSuffix}`
+            dryAnim = 0
+          }
+        }
+        dryAnim = requestAnimationFrame(stepFrame)
+        return
       }
-      renderer.bakeDryWetLayer(wetLayerId)
-      wetSim.notifyLayerBaked(wetLayerId)
+
+      // Synchronous: run all ticks then bake, the same path the
+      // brush-settings preview and visual-tests grid use.
+      for (let t = 0; t < ticks; t++) {
+        renderer.tickWetSimulation(wcWetLayerId, 16, wcParams)
+      }
+      renderer.bakeDryWetLayer(wcWetLayerId)
+      wetSim.notifyLayerBaked(wcWetLayerId)
     }
 
     engine.requestRender()
-
-    const errors = diag.failRegister + diag.failBegin + diag.failAppend + diag.failFinalize
     status.textContent = errors === 0
       ? `Drew ${diag.ok} strip${diag.ok === 1 ? '' : 's'}.`
-      : `Drew ${diag.ok}, ${errors} error${errors === 1 ? '' : 's'}: ${diag.errors.slice(0, 1).join(' · ')}`
+      : `Drew ${diag.ok}${errorSuffix}`
   }
 
   const scheduleRender = (): void => {
@@ -341,6 +395,7 @@ export const createTuningLab = (
     dispose: () => {
       disposed = true
       if (scheduledFrame) cancelAnimationFrame(scheduledFrame)
+      if (dryAnim) cancelAnimationFrame(dryAnim)
       try { engine.dispose() } catch { /* ignore */ }
     },
   }
@@ -411,4 +466,82 @@ const renderControl = (
 const formatNumber = (v: number, unit?: string): string => {
   const s = Math.abs(v) >= 10 ? v.toFixed(0) : v.toFixed(2)
   return unit ? `${s} ${unit}` : s
+}
+
+/**
+ * Stroke helper used by the lab. Accepts an arbitrary
+ * {@link PaintSource} and optional sampling space so strips can
+ * render gradient / rainbow / pattern PaintSources, not just solid
+ * color. Mirrors the begin → append-in-chunks → finalize loop in
+ * `apps/demo/src/eval/render-harness.ts`'s `drawStrokeInCell`, but
+ * threads `paint` and `paintSamplingSpace` through `beginStroke`.
+ */
+const drawLabStripStroke = (args: {
+  readonly engine: ReturnType<typeof createDrawingEngine>
+  readonly layerId: LayerId
+  readonly brush: BrushDefinition
+  readonly brushIdOverride: string
+  readonly cell: Cell
+  readonly paint: PaintSource
+  readonly samplingSpace?: PaintSourceStrokeSamplingSpace
+  readonly strokeShape: StrokePattern
+  readonly diag: DiagCounters
+  readonly tileTag: string
+}): void => {
+  const {
+    engine, layerId, brush, brushIdOverride, cell, paint, samplingSpace,
+    strokeShape, diag, tileTag,
+  } = args
+  const record = (label: string, msg: string): void => {
+    if (diag.errors.length < 10) diag.errors.push(`${tileTag}:${label}:${msg}`)
+  }
+  const def: BrushDefinition = { ...brush, id: brushIdOverride }
+  const reg = engine.registerBrush(def)
+  if (!reg.ok) {
+    diag.failRegister++
+    record('reg', reg.error.message)
+    return
+  }
+  const samples = sampleStroke(cell, strokeShape)
+  if (samples.length < 2) return
+  const begin = engine.beginStroke(
+    {
+      brushId: def.id,
+      paint,
+      ...(samplingSpace ? { paintSamplingSpace: samplingSpace } : {}),
+      toolMode: 'draw',
+      layerId,
+    },
+    { kind: 'begin', sample: samples[0]! },
+  )
+  if (!begin.ok) {
+    diag.failBegin++
+    record('begin', begin.error.message)
+    return
+  }
+  const sid = begin.value.strokeId
+  const chunkSize = 6
+  let appendFailed = false
+  for (let i = 1; i < samples.length - 1; i += chunkSize) {
+    const end = Math.min(i + chunkSize, samples.length - 1)
+    const r = engine.appendInput(sid, { kind: 'move', samples: samples.slice(i, end) })
+    if (!r.ok) {
+      diag.failAppend++
+      record('append', r.error.message)
+      appendFailed = true
+      break
+    }
+  }
+  if (appendFailed) {
+    engine.cancelStroke(sid)
+    return
+  }
+  const last = samples[samples.length - 1]!
+  const fin = engine.finalizeStroke(sid, { kind: 'end', sample: last })
+  if (!fin.ok) {
+    diag.failFinalize++
+    record('finalize', fin.error.message)
+    return
+  }
+  diag.ok++
 }

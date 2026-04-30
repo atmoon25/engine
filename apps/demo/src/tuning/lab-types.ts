@@ -11,7 +11,9 @@
  * sits next to the rest of its config in the registry.
  */
 
-import type { BrushDefinition } from '@drawtopia/engine-core'
+import type {
+  BrushDefinition, PaintSource, PaintSourceStrokeSamplingSpace,
+} from '@drawtopia/engine-core'
 
 export type LabStrokePattern =
   | 'straight'
@@ -77,10 +79,39 @@ export type LabStrip = {
    */
   readonly initialMutate?: (def: BrushDefinition) => BrushDefinition
   /**
+   * Optional PaintSource for this strip. Lets a strip render with a
+   * gradient / rainbow / pattern instead of the default solid
+   * color. The strip-relative coordinates are computed by the lab
+   * (strips don't see absolute document coords) so PaintSources can
+   * reference `0..1` U/V which the lab maps onto the strip's band.
+   */
+  readonly paintSource?: LabPaintSourceFactory
+  /**
+   * `paintSamplingSpace` for the strip's stroke. Defaults to
+   * `'document'` to match engine semantics. Useful for the
+   * sampling-space step.
+   */
+  readonly samplingSpace?: PaintSourceStrokeSamplingSpace
+  /**
    * Per-strip controls. The order is preserved in the UI.
    */
   readonly controls: readonly LabControl[]
 }
+
+/**
+ * Strip-local rect the PaintSource factory receives. The lab calls
+ * the factory once per stroke, passing the strip's pixel band so
+ * gradients / patterns can be authored in document coordinates
+ * pinned to the strip.
+ */
+export type LabStripRect = {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+export type LabPaintSourceFactory = (rect: LabStripRect) => PaintSource
 
 export type TuningLabSpec = {
   readonly basePresetId: string
@@ -98,4 +129,13 @@ export type TuningLabSpec = {
    * particular lab. Keep it short.
    */
   readonly headline?: string
+  /**
+   * When true and the lab targets the watercolor layer, replay
+   * advances the wet-sim a few ticks per animation frame so the
+   * user can watch diffusion / drying play out instead of seeing
+   * the final baked result snap into place. Defaults to false
+   * (synchronous bake).
+   */
+  readonly animateDrying?: boolean
 }
+

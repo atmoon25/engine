@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { allDemoPresets } from '../brushes/families.js'
 import { TUNING_LABS } from './tuning-labs.js'
-import { getTuningStep } from './tuning-steps.js'
+import { getTuningStep, TUNING_STEPS } from './tuning-steps.js'
 
 const PRESET_IDS = new Set(allDemoPresets.map(p => p.id))
 
@@ -40,5 +40,14 @@ describe('tuning labs', () => {
       expect(preset, `${stepId} preset`).toBeDefined()
       expect(preset!.material?.family, `${stepId} family`).toBe('watercolor')
     }
+  })
+
+  it('every individual / interaction / combined step has a lab', () => {
+    const stepsWithoutLabs: string[] = []
+    for (const step of TUNING_STEPS) {
+      if (step.phase === 'export') continue
+      if (!TUNING_LABS[step.id]) stepsWithoutLabs.push(step.id)
+    }
+    expect(stepsWithoutLabs, `steps missing labs: ${stepsWithoutLabs.join(', ')}`).toEqual([])
   })
 })
