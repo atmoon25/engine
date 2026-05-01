@@ -17,7 +17,7 @@ import {
   addLayerOp, closeDocumentOp, createDocumentOp, getSnapshot, importRichOp,
   moveLayerOp, removeLayerOp,
   reorderLayerOp, setActiveLayerOp, setLayerBlendModeOp, setLayerLockedOp, setLayerNameOp,
-  setLayerOpacityOp, setLayerVisibleOp,
+  setLayerMaterialParamsOp, setLayerOpacityOp, setLayerVisibleOp,
 } from './operations/document-ops.js'
 import {
   appendInputOp, beginStrokeOp, cancelStrokeOp, finalizeStrokeOp, flushStrokeOp,
@@ -367,6 +367,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     setLayerOpacity: (id, v) => setLayerOpacityOp(docCtx, id, v),
     setLayerBlendMode: (id, v) => setLayerBlendModeOp(docCtx, id, v),
     setLayerName: (id, v) => setLayerNameOp(docCtx, id, v),
+    setLayerMaterialParams: (id, v) => setLayerMaterialParamsOp(docCtx, id, v),
     setActiveLayer: id => setActiveLayerOp(docCtx, id),
 
     registerBrush: def => {

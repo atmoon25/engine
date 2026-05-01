@@ -58,6 +58,17 @@ export const applyStructuralDelta = (
       store.setLayerProp(data.layerId, 'name', data.next)
       return ok(undefined)
     }
+    case 'set_material_params': {
+      if (!data.next || typeof data.next !== 'object') {
+        return err('invalid_argument', 'material params must be an object')
+      }
+      const r = store.setLayerMaterialParams(
+        data.layerId,
+        data.next as Readonly<Record<string, unknown>>,
+      )
+      if (!r) return err('missing_target', `material layer ${data.layerId} not found`)
+      return ok(undefined)
+    }
   }
 }
 

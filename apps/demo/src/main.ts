@@ -16,7 +16,7 @@ import { wireMaskDemo } from './ui/mask-demo.js'
 import { wirePaintSourceStrokePanel } from './ui/paint-source-stroke-panel.js'
 import { wireKeyboard } from './ui/keyboard.js'
 import { wireValidationOverlay } from './ui/validation-overlay.js'
-import { wireBrushSettingsPanel } from './ui/brush-settings-panel.js'
+import { DEFAULT_WATERCOLOR_LAYER_PARAMS, wireBrushSettingsPanel } from './ui/brush-settings-panel.js'
 import { wireFxOverlay } from './ui/fx-overlay.js'
 import { wireDiagnosticsOverlay } from './ui/diagnostics-overlay.js'
 import { wireColorPalette } from './ui/color-palette.js'
@@ -99,7 +99,7 @@ const layerRes = engine.addLayer({
   kind: 'material_raster',
   name: 'Layer 1',
   materialFamily: 'watercolor',
-  materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
+  materialParams: { ...DEFAULT_WATERCOLOR_LAYER_PARAMS },
 })
 if (!layerRes.ok) throw new Error(layerRes.error.message)
 engine.setActiveLayer(layerRes.value.layerId)
@@ -286,6 +286,7 @@ palette.onChange(refreshCursorColor)
 
 // Brush settings panel — opens for the active *draw* brush.
 const settingsPanel = wireBrushSettingsPanel({
+  engine,
   workbench,
   onApplied: () => {
     toolbar.refreshActiveBrush()

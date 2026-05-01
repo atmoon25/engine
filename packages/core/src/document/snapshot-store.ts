@@ -150,6 +150,20 @@ export class SnapshotStore {
     return { previous, next: value }
   }
 
+  setLayerMaterialParams(
+    id: LayerId,
+    params: Readonly<Record<string, unknown>>,
+  ): { previous: unknown; next: unknown } | null {
+    const layer = this.snapshot.layers.find(l => l.id === id)
+    if (!layer || layer.kind !== 'material_raster') return null
+    const previous = layer.materialParams ? { ...layer.materialParams } : undefined
+    const next = { ...params }
+    const updated = { ...layer, materialParams: next } as Layer
+    const layers = this.snapshot.layers.map(l => (l.id === id ? updated : l))
+    this.replace({ ...this.snapshot, layers })
+    return { previous, next }
+  }
+
   setActiveLayer(id: LayerId | null): boolean {
     if (id !== null && !this.snapshot.layerOrder.includes(id)) return false
     this.replace({ ...this.snapshot, activeLayerId: id })

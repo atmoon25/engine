@@ -62,4 +62,31 @@ describe('SnapshotStore', () => {
     expect(after.layers[0]?.opacity).toBe(0.5)
     expect(before.layers[0]?.opacity).toBe(1)
   })
+
+  it('setLayerMaterialParams updates only material raster layers', () => {
+    const store = new SnapshotStore(baseDef())
+    const paint = createLayer({ kind: 'paint_raster', name: 'paint' })
+    const wet = createLayer({
+      kind: 'material_raster',
+      name: 'wet',
+      materialFamily: 'watercolor',
+      materialParams: { paperId: 'cold-press-140', paperGrainStrength: 0.5 },
+    })
+    store.addLayer(paint)
+    store.addLayer(wet)
+
+    expect(store.setLayerMaterialParams(paint.id, { paperId: 'rough-300' })).toBeNull()
+    const result = store.setLayerMaterialParams(wet.id, {
+      paperId: 'rough-300',
+      paperGrainStrength: 0.85,
+    })
+
+    expect(result?.previous).toEqual({ paperId: 'cold-press-140', paperGrainStrength: 0.5 })
+    expect(result?.next).toEqual({ paperId: 'rough-300', paperGrainStrength: 0.85 })
+    const layer = store.getSnapshot().layers.find(l => l.id === wet.id)
+    expect(layer?.kind).toBe('material_raster')
+    if (layer?.kind === 'material_raster') {
+      expect(layer.materialParams).toEqual({ paperId: 'rough-300', paperGrainStrength: 0.85 })
+    }
+  })
 })

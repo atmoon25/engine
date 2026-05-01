@@ -65,8 +65,8 @@ export const createMaterialsModule = (
         pendingDelta: null,
       }
       layerStates.set(layer.id, s)
-    } else if (s.family !== layer.materialFamily) {
-      // Family changed (e.g., via deserialize) — rebuild params bag.
+    } else {
+      // Family or params changed (e.g., via deserialize or layer settings).
       s.params = { ...(layer.materialParams ?? {}) }
     }
     return s

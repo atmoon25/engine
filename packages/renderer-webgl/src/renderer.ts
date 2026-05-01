@@ -48,6 +48,22 @@ export type CreateWebGLRendererOptions = {
 
 const PIXEL_TILE = 128
 
+export const WET_PARAM_SWITCH_KEYS: readonly (keyof ResolvedWatercolorParams)[] = [
+  'paperId', 'paperScale', 'paperGrainStrength', 'paperTooth', 'granulation',
+  'pigmentDensity', 'bleed', 'capillaryRadius', 'backrunStrength',
+  'surfaceTension', 'cellMode', 'cellThreshold', 'cellSoftness', 'cellScale',
+  'cellDepth', 'edgeDarkening', 'rimIntensity', 'rimWidth', 'dryingRate',
+  'dilution',
+]
+
+export const wetParamsNeedFreshSurface = (
+  previous: ResolvedWatercolorParams | null,
+  next: ResolvedWatercolorParams,
+): boolean => {
+  if (!previous) return false
+  return WET_PARAM_SWITCH_KEYS.some(k => previous[k] !== next[k])
+}
+
 /**
  * Convert a doc-space tile (y-down) into the FBO-space rectangle (y-up) that
  * intersects the layer texture. Returns the in-bounds rectangle plus the
@@ -209,6 +225,44 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
   // a wet layer is visible, but the engine only hands params in during
   // depositWetSplat/beginWetLayer. Stashing them here avoids a round-trip.
   const wetLayerParams = new Map<LayerId, ResolvedWatercolorParams>()
+  const bakeWetLayerIfParamSwitch = (
+    layerId: LayerId,
+    nextParams: ResolvedWatercolorParams,
+  ): void => {
+    if (!gl || !wetSim || !kmComposite || !layers) return
+    const previous = wetLayerParams.get(layerId) ?? null
+    if (!wetParamsNeedFreshSurface(previous, nextParams)) return
+    const wetEntry = wetSim.get(layerId)
+    const layerEntry = layers.get(layerId)
+    if (!wetEntry || !layerEntry || !previous) return
+    const paperTex = previous.paperId && paperTextures
+      ? paperTextures.get(previous.paperId)
+      : null
+    const paperRgba = { r: 1, g: 1, b: 1, a: 0 }
+    wetEntry.displayFbo.bind()
+    gl.viewport(0, 0, wetEntry.size.width, wetEntry.size.height)
+    kmComposite.draw({
+      pigmentA: wetEntry.pigmentA,
+      substrate: layerEntry.texture,
+      bakeOverSubstrate: true,
+      paperRgba,
+      paperTexture: paperTex,
+      documentSize: wetEntry.size,
+      paperScale: previous.paperScale,
+      paperGrainStrength: previous.paperGrainStrength,
+      pigmentDensity: previous.pigmentDensity,
+    })
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, wetEntry.displayFbo.handle)
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, layerEntry.framebuffer.handle)
+    gl.blitFramebuffer(
+      0, 0, wetEntry.size.width, wetEntry.size.height,
+      0, 0, layerEntry.texture.width, layerEntry.texture.height,
+      gl.COLOR_BUFFER_BIT, gl.NEAREST,
+    )
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
+    wetSim.clearEntry(layerId)
+  }
 
   const rememberLayer = (layer: Layer): void => {
     const idx = trackedLayers.findIndex(l => l.id === layer.id)
@@ -597,6 +651,7 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
     beginWetLayer(layerId: LayerId, params: ResolvedWatercolorParams) {
       if (!gl || !wetSim || !snapshot) return
       if (!wetSim.isSupported()) return
+      bakeWetLayerIfParamSwitch(layerId, params)
       wetSim.ensure(layerId, snapshot.size)
       wetLayerParams.set(layerId, params)
     },
@@ -608,6 +663,7 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
     depositWetSplat(layerId: LayerId, splats: readonly WetSplatCommand[], params: ResolvedWatercolorParams) {
       if (splats.length === 0) return
       if (!gl || !wetSim || !wetDeposit || !snapshot) return
+      bakeWetLayerIfParamSwitch(layerId, params)
       const entry = wetSim.ensure(layerId, snapshot.size)
       if (!entry) return
       wetLayerParams.set(layerId, params)

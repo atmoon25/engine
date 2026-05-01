@@ -36,6 +36,7 @@ export type StructuralDelta =
   | { readonly op: 'set_opacity'; readonly layerId: LayerId; readonly previous: number; readonly next: number }
   | { readonly op: 'set_blend'; readonly layerId: LayerId; readonly previous: string; readonly next: string }
   | { readonly op: 'set_name'; readonly layerId: LayerId; readonly previous: string; readonly next: string }
+  | { readonly op: 'set_material_params'; readonly layerId: LayerId; readonly previous: unknown; readonly next: unknown }
 
 export type HistoryPayload =
   | { readonly kind: 'paint_raster_tile_delta'; readonly data: PaintRasterTileDelta }

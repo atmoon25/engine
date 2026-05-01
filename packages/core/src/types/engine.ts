@@ -153,6 +153,7 @@ export interface DrawingEngine {
   setLayerOpacity(id: LayerId, opacity: number): EngineResult<void>
   setLayerBlendMode(id: LayerId, blendMode: Layer['blendMode']): EngineResult<void>
   setLayerName(id: LayerId, name: string): EngineResult<void>
+  setLayerMaterialParams(id: LayerId, params: Readonly<Record<string, unknown>>): EngineResult<void>
   setActiveLayer(id: LayerId): EngineResult<void>
 
   registerBrush(def: BrushDefinition): EngineResult<void>

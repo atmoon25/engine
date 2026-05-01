@@ -37,7 +37,7 @@ const WATERCOLOR_BRUSH: BrushDefinition = {
   stamp: { size: 6, opacity: 1 },
   path: { spacing: { base: 0.4, minDistance: 0 }, smoothing: { mode: 'none' } },
   shape: { kind: 'circle' },
-  material: { family: 'watercolor', params: { pigmentKS: 'custom-rgb', paperGrainStrength: 0.5 } },
+  material: { family: 'watercolor', params: { pigmentKS: 'custom-rgb' } },
 }
 
 const ROUGH_PAPER_RGBA = (() => {
@@ -89,7 +89,6 @@ const setup = (opts: SetupOpts = {}) => {
       family: 'watercolor',
       params: {
         pigmentKS: 'custom-rgb',
-        paperGrainStrength: opts.paperGrainStrength ?? 0.5,
       },
     },
   }
@@ -97,7 +96,10 @@ const setup = (opts: SetupOpts = {}) => {
 
   const lr = engine.addLayer({
     kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
-    materialParams: { paperId, paperScale: 1.5, absorbency: 0.6 },
+    materialParams: {
+      paperId, paperScale: 1.5, absorbency: 0.6,
+      paperGrainStrength: opts.paperGrainStrength ?? 0.5,
+    },
   })
   if (!lr.ok) throw new Error('addLayer failed')
   return { engine, renderer, wetSim, layerId: lr.value.layerId, brush, paperId }
@@ -282,15 +284,16 @@ describe('watercolor — Phase 3 capability gate', () => {
         family: 'watercolor',
         params: {
           pigmentKS: 'custom-rgb',
-          paperGrainStrength: 0,
-          paperTooth: 0.7,
         },
       },
     }
     engine.registerBrush(brush)
     const lr = engine.addLayer({
       kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
-      materialParams: { paperId: 'rough-300-test', paperScale: 1.5, absorbency: 0.6 },
+      materialParams: {
+        paperId: 'rough-300-test', paperScale: 1.5, absorbency: 0.6,
+        paperGrainStrength: 0, paperTooth: 0.7,
+      },
     })
     if (!lr.ok) throw new Error('addLayer failed')
     const begin = engine.beginStroke({
@@ -324,15 +327,16 @@ describe('watercolor — Phase 3 capability gate', () => {
         family: 'watercolor',
         params: {
           pigmentKS: 'custom-rgb',
-          paperGrainStrength: 0,
-          granulation: 0.6,
         },
       },
     }
     engine.registerBrush(brush)
     const lr = engine.addLayer({
       kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
-      materialParams: { paperId: 'rough-300-test', paperScale: 1, absorbency: 0.6 },
+      materialParams: {
+        paperId: 'rough-300-test', paperScale: 1, absorbency: 0.6,
+        paperGrainStrength: 0, granulation: 0.6,
+      },
     })
     if (!lr.ok) throw new Error('addLayer failed')
     const begin = engine.beginStroke({
@@ -366,16 +370,16 @@ describe('watercolor — Phase 3 capability gate', () => {
         family: 'watercolor',
         params: {
           pigmentKS: 'custom-rgb',
-          paperGrainStrength: 0,
-          paperTooth: 0,
-          granulation: 0,
         },
       },
     }
     engine.registerBrush(brush)
     const lr = engine.addLayer({
       kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
-      materialParams: { paperId: 'rough-300-test', paperScale: 1, absorbency: 0.6 },
+      materialParams: {
+        paperId: 'rough-300-test', paperScale: 1, absorbency: 0.6,
+        paperGrainStrength: 0, paperTooth: 0, granulation: 0,
+      },
     })
     if (!lr.ok) throw new Error('addLayer failed')
     const begin = engine.beginStroke({
@@ -426,7 +430,10 @@ describe('watercolor — Phase 3 document-fixed sampling', () => {
     engine.registerPaperTexture('rough-300-test', ROUGH_PAPER_RGBA)
     const lr = engine.addLayer({
       kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
-      materialParams: { paperId: 'rough-300-test', paperScale: 1.5, absorbency: 0.6 },
+      materialParams: {
+        paperId: 'rough-300-test', paperScale: 1.5, absorbency: 0.6,
+        paperGrainStrength: 0.5,
+      },
     })
     if (!lr.ok) throw new Error('addLayer failed')
     const layerId = lr.value.layerId
@@ -439,7 +446,7 @@ describe('watercolor — Phase 3 document-fixed sampling', () => {
       path: { spacing: { base: 0.5, minDistance: 0 }, smoothing: { mode: 'none' } },
       shape: { kind: 'circle' },
       texture: { kind: 'grain', mapping: 'per-stamp', scale: 1 },
-      material: { family: 'watercolor', params: { pigmentKS: 'custom-rgb', paperGrainStrength: 0.5 } },
+      material: { family: 'watercolor', params: { pigmentKS: 'custom-rgb' } },
     }
     const brushDocument: BrushDefinition = {
       ...brushPerStamp,
@@ -514,12 +521,15 @@ describe('watercolor — Phase 3 composition with existing flows', () => {
       path: { spacing: { base: 0.4, minDistance: 0 }, smoothing: { mode: 'none' } },
       shape: { kind: 'circle' },
       texture: { kind: 'grain', mapping: 'per-stamp', scale: 1 },
-      material: { family: 'watercolor', params: { pigmentKS: 'custom-rgb', paperGrainStrength: 0.6 } },
+      material: { family: 'watercolor', params: { pigmentKS: 'custom-rgb' } },
     }
     engine.registerBrush(brushTex)
     const lr = engine.addLayer({
       kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
-      materialParams: { paperId: 'rough-300-test', paperScale: 1.0, absorbency: 0.5 },
+      materialParams: {
+        paperId: 'rough-300-test', paperScale: 1.0, absorbency: 0.5,
+        paperGrainStrength: 0.6,
+      },
     })
     if (!lr.ok) throw new Error('addLayer failed')
     const begin = engine.beginStroke({

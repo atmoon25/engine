@@ -12,7 +12,9 @@ import {
   type BrushTextureKind,
   type BrushTextureMapping,
   type BrushTextureSource,
+  type DrawingEngine,
   type LayerId,
+  type MaterialRasterLayer,
   type NormalizedInputSample,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
@@ -73,6 +75,25 @@ const TEXTURE_MAPPINGS: readonly { value: BrushTextureMapping; label: string }[]
   { value: 'per-stamp', label: 'Per-stamp' },
 ]
 
+export const DEFAULT_WATERCOLOR_LAYER_PARAMS: Readonly<Record<string, number | string>> = {
+  paperId: 'cold-press-140',
+  paperScale: 1.0,
+  absorbency: 0.5,
+  initialWetness: 0,
+  paperGrainStrength: 0.5,
+  paperTooth: 0,
+  granulation: 0,
+  pigmentDensity: 1.0,
+}
+
+const PAPER_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: 'cold-press-140', label: 'Cold press 140' },
+  { value: 'hot-press-140', label: 'Hot press 140' },
+  { value: 'rough-300', label: 'Rough 300' },
+  { value: 'synthetic-smooth', label: 'Synthetic smooth' },
+  { value: 'none', label: 'None / flat' },
+]
+
 // Valid engine BlendMode values (packages/core/src/types/layer.ts). The
 // previous list used the Canvas2D-style name 'source-over', which isn't in
 // the engine union — the dropdown would default to a string the renderer's
@@ -96,6 +117,7 @@ export type BrushSettingsPanel = {
 }
 
 export const wireBrushSettingsPanel = (deps: {
+  engine: DrawingEngine
   workbench: BrushWorkbench
   onApplied: () => void
   /**
@@ -111,7 +133,7 @@ export const wireBrushSettingsPanel = (deps: {
     source: BrushTextureSource
   }) => void
 }): BrushSettingsPanel => {
-  const { workbench, onApplied, onAssetUpload } = deps
+  const { engine, workbench, onApplied, onAssetUpload } = deps
   const backdrop = byId('brush-panel-backdrop')
   const panel = byId('brush-panel')
   const closeBtn = byId<HTMLButtonElement>('brush-panel-close')
@@ -174,7 +196,7 @@ export const wireBrushSettingsPanel = (deps: {
       kind: 'material_raster',
       name: 'preview-wet',
       materialFamily: 'watercolor',
-      materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
+      materialParams: { ...DEFAULT_WATERCOLOR_LAYER_PARAMS },
     })
     if (!wetLayer.ok) throw new Error(wetLayer.error.message)
     previewWetLayerId = wetLayer.value.layerId
@@ -227,7 +249,7 @@ export const wireBrushSettingsPanel = (deps: {
       kind: 'material_raster',
       name: 'preview-wet',
       materialFamily: 'watercolor',
-      materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
+      materialParams: { ...DEFAULT_WATERCOLOR_LAYER_PARAMS },
     })
     if (wet.ok) previewWetLayerId = wet.value.layerId
     previewEngine.commitTransaction(tx.value.transactionId)
@@ -277,11 +299,12 @@ export const wireBrushSettingsPanel = (deps: {
       // hand-picked a subset and silently defaulted everything else, so
       // per-tick params outside that list (edgeDarkening, backrunStrength,
       // paperScale, ...) were invisible from the preview. Layer-exclusive
-      // fields (paperId, paperScale, absorbency, initialWetness) stay at
-      // WATERCOLOR_DEFAULTS so they match what the preview layer's
-      // materialParams seed during deposit — brush-specified paperId is
-      // resolved away by the engine, and ticks must track deposit.
-      const params = resolveWatercolorParams(workingDef.material?.params, undefined)
+      // fields stay at the preview layer defaults so they match what
+      // the preview layer's materialParams seed during deposit.
+      const params = resolveWatercolorParams(
+        workingDef.material?.params,
+        DEFAULT_WATERCOLOR_LAYER_PARAMS,
+      )
       // 20 ticks is enough to show backrun / diffusion character without
       // pushing the per-edit latency past ~100 ms on typical hardware.
       for (let t = 0; t < 20; t++) {
@@ -962,6 +985,45 @@ export const wireBrushSettingsPanel = (deps: {
     }
   }
 
+  const activeWatercolorLayer = (): MaterialRasterLayer | null => {
+    const snap = engine.getSnapshot()
+    if (!snap?.activeLayerId) return null
+    const layer = snap.layers.find(l => l.id === snap.activeLayerId)
+    return layer?.kind === 'material_raster' && layer.materialFamily === 'watercolor'
+      ? layer as MaterialRasterLayer
+      : null
+  }
+
+  const currentLayerParams = (): Record<string, unknown> => ({
+    ...DEFAULT_WATERCOLOR_LAYER_PARAMS,
+    ...(activeWatercolorLayer()?.materialParams ?? {}),
+  })
+
+  const layerParam = (key: string, fallback: number): number => {
+    const v = currentLayerParams()[key]
+    return typeof v === 'number' && Number.isFinite(v) ? v : fallback
+  }
+
+  const layerString = (key: string, fallback: string): string => {
+    const v = currentLayerParams()[key]
+    return typeof v === 'string' && v.length > 0 ? v : fallback
+  }
+
+  const setLayerParam = (key: string, value: number | string): void => {
+    const layer = activeWatercolorLayer()
+    if (!layer) return
+    const next = {
+      ...DEFAULT_WATERCOLOR_LAYER_PARAMS,
+      ...(layer.materialParams ?? {}),
+      [key]: value,
+    }
+    const r = engine.setLayerMaterialParams(layer.id, next)
+    if (!r.ok) {
+      console.warn(`[brush-settings] setLayerMaterialParams(${key}) failed: ${r.error.message}`)
+    }
+    schedulePreview()
+  }
+
   const subHeader = (label: string): HTMLElement => {
     const h = document.createElement('h4')
     h.className = 'subgroup-heading'
@@ -974,6 +1036,64 @@ export const wireBrushSettingsPanel = (deps: {
 
     // Order mirrors how a painter thinks about a stroke: load the brush
     // (water + pigment), let it hit the paper, watch it move, watch it dry.
+
+    const layer = activeWatercolorLayer()
+    g.appendChild(subHeader('Canvas paper (active layer)'))
+    if (!layer) {
+      const note = document.createElement('p')
+      note.className = 'subgroup-note'
+      note.textContent = 'Select a watercolor layer to edit paper and sheet-wide pigment settings.'
+      g.appendChild(note)
+    } else {
+      g.appendChild(selectRow(
+        'Paper type', layerString('paperId', 'cold-press-140'),
+        PAPER_OPTIONS,
+        v => setLayerParam('paperId', v),
+        'Surface texture for the active watercolor layer. Existing dry paint keeps its baked appearance; new wet paint uses this paper.',
+      ))
+      g.appendChild(sliderRow(
+        'Paper scale', layerParam('paperScale', 1.0), 0.1, 4, 0.1,
+        v => setLayerParam('paperScale', v),
+        v => `${v.toFixed(1)}x`,
+        'How large the paper grain is in document space. Low = tight texture; high = broad tooth.',
+      ))
+      g.appendChild(sliderRow(
+        'Absorbency', layerParam('absorbency', 0.5), 0, 1, 0.01,
+        v => setLayerParam('absorbency', v),
+        v => v.toFixed(2),
+        'How thirsty the sheet is. Low leaves standing water; high pulls water into the paper sooner.',
+      ))
+      g.appendChild(sliderRow(
+        'Initial wetness', layerParam('initialWetness', 0), 0, 1, 0.01,
+        v => setLayerParam('initialWetness', v),
+        v => v.toFixed(2),
+        'Starting dampness for newly touched areas on this layer.',
+      ))
+      g.appendChild(sliderRow(
+        'Paper grain', layerParam('paperGrainStrength', 0.5), 0, 1, 0.01,
+        v => setLayerParam('paperGrainStrength', v),
+        v => v.toFixed(2),
+        'How much the paper peaks and valleys modulate pigment coverage for this layer.',
+      ))
+      g.appendChild(sliderRow(
+        'Paper bite', layerParam('paperTooth', 0), 0, 1, 0.01,
+        v => setLayerParam('paperTooth', v),
+        v => v.toFixed(2),
+        'How strongly the paper channels wet flow on this layer.',
+      ))
+      g.appendChild(sliderRow(
+        'Granulation', layerParam('granulation', 0), 0, 1, 0.01,
+        v => setLayerParam('granulation', v),
+        v => v.toFixed(2),
+        'How much pigment settles into paper troughs as wet paint dries on this layer.',
+      ))
+      g.appendChild(sliderRow(
+        'Pigment density', layerParam('pigmentDensity', 1.0), 0.2, 3, 0.05,
+        v => setLayerParam('pigmentDensity', v),
+        v => v.toFixed(2),
+        'Optical density for pigment compositing on this layer.',
+      ))
+    }
 
     // ---- Water on the brush ---------------------------------------------
     g.appendChild(subHeader('Water on the brush'))
@@ -1021,12 +1141,6 @@ export const wireBrushSettingsPanel = (deps: {
       'The main "amount of paint" knob — how much color each stamp carries. Low is a tint; high is a dense saturated stroke.',
     ))
     g.appendChild(sliderRow(
-      'Pigment density', matParam('pigmentDensity', 1.0), 0.2, 3, 0.05,
-      v => mutate(setMatParam('pigmentDensity', v)),
-      v => v.toFixed(2),
-      'How opaque the pigment is once it lands. Low glazes translucently over underpainting; high is chalky and punchy.',
-    ))
-    g.appendChild(sliderRow(
       'Deposit rate', matParam('depositRate', 0.6), 0, 1, 0.01,
       v => mutate(setMatParam('depositRate', v)),
       v => v.toFixed(2),
@@ -1043,27 +1157,6 @@ export const wireBrushSettingsPanel = (deps: {
       v => mutate(setMatParam('pigmentStaining', v)),
       v => v.toFixed(2),
       'How well dry pigment resists being lifted by a wet brush. 0 is cobalt-like (lifts easily); 1 is phthalo-like (permanent stain).',
-    ))
-
-    // ---- Paper -----------------------------------------------------------
-    g.appendChild(subHeader('Paper'))
-    g.appendChild(sliderRow(
-      'Paper grain', matParam('paperGrainStrength', 0.5), 0, 1, 0.01,
-      v => mutate(setMatParam('paperGrainStrength', v)),
-      v => v.toFixed(2),
-      'How much the paper\'s peaks and valleys show through the stroke. 0 looks like smooth hot-press; 1 is full rough-paper tooth.',
-    ))
-    g.appendChild(sliderRow(
-      'Paper bite', matParam('paperTooth', 0), 0, 1, 0.01,
-      v => mutate(setMatParam('paperTooth', v)),
-      v => v.toFixed(2),
-      'How much the paper\'s peaks resist the stroke and its valleys channel it. 0 ignores the grain when spreading; high lets the grain steer the wet front into irregular, paper-driven shapes.',
-    ))
-    g.appendChild(sliderRow(
-      'Granulation', matParam('granulation', 0), 0, 1, 0.01,
-      v => mutate(setMatParam('granulation', v)),
-      v => v.toFixed(2),
-      'Heavy pigment settling into paper troughs as the stroke dries. 0 leaves the interior smooth; high adds the speckled, sedimenting look of granulating pigments. Layers on top of the pigment preset\'s own granulation character.',
     ))
 
     // ---- How it spreads --------------------------------------------------
@@ -1159,7 +1252,7 @@ export const wireBrushSettingsPanel = (deps: {
 
     const note = document.createElement('p')
     note.className = 'subgroup-note'
-    note.textContent = 'Paper type, paper scale, absorbency, and initial wetness are sheet properties, not brush properties — edit those on the layer itself.'
+    note.textContent = 'Paper type, paper scale, absorbency, initial wetness, paper grain, paper bite, granulation, and pigment density are active-layer settings, not brush-preset settings.'
     g.appendChild(note)
 
     return g

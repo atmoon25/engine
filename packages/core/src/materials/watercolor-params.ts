@@ -96,9 +96,9 @@ const pickString = (bag: Readonly<Record<string, unknown>>, key: string): string
 
 /**
  * Merge family defaults, layer-scope params, and brush-scope params into a
- * single resolved bag. Brush wins over layer for every per-brush field;
- * layer-exclusive fields (paper identity/scale, absorbency, initialWetness)
- * are never overridden by the brush.
+ * single resolved bag. Brush wins over layer for per-stroke fields. Sheet /
+ * compositor fields are layer-exclusive so changing brushes cannot recolor,
+ * remask, or otherwise reinterpret existing watercolor pigment on the canvas.
  */
 export const resolveWatercolorParams = (
   brushParams: WatercolorParams | Readonly<Record<string, unknown>> | undefined,
@@ -108,11 +108,11 @@ export const resolveWatercolorParams = (
   const l: Readonly<Record<string, unknown>> = isRecord(layerParams) ? layerParams : {}
 
   const numKeys: ReadonlyArray<keyof ResolvedWatercolorParams> = [
-    'flow', 'wetness', 'pigmentLoad', 'pigmentDensity', 'dilution', 'bleed',
+    'flow', 'wetness', 'pigmentLoad', 'dilution', 'bleed',
     'edgeDarkening', 'dryingRate', 'backrunStrength', 'rewetting',
-    'pickup', 'depositRate', 'paperGrainStrength', 'pigmentStaining',
-    'capillaryRadius', 'rimIntensity', 'rimWidth', 'paperTooth',
-    'surfaceTension', 'granulation', 'cellThreshold', 'cellSoftness',
+    'pickup', 'depositRate', 'pigmentStaining',
+    'capillaryRadius', 'rimIntensity', 'rimWidth',
+    'surfaceTension', 'cellThreshold', 'cellSoftness',
     'cellScale', 'cellDepth',
   ]
 
@@ -127,6 +127,14 @@ export const resolveWatercolorParams = (
   if (paperScale !== undefined) out.paperScale = paperScale
   const initialWetness = pickNumber(l, 'initialWetness')
   if (initialWetness !== undefined) out.initialWetness = initialWetness
+  const paperGrainStrength = pickNumber(l, 'paperGrainStrength')
+  if (paperGrainStrength !== undefined) out.paperGrainStrength = paperGrainStrength
+  const paperTooth = pickNumber(l, 'paperTooth')
+  if (paperTooth !== undefined) out.paperTooth = paperTooth
+  const granulation = pickNumber(l, 'granulation')
+  if (granulation !== undefined) out.granulation = granulation
+  const pigmentDensity = pickNumber(l, 'pigmentDensity')
+  if (pigmentDensity !== undefined) out.pigmentDensity = pigmentDensity
 
   for (const k of numKeys) {
     const v = pickNumber(b, k) ?? pickNumber(l, k)

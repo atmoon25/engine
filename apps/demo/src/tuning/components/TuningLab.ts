@@ -163,6 +163,18 @@ const watercolorLayerParamsFromBrush = (
   if (typeof authored.initialWetness === 'number' && Number.isFinite(authored.initialWetness)) {
     params.initialWetness = authored.initialWetness
   }
+  if (typeof authored.paperGrainStrength === 'number' && Number.isFinite(authored.paperGrainStrength)) {
+    params.paperGrainStrength = authored.paperGrainStrength
+  }
+  if (typeof authored.paperTooth === 'number' && Number.isFinite(authored.paperTooth)) {
+    params.paperTooth = authored.paperTooth
+  }
+  if (typeof authored.granulation === 'number' && Number.isFinite(authored.granulation)) {
+    params.granulation = authored.granulation
+  }
+  if (typeof authored.pigmentDensity === 'number' && Number.isFinite(authored.pigmentDensity)) {
+    params.pigmentDensity = authored.pigmentDensity
+  }
   return params
 }
 

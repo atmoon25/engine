@@ -68,6 +68,37 @@ const scaleTickCount = (count: number | undefined, fast: boolean): number => {
   return Math.max(2, Math.round(count / 4))
 }
 
+const watercolorLayerParamsFromBrush = (
+  def: import('@drawtopia/engine-core').BrushDefinition,
+): Readonly<Record<string, unknown>> => {
+  const authored = (def.material?.params ?? {}) as Readonly<Record<string, unknown>>
+  const params: Record<string, unknown> = {
+    paperId: 'cold-press-140',
+    paperScale: 1.0,
+    absorbency: 0.5,
+    initialWetness: 0,
+    paperGrainStrength: 0.5,
+    paperTooth: 0,
+    granulation: 0,
+    pigmentDensity: 1.0,
+  }
+  for (const key of [
+    'paperId',
+    'paperScale',
+    'absorbency',
+    'initialWetness',
+    'paperGrainStrength',
+    'paperTooth',
+    'granulation',
+    'pigmentDensity',
+  ] as const) {
+    const value = authored[key]
+    if (typeof value === 'string' && value.length > 0) params[key] = value
+    if (typeof value === 'number' && Number.isFinite(value)) params[key] = value
+  }
+  return params
+}
+
 export const renderScenario = (args: RenderScenarioArgs): RenderScenarioResult => {
   const {
     engine, renderer, wetSimModule,
@@ -110,6 +141,13 @@ export const renderScenario = (args: RenderScenarioArgs): RenderScenarioResult =
       : (row.strokesPerTile ?? 1)
     const targetLayerId =
       tile.targetLayerKind === 'material_raster' ? wetLayerId : paintLayerId
+    if (tile.targetLayerKind === 'material_raster') {
+      const layerParams = watercolorLayerParamsFromBrush(variant)
+      const r = engine.setLayerMaterialParams(wetLayerId, layerParams)
+      if (!r.ok && diag.errors.length < 10) {
+        diag.errors.push(`${row.name}[${c}]:layerParams:${r.error.message}`)
+      }
+    }
 
     for (let s = 0; s < strokeCount; s++) {
       const sliceH = cell.h / strokeCount
@@ -154,16 +192,10 @@ export const renderScenario = (args: RenderScenarioArgs): RenderScenarioResult =
       // same default value on every tile and the output was byte-
       // identical across the whole row.
       //
-      // paperId / paperScale / absorbency / initialWetness are
-      // layer-exclusive in resolveWatercolorParams and so only land via
-      // the layer-scope arg. We pass `undefined` there on purpose — the
-      // eval's real render path uses the layer's own materialParams for
-      // these fields (the layer seeds cold-press-140), and the tick loop
-      // must use the same values the deposit did. Passing the brush bag
-      // as the layer arg would make ticks pick up brush-specified paperId
-      // while deposit still uses the layer's cold-press, producing
-      // incoherent capillary flow over a mismatched deposit.
-      const params = resolveWatercolorParams(variant.material?.params, undefined)
+      const params = resolveWatercolorParams(
+        variant.material?.params,
+        watercolorLayerParamsFromBrush(variant),
+      )
       const ticks = scaleTickCount(tile.tickCount, !!fast)
       for (let t = 0; t < ticks; t++) {
         renderer.tickWetSimulation(wetLayerId, 16, params)

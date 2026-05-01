@@ -282,11 +282,50 @@ export const withWatercolorParam = (key: string, value: number | string) => (d: 
   }
 }
 
+const watercolorLayerParamsFromBrush = (def: BrushDefinition): Readonly<Record<string, unknown>> => {
+  const authored = (def.material?.params ?? {}) as Readonly<Record<string, unknown>>
+  const params: Record<string, unknown> = {
+    paperId: 'cold-press-140',
+    paperScale: 1.0,
+    absorbency: 0.5,
+    initialWetness: 0,
+    paperGrainStrength: 0.5,
+    paperTooth: 0,
+    granulation: 0,
+    pigmentDensity: 1.0,
+  }
+  for (const key of [
+    'paperId',
+    'paperScale',
+    'absorbency',
+    'initialWetness',
+    'paperGrainStrength',
+    'paperTooth',
+    'granulation',
+    'pigmentDensity',
+  ] as const) {
+    const value = authored[key]
+    if (typeof value === 'string' && value.length > 0) params[key] = value
+    if (typeof value === 'number' && Number.isFinite(value)) params[key] = value
+  }
+  return params
+}
+
 // Stroke colors — sRGB. Chosen so yellow + blue K-M mix lands on a green
 // clearly distinct from alpha-blend mud (which trends gray/olive).
 const YELLOW: ColorRGBA = { r: 0.95, g: 0.82, b: 0.08, a: 1 }
 const BLUE: ColorRGBA = { r: 0.08, g: 0.22, b: 0.80, a: 1 }
 const RED: ColorRGBA = { r: 0.85, g: 0.10, b: 0.10, a: 1 }
+const DEFAULT_VISUAL_WATERCOLOR_LAYER_PARAMS: Readonly<Record<string, unknown>> = {
+  paperId: 'cold-press-140',
+  paperScale: 1.0,
+  absorbency: 0.5,
+  initialWetness: 0,
+  paperGrainStrength: 0.5,
+  paperTooth: 0,
+  granulation: 0,
+  pigmentDensity: 1.0,
+}
 
 export const ROWS: readonly Row[] = [
   // ----- Watercolor K-M (Phase 1 proof) -------------------------------------
@@ -1934,7 +1973,7 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
       kind: 'material_raster',
       name: 'wet-tiles',
       materialFamily: 'watercolor',
-      materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
+      materialParams: { ...DEFAULT_VISUAL_WATERCOLOR_LAYER_PARAMS },
     })
     if (!wetLayer.ok) throw new Error(wetLayer.error.message)
     wetLayerId = wetLayer.value.layerId
@@ -1968,7 +2007,7 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
       kind: 'material_raster',
       name: 'wet-tiles',
       materialFamily: 'watercolor',
-      materialParams: { paperId: 'cold-press-140', paperScale: 1.0, absorbency: 0.5 },
+      materialParams: { ...DEFAULT_VISUAL_WATERCOLOR_LAYER_PARAMS },
     })
     if (wetRe.ok) wetLayerId = wetRe.value.layerId
     engine.commitTransaction(tx.value.transactionId)
@@ -2101,6 +2140,13 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
           tile.targetLayerKind === 'material_raster' && wetLayerId
             ? wetLayerId
             : layerId!
+        if (tile.targetLayerKind === 'material_raster' && wetLayerId) {
+          const layerParams = watercolorLayerParamsFromBrush(variant)
+          const r = engine.setLayerMaterialParams(wetLayerId, layerParams)
+          if (!r.ok && diag.errors.length < 10) {
+            diag.errors.push(`visual:${row.name}[${c}]:layerParams:${r.error.message}`)
+          }
+        }
         for (let s = 0; s < strokeCount; s++) {
           const sliceH = cell.h / strokeCount
           const strokeCell =
@@ -2166,13 +2212,10 @@ export const wireVisualTestsPanel = (deps: WireDeps): VisualTestsPanel => {
           // cellMode, ...) fed the shader the same default value on
           // every tile and the output was byte-identical across the row.
           //
-          // Pass `undefined` as the layer arg so layer-exclusive fields
-          // (paperId, paperScale, absorbency, initialWetness) keep the
-          // same defaults the real render path's deposit step used. The
-          // tick loop must stay consistent with deposit, and the engine
-          // resolves paperId from the layer's own materialParams — not
-          // from brush params.
-          const params = resolveWatercolorParams(variant.material?.params, undefined)
+          const params = resolveWatercolorParams(
+            variant.material?.params,
+            watercolorLayerParamsFromBrush(variant),
+          )
           for (let t = 0; t < (tile.tickCount ?? 0); t++) {
             renderer.tickWetSimulation(wetLayerId, 16, params)
           }
@@ -2348,4 +2391,3 @@ const defaultCurve = (
     combine: 'multiply',
   }
 }
-

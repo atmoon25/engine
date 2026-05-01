@@ -94,6 +94,7 @@ export const OPERATION_CATALOG: Readonly<Record<string, OperationDescriptor>> = 
   setLayerOpacity: { name: 'setLayerOpacity', ...DOC_MUT },
   setLayerBlendMode: { name: 'setLayerBlendMode', ...DOC_MUT },
   setLayerName: { name: 'setLayerName', ...DOC_MUT },
+  setLayerMaterialParams: { name: 'setLayerMaterialParams', ...DOC_MUT },
   setActiveLayer: {
     name: 'setActiveLayer',
     category: 'document_mutation',

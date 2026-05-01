@@ -113,18 +113,32 @@ describe('watercolor params resolver', () => {
     expect(resolved.paperId).toBe('none')
   })
 
-  it("Phase 3: paperGrainStrength is a brush-scope knob (brush wins over layer)", () => {
-    // The layer owns paper identity; the brush owns how strongly it
-    // responds to the paper. A brush stripping `paperGrainStrength` to
-    // 0 yields a watercolor stroke that still references the layer's
-    // paper but ignores its grain modulation — that's a deliberate
-    // dry-brush vs paper-aware split.
+  it('keeps paper and optical-composite fields layer-scoped', () => {
+    // These fields affect how wet pigment on the layer is interpreted
+    // and composited. A brush preset must not be able to remap the
+    // whole wet layer just by becoming the active brush.
     const resolved = resolveWatercolorParams(
-      { paperGrainStrength: 0 },
-      { paperId: 'rough-300', paperScale: 1.5 },
+      {
+        paperGrainStrength: 0,
+        paperTooth: 0.9,
+        granulation: 0.8,
+        pigmentDensity: 2.5,
+      },
+      {
+        paperId: 'rough-300',
+        paperScale: 1.5,
+        paperGrainStrength: 0.45,
+        paperTooth: 0.25,
+        granulation: 0.35,
+        pigmentDensity: 1.2,
+      },
     )
-    expect(resolved.paperGrainStrength).toBe(0)
     expect(resolved.paperId).toBe('rough-300')
+    expect(resolved.paperScale).toBe(1.5)
+    expect(resolved.paperGrainStrength).toBe(0.45)
+    expect(resolved.paperTooth).toBe(0.25)
+    expect(resolved.granulation).toBe(0.35)
+    expect(resolved.pigmentDensity).toBe(1.2)
   })
 
   it('ignores non-finite or wrong-typed entries', () => {

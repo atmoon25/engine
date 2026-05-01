@@ -2,7 +2,7 @@ import type { DocumentDefinition, DocumentSnapshot } from '../../types/document.
 import { documentId, layerId } from '../../types/ids.js'
 import type { LayerId } from '../../types/ids.js'
 import type { AddLayerOptions, CreateDocumentResult } from '../../types/engine.js'
-import type { BlendMode } from '../../types/layer.js'
+import type { BlendMode, MaterialRasterLayer } from '../../types/layer.js'
 import type { EngineResult } from '../../types/result.js'
 import type { DrawingRenderer } from '../../types/renderer.js'
 import { ok, err } from '../../util/result.js'
@@ -394,6 +394,48 @@ export const setLayerNameOp = (ctx: DocumentOpsContext, id: LayerId, value: stri
     undoPayload: undo, redoPayload: redo,
     approxBytes: structuralDeltaBytes(undo) + structuralDeltaBytes(redo),
   })
+  ctx.emitChanged()
+  return ok(undefined)
+}
+
+export const setLayerMaterialParamsOp = (
+  ctx: DocumentOpsContext,
+  id: LayerId,
+  params: Readonly<Record<string, unknown>>,
+): EngineResult<void> => {
+  const snap = assertDocumentOpen(ctx.store?.getSnapshot() ?? null)
+  if (!snap.ok) return snap
+  const guard = assertCanMutateDocument(snap.value, ctx.sessions)
+  if (!guard.ok) return guard
+  const layer = findLayer(snap.value, id)
+  if (!layer) return err('missing_target', `layer ${id} not found`)
+  if (layer.kind !== 'material_raster') {
+    return err('invalid_argument', `layer ${id} is not a material_raster layer`)
+  }
+  if (!params || typeof params !== 'object') {
+    return err('invalid_argument', 'material params must be an object')
+  }
+  const r = ctx.store!.setLayerMaterialParams(id, params)
+  if (!r) return err('missing_target', `material layer ${id} not found`)
+  const undo = buildStructuralDelta({
+    op: 'set_material_params',
+    layerId: id,
+    previous: r.next,
+    next: r.previous ?? {},
+  })
+  const redo = buildStructuralDelta({
+    op: 'set_material_params',
+    layerId: id,
+    previous: r.previous ?? {},
+    next: r.next,
+  })
+  ctx.history.record({
+    kind: 'set_material_params', affectedLayerIds: [id],
+    undoPayload: undo, redoPayload: redo,
+    approxBytes: structuralDeltaBytes(undo) + structuralDeltaBytes(redo),
+  })
+  const updated = findLayer(ctx.store!.getSnapshot(), id) as MaterialRasterLayer | null
+  if (updated) ctx.modules.dispatch('onLayerCreate', updated, ctx.buildModuleContext())
   ctx.emitChanged()
   return ok(undefined)
 }

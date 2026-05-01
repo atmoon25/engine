@@ -176,6 +176,12 @@ export const wireBrushToolbar = (deps: {
       opacity: activeLayer.opacity,
       visible: activeLayer.visible,
       blendMode: activeLayer.blendMode,
+      ...(activeLayer.kind === 'material_raster'
+        ? {
+            materialFamily: activeLayer.materialFamily,
+            materialParams: activeLayer.materialParams,
+          }
+        : {}),
     })
     if (re.ok) engine.setActiveLayer(re.value.layerId)
     engine.commitTransaction(tx.value.transactionId)

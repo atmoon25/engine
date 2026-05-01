@@ -50,7 +50,7 @@ export type WetLayerState = {
    * per-brush overrides from the previous stroke don't leak into the next
    * one when the new brush omits those fields.
    */
-  readonly layerParams: Readonly<Record<string, unknown>> | undefined
+  layerParams: Readonly<Record<string, unknown>> | undefined
   /**
    * Resolved params from the most recent stroke on this layer (brush ∘
    * layer ∘ defaults). `onTick` reads these to drive diffusion /
@@ -131,6 +131,11 @@ export const createWetSimulationModule = (
         wetnessMax: 0,
       }
       layerStates.set(layer.id, s)
+    } else {
+      s.layerParams = layer.materialParams
+      if (s.wetnessMax < QUIESCENT_WETNESS) {
+        s.resolvedParams = resolveWatercolorParams(undefined, layer.materialParams)
+      }
     }
     return s
   }

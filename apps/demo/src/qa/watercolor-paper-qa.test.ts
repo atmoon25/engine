@@ -81,7 +81,7 @@ const watercolorBrush = (
     : {}),
   material: {
     family: 'watercolor',
-    params: { pigmentKS: 'custom-rgb', paperGrainStrength },
+    params: { pigmentKS: 'custom-rgb' },
   },
 })
 
@@ -116,7 +116,10 @@ const setupScenario = (opts: {
   engine.registerBrush(brush)
   const lr = engine.addLayer({
     kind: 'material_raster', name: 'WC', materialFamily: 'watercolor',
-    materialParams: { paperId, paperScale: 1.5, absorbency: 0.6 },
+    materialParams: {
+      paperId, paperScale: 1.5, absorbency: 0.6,
+      paperGrainStrength: opts.paperGrainStrength ?? 0.5,
+    },
   })
   if (!lr.ok) throw new Error('addLayer failed')
   return { engine, renderer, layerId: lr.value.layerId, brush }
@@ -178,7 +181,7 @@ describe('QA — watercolor-paper-smooth', () => {
 })
 
 describe('QA — watercolor-paper-granulating', () => {
-  it("brush 'granulation' knob still resolves on a paper-textured layer", () => {
+  it("layer 'granulation' knob resolves on a paper-textured layer", () => {
     const renderer = new WatercolorPaperQAMockRenderer({
       supportsConstrainedWetStrokes: true,
       supportsWatercolorPaperTexture: true,
@@ -197,13 +200,16 @@ describe('QA — watercolor-paper-granulating', () => {
       shape: { kind: 'circle' },
       material: {
         family: 'watercolor',
-        params: { pigmentKS: 'custom-rgb', paperGrainStrength: 0.5, granulation: 0.7 },
+        params: { pigmentKS: 'custom-rgb' },
       },
     }
     engine.registerBrush(brush)
     const lr = engine.addLayer({
       kind: 'material_raster', name: 'WC', materialFamily: 'watercolor',
-      materialParams: { paperId: 'rough-300', paperScale: 1, absorbency: 0.6 },
+      materialParams: {
+        paperId: 'rough-300', paperScale: 1, absorbency: 0.6,
+        paperGrainStrength: 0.5, granulation: 0.7,
+      },
     })
     if (!lr.ok) throw new Error('addLayer failed')
     stroke(engine, brush.id, lr.value.layerId, { x: 8, y: 16 }, { x: 56, y: 16 })

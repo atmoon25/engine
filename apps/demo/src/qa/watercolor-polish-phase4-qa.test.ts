@@ -108,9 +108,6 @@ const setupScenario = (opts: SetupOpts = {}) => {
       family: 'watercolor',
       params: {
         pigmentKS: 'custom-rgb',
-        paperGrainStrength: opts.paperGrainStrength ?? 0.4,
-        ...(opts.granulation !== undefined ? { granulation: opts.granulation } : {}),
-        ...(opts.paperTooth !== undefined ? { paperTooth: opts.paperTooth } : {}),
         ...(opts.dilution !== undefined ? { dilution: opts.dilution } : {}),
         ...(opts.edgeDarkening !== undefined ? { edgeDarkening: opts.edgeDarkening } : {}),
         ...(opts.rimWidth !== undefined ? { rimWidth: opts.rimWidth } : {}),
@@ -122,6 +119,9 @@ const setupScenario = (opts: SetupOpts = {}) => {
     kind: 'material_raster', name: 'WC', materialFamily: 'watercolor',
     materialParams: {
       paperId, paperScale: 1.5,
+      paperGrainStrength: opts.paperGrainStrength ?? 0.4,
+      ...(opts.granulation !== undefined ? { granulation: opts.granulation } : {}),
+      ...(opts.paperTooth !== undefined ? { paperTooth: opts.paperTooth } : {}),
       ...(opts.absorbency !== undefined ? { absorbency: opts.absorbency } : {}),
     },
   })
@@ -256,15 +256,17 @@ describe('QA — watercolor-polish-dry-brush', () => {
           flow: 0.4,
           wetness: 0.45,
           dilution: 0.05,
-          paperGrainStrength: 0.55,
-          paperTooth: 0.35,
         },
       },
     }
     engine.registerBrush(dryBrush)
     const lr = engine.addLayer({
       kind: 'material_raster', name: 'WC', materialFamily: 'watercolor',
-      materialParams: { paperId: 'rough-300', paperScale: 1.0 },
+      materialParams: {
+        paperId: 'rough-300', paperScale: 1.0,
+        paperGrainStrength: 0.55,
+        paperTooth: 0.35,
+      },
     })
     if (!lr.ok) throw new Error('addLayer failed')
     stroke(engine, dryBrush.id, lr.value.layerId, { x: 8, y: 16 }, { x: 56, y: 16 })

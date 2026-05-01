@@ -133,6 +133,10 @@ export type WatercolorLayerParams = {
   readonly paperId?: string
   readonly paperScale?: number
   readonly initialWetness?: number
+  readonly paperGrainStrength?: number
+  readonly paperTooth?: number
+  readonly granulation?: number
+  readonly pigmentDensity?: number
 }
 
 /**

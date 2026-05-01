@@ -80,7 +80,6 @@ const setup = (opts: SetupOpts = {}) => {
       family: 'watercolor',
       params: {
         pigmentKS: 'custom-rgb',
-        paperGrainStrength: opts.paperGrainStrength ?? 0.4,
         ...(opts.dilution !== undefined ? { dilution: opts.dilution } : {}),
       },
     },
@@ -91,6 +90,7 @@ const setup = (opts: SetupOpts = {}) => {
     kind: 'material_raster', name: 'L', materialFamily: 'watercolor',
     materialParams: {
       paperId: 'rough-300', paperScale: 1.5,
+      paperGrainStrength: opts.paperGrainStrength ?? 0.4,
       ...(opts.absorbency !== undefined ? { absorbency: opts.absorbency } : {}),
     },
   })
@@ -241,8 +241,17 @@ describe('Phase 4 — Phase 1/2/2B/3 invariants still hold', () => {
     expect(log[0]!.params.absorbency).toBe(0.7)
   })
 
-  it('Phase 3: paperTooth and granulation still resolve under the new dilution / absorbency wiring', () => {
+  it('Phase 3: layer paperTooth and granulation still resolve under the new dilution / absorbency wiring', () => {
     const { engine, renderer, layerId } = setup({ absorbency: 0.6 })
+    const setParams = engine.setLayerMaterialParams(layerId, {
+      paperId: 'rough-300',
+      paperScale: 1.5,
+      absorbency: 0.6,
+      paperGrainStrength: 0.4,
+      paperTooth: 0.6,
+      granulation: 0.55,
+    })
+    expect(setParams.ok).toBe(true)
     const brush: BrushDefinition = {
       id: 'phase4-tooth-gran', name: 'Phase 4 Tooth/Granulation',
       stamp: { size: 6, opacity: 1 },
@@ -252,9 +261,6 @@ describe('Phase 4 — Phase 1/2/2B/3 invariants still hold', () => {
         family: 'watercolor',
         params: {
           pigmentKS: 'custom-rgb',
-          paperGrainStrength: 0.4,
-          paperTooth: 0.6,
-          granulation: 0.55,
           dilution: 0.4,
         },
       },
