@@ -68,6 +68,15 @@ export type WebInputAdapterOptions = {
   readonly touchRouting?: TouchRoutingPolicy
   readonly palmRejection?: PalmRejectionPolicy
   readonly observeResize?: boolean
+  /**
+   * Optional document-bounds mapper. Converts client coordinates to document
+   * coordinates, or returns null for points outside the document. When provided,
+   * the adapter skips stroke creation for outside-document pointers but keeps
+   * them tracked in activePointers so they can be promoted to gesture mode.
+   */
+  readonly mapClientPointToDocumentPoint?: (
+    point: { clientX: number; clientY: number },
+  ) => { x: number; y: number } | null
 }
 
 export type WebInputAdapter = {
@@ -303,6 +312,15 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
       gesture.pointerDown(event.pointerId, local.x, local.y)
       capturePointer(canvas, event.pointerId)
       return
+    }
+    // Hit-test: if a document-bounds mapper rejects the point, don't start
+    // a stroke. The pointer stays in activePointers so it can still be
+    // promoted to gesture mode if a second finger arrives.
+    if (options.mapClientPointToDocumentPoint) {
+      const docPoint = options.mapClientPointToDocumentPoint(
+        { clientX: event.clientX, clientY: event.clientY },
+      )
+      if (docPoint === null) return
     }
     const layerId = options.getActiveLayerId?.() ?? engine.getSnapshot()?.activeLayerId ?? null
     if (!layerId) return

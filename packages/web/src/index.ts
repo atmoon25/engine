@@ -8,3 +8,10 @@ export {
   type PalmRejectionPolicy, type PalmRejectionDecision,
   noneRejection, standardRejection,
 } from './policy/palm-rejection.js'
+export {
+  type Size2D, type Point2D, type DocumentCamera, type DocumentViewportState,
+  createViewportState, fitDocumentToViewport,
+  screenToDocumentPoint, documentToScreenPoint,
+  isScreenPointInsideDocument, zoomAtScreenPoint, panByScreenDelta,
+  fromEngineViewport,
+} from './document-viewport.js'

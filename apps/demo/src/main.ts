@@ -5,7 +5,7 @@ import {
   documentId,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
-import { createWebInputAdapter, standardPolicy, noneRejection } from '@drawtopia/engine-web'
+import { createWebInputAdapter, standardPolicy, noneRejection, fromEngineViewport, screenToDocumentPoint } from '@drawtopia/engine-web'
 import { buildNoiseTexture } from './brushes/noise-texture.js'
 import { DEFAULT_PAPER_ASSETS } from './brushes/paper-textures.js'
 import { createBrushWorkbench } from './brushes/workbench.js'
@@ -44,7 +44,7 @@ if (!cursor) throw new Error('missing #brush-cursor element')
 
 const renderer = createWebGLRenderer()
 renderer.initialize(stage)
-
+renderer.setPasteboardClear?.(true)
 // `?deterministic=1` or `?deterministic=true` on the demo URL switches
 // the engine's tick loop to a fixed 16 ms delta, making wet-sim output
 // byte-identical across runs. Visual-test capture scripts enable it for
@@ -84,7 +84,7 @@ for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
 const created = engine.createDocument({
   id: documentId('demo'),
   name: 'Demo',
-  size: { width: 1600, height: 1000 },
+  size: { width: 1024, height: 768 },
   background: { r: 1, g: 1, b: 1, a: 1 },
 })
 if (!created.ok) throw new Error(created.error.message)
@@ -701,6 +701,13 @@ const adapter = createWebInputAdapter({
   getBrushId: () => toolbar.getBrushId(),
   getActiveLayerId: () => engine.getSnapshot()?.activeLayerId ?? null,
   getStrokeConstraint: () => resolveStrokeConstraint(),
+  mapClientPointToDocumentPoint: (point) => {
+    const rect = stage.getBoundingClientRect()
+    const screenX = point.clientX - rect.left
+    const screenY = point.clientY - rect.top
+    const docVpState = fromEngineViewport(engine.getViewport())
+    return screenToDocumentPoint({ x: screenX, y: screenY }, docVpState)
+  },
   ...(psPanel ? {
     getPaintSource: () => psPanel.getPaintSource(),
     getPaintSamplingSpace: () => psPanel.getSamplingSpace(),
@@ -733,6 +740,37 @@ const adapter = createWebInputAdapter({
 engine.applyCameraIntent({ kind: 'zoom_to_fit' })
 engine.requestRender()
 
+// Document-frame overlay — positioned/sized to match the document's visual
+// rect in screen space. Updated on every viewport change.
+const documentFrame = document.getElementById('document-frame') as HTMLElement | null
+const updateDocumentFrame = (): void => {
+  if (!documentFrame) return
+  const docVpState = fromEngineViewport(engine.getViewport())
+  const tl = docVpState.documentTopLeft
+  documentFrame.style.left = `${tl.x}px`
+  documentFrame.style.top = `${tl.y}px`
+  documentFrame.style.width = `${docVpState.documentVisualSize.width}px`
+  documentFrame.style.height = `${docVpState.documentVisualSize.height}px`
+}
+const viewportChangedOff = engine.on('viewport_changed', updateDocumentFrame)
+updateDocumentFrame()
+
+// Zoom buttons
+const zoomInBtn = document.getElementById('btn-zoom-in') as HTMLButtonElement | null
+const zoomOutBtn = document.getElementById('btn-zoom-out') as HTMLButtonElement | null
+zoomInBtn?.addEventListener('click', () => {
+  const vp = engine.getViewport()
+  const center = { x: vp.viewportSize.width / 2, y: vp.viewportSize.height / 2 }
+  engine.applyCameraIntent({ kind: 'zoom_by', factor: 1.3, origin: center })
+  engine.requestRender()
+})
+zoomOutBtn?.addEventListener('click', () => {
+  const vp = engine.getViewport()
+  const center = { x: vp.viewportSize.width / 2, y: vp.viewportSize.height / 2 }
+  engine.applyCameraIntent({ kind: 'zoom_by', factor: 1 / 1.3, origin: center })
+  engine.requestRender()
+})
+
 window.addEventListener('beforeunload', () => {
   clearInterval(fxPoll)
   historyOff()
@@ -751,6 +789,7 @@ window.addEventListener('beforeunload', () => {
   paintSourceQAPanel?.dispose()
   coloringPageMode?.dispose()
   tuningWizardHandle?.dispose()
+  viewportChangedOff()
   adapter.dispose()
   engine.dispose()
 })

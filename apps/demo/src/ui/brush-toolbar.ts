@@ -190,7 +190,7 @@ export const wireBrushToolbar = (deps: {
 
   // ---- reset view ----
   byId<HTMLButtonElement>('btn-reset-view').addEventListener('click', () => {
-    engine.applyCameraIntent({ kind: 'reset' })
+    engine.applyCameraIntent({ kind: 'zoom_to_fit' })
   })
 
   // ---- export ----
