@@ -404,6 +404,10 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
     if (activeStrokes.has(event.pointerId)) {
       batcher.flush()
       syncTransform()
+      // When a document-bounds mapper is active and the pointer is outside
+      // the document, DocumentBoundsCoordinateMapper.toDocument() returns
+      // the last valid mapped point (not canvas-local coords), so the
+      // stroke finalizes at the document boundary — no fallback coordinates.
       sink(normalizeEndEvent(event, mapper))
       releasePointer(canvas, event.pointerId)
     } else {
