@@ -90,7 +90,9 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
   const { canvas, engine, defaultBrushId } = options
   let touchPolicy = options.touchRouting ?? standardPolicy()
   let palmPolicy = options.palmRejection ?? noneRejection()
-  const mapper = new CoordinateMapper(canvas)
+  const mapper = options.mapClientPointToDocumentPoint
+    ? new DocumentBoundsCoordinateMapper(canvas, options.mapClientPointToDocumentPoint)
+    : new CoordinateMapper(canvas)
 
   // Defensive: drawing requires the browser to NOT pan/zoom on the canvas.
   // Most hosts set `touch-action: none` in CSS; we set it inline only when the
@@ -465,6 +467,28 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
     setTouchRoutingPolicy(p: TouchRoutingPolicy) { touchPolicy = p },
     setPalmRejectionPolicy(p: PalmRejectionPolicy) { palmPolicy = p },
     invalidateLayout() { mapper.recomputeRect() },
+  }
+}
+
+/**
+ * Extends CoordinateMapper so that `toDocument` delegates to a host-provided
+ * document-bounds mapper. When the mapper returns coordinates, those are
+ * used as the authoritative document-space position. When it returns null
+ * (point outside document), falls back to the base affine-matrix mapping
+ * so ongoing strokes that drift outside the document still get valid coords.
+ */
+class DocumentBoundsCoordinateMapper extends CoordinateMapper {
+  constructor(
+    canvas: HTMLCanvasElement,
+    private readonly mapFn: (point: { clientX: number; clientY: number }) => { x: number; y: number } | null,
+  ) {
+    super(canvas)
+  }
+
+  toDocument(event: { clientX: number; clientY: number }): { x: number; y: number } {
+    const mapped = this.mapFn(event)
+    if (mapped !== null) return mapped
+    return super.toDocument(event)
   }
 }
 

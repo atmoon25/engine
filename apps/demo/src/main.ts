@@ -736,6 +736,52 @@ const adapter = createWebInputAdapter({
   },
 })
 
+// Draw-path diagnostics — lightweight overlay showing pointer mapping,
+// stroke events, and viewport state. Toggled with ?debug=1 URL param.
+const drawDiagnostics = document.getElementById('draw-diagnostics') as HTMLElement | null
+const showDrawDiagnostics = urlParams.get('debug') === '1'
+if (drawDiagnostics && showDrawDiagnostics) {
+  drawDiagnostics.style.display = 'block'
+  let lastEventType = 'none'
+  let lastMappedPoint: string = ''
+  let lastRejection: string = ''
+  let pointerCount = 0
+  let gestureState = 'idle'
+  const updateDiag = () => {
+    if (!drawDiagnostics) return
+    const vp = engine.getViewport()
+    const docVp = fromEngineViewport(vp)
+    drawDiagnostics.textContent =
+      `evt: ${lastEventType}\n` +
+      `doc: ${lastMappedPoint || '(none)'}\n` +
+      `reject: ${lastRejection || '(none)'}\n` +
+      `ptrs: ${pointerCount}  gst: ${gestureState}\n` +
+      `scale: ${(vp.scale * 100).toFixed(0)}%  doc: ${vp.documentSize.width}×${vp.documentSize.height}\n` +
+      `rect: ${docVp.documentTopLeft.x.toFixed(0)},${docVp.documentTopLeft.y.toFixed(0)} ` +
+      `${docVp.documentVisualSize.width.toFixed(0)}×${docVp.documentVisualSize.height.toFixed(0)}`
+  }
+  stage.addEventListener('pointerdown', (e: PointerEvent) => {
+    pointerCount++
+    gestureState = 'drawing'
+    const rect = stage.getBoundingClientRect()
+    const sx = e.clientX - rect.left
+    const sy = e.clientY - rect.top
+    const docVp = fromEngineViewport(engine.getViewport())
+    const dp = screenToDocumentPoint({ x: sx, y: sy }, docVp)
+    lastEventType = 'down'
+    lastMappedPoint = dp ? `${dp.x.toFixed(1)},${dp.y.toFixed(1)}` : 'outside'
+    updateDiag()
+  })
+  stage.addEventListener('pointerup', () => {
+    pointerCount = Math.max(0, pointerCount - 1)
+    if (pointerCount === 0) gestureState = 'idle'
+    lastEventType = 'up'
+    updateDiag()
+  })
+  engine.on('viewport_changed', updateDiag)
+  updateDiag()
+}
+
 // Initial fit
 engine.applyCameraIntent({ kind: 'zoom_to_fit' })
 engine.requestRender()
