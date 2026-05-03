@@ -165,6 +165,7 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
   let layers: LayerTextureStore | null = null
   let active: ActiveStrokeSurface | null = null
   let scratch: ScratchPool | null = null
+  let pasteboardClear = false
   let brushTextures: BrushTextureStore | null = null
   // Phase 3 — host-registered paper / surface height-maps. Keyed by
   // the `paperId` watercolor layers reference via `materialParams.paperId`.
@@ -1327,8 +1328,13 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
       glRef.bindFramebuffer(glRef.FRAMEBUFFER, null)
       glRef.viewport(0, 0, w, h)
       glRef.disable(glRef.BLEND)
-      if (bg === 'transparent') glRef.clearColor(0, 0, 0, 0)
-      else glRef.clearColor(bg.r, bg.g, bg.b, bg.a)
+      if (pasteboardClear) {
+        glRef.clearColor(0, 0, 0, 0)
+      } else if (bg === 'transparent') {
+        glRef.clearColor(0, 0, 0, 0)
+      } else {
+        glRef.clearColor(bg.r, bg.g, bg.b, bg.a)
+      }
       glRef.clear(glRef.COLOR_BUFFER_BIT)
       presentRef.draw(docSlot.texture, 1, snapshotRef.size, presentationViewportSize, dprScaled)
       docSlot.release()
@@ -1337,6 +1343,10 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
     async exportFlat(options: FlatExportOptions): Promise<FlatExportResult> {
       if (!gl || !layers || !present || !scratch) throw new Error('renderer not initialized')
       return await exportFlat({ gl, layers, present, scratch, snapshot }, options)
+    },
+
+    setPasteboardClear(enabled: boolean): void {
+      pasteboardClear = enabled
     },
 
     onContextLost(handler) {

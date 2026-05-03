@@ -20,7 +20,7 @@
         --accent-hover: #6890ff;
         --accent-soft: #1f2a44;
         --danger: #f25a5a;
-        --canvas-bg: #fafafa;
+        --canvas-bg: #2a2d35;
         --status-bg: #11141a;
       }
       * { box-sizing: border-box; }
@@ -459,7 +459,7 @@
         height: 100%;
         touch-action: none;
         cursor: none;
-        background: var(--canvas-bg);
+        background: transparent;
         display: block;
       }
       canvas#fx-overlay,
@@ -480,6 +480,15 @@
         transform: translate(-50%, -50%);
         display: none;
         z-index: 20;
+      }
+      .demo-document-frame {
+        position: absolute;
+        pointer-events: none;
+        background: transparent;
+        border: 1px solid rgba(0, 0, 0, 0.18);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2),
+                    0 0 0 1px rgba(255, 255, 255, 0.05);
+        z-index: 5;
       }
 
       /* Status bar */
@@ -986,7 +995,9 @@
         <div class="divider"></div>
 
         <div class="group">
-          <button class="btn" id="btn-reset-view" title="Reset zoom and pan">Reset View</button>
+          <button class="btn" id="btn-zoom-out" title="Zoom out">&#8722;</button>
+          <button class="btn" id="btn-zoom-in" title="Zoom in">+</button>
+          <button class="btn" id="btn-reset-view" title="Fit document in viewport">Fit View</button>
           <button class="btn" id="btn-export" title="Export PNG">⤓ Export</button>
         </div>
 
@@ -1047,7 +1058,7 @@
           <label class="toggle" title="When on, the engine drops textures/jitter on slow frames. When off, the brush you declared keeps rendering exactly as configured (recommended for testing)."><input type="checkbox" id="toggle-auto-tier" /> Auto-tier</label>
         </div>
 
-        <span class="help-hint">Wheel/pinch to zoom · Space+drag or middle-click to pan · ⌘/Ctrl+Z to undo</span>
+        <span class="help-hint">Draw with one finger/pen · Pan & zoom with two · ⌘/Ctrl+Z to undo</span>
       </div>
 
       <div class="toolbar-row" id="paint-source-stroke-row" title="PaintSource strokes — brush coverage mask × PaintSource × composite. Strokes preview AND finalize the same colored tiles. Toggle on to use the PaintSource panel below; off to fall back to solid color strokes.">
@@ -1135,6 +1146,8 @@
       <canvas id="overlay"></canvas>
       <div id="brush-cursor"></div>
       <div id="diagnostics-panel"></div>
+      <div class="demo-document-frame" id="document-frame"></div>
+      <div id="draw-diagnostics" style="position:absolute;bottom:4px;left:4px;font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--text-muted);pointer-events:none;z-index:25;opacity:0.7;white-space:pre;display:none;"></div>
     </main>
 
     <section id="visual-tests" role="tabpanel" aria-labelledby="tab-tests">

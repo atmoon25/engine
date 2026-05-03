@@ -279,6 +279,14 @@ export interface DrawingRenderer {
 
   presentScene(viewport: ViewportTransform, state: ViewportState): void
 
+  /**
+   * When enabled, the screen framebuffer is cleared to transparent instead of
+   * the document background colour. This lets a CSS pasteboard colour show
+   * through behind the document area. The document scratch FBO still clears to
+   * the document background, so the document itself renders correctly on top.
+   */
+  setPasteboardClear?(enabled: boolean): void
+
   exportFlat(options: FlatExportOptions): Promise<FlatExportResult>
 
   onContextLost(handler: () => void): () => void
