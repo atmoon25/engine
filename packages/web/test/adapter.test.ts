@@ -487,5 +487,60 @@ describe('web input adapter', () => {
         expect(begin.event.sample.y).toBeCloseTo(600, 6)
       }
     })
+
+    it('move outside document is dropped — no fallback canvas coordinates appended', () => {
+      // Mapper returns valid coords for begin, then null for move (pointer
+      // left the document). The move sample must be dropped entirely —
+      // no appendInput with fallback full-canvas coordinates.
+      let inside = true
+      const { canvas, engine } = setupWithMapper(() => {
+        return inside ? { x: 100, y: 200 } : null
+      })
+      dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse', clientX: 10, clientY: 10 }))
+      const beginCalls = engine._calls.filter(c => c.kind === 'beginStroke')
+      expect(beginCalls).toHaveLength(1)
+      // Pointer moves outside the document.
+      inside = false
+      dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'mouse', clientX: 150, clientY: 50, type: 'pointermove' }))
+      const appends = engine._calls.filter(c => c.kind === 'appendInput')
+      expect(appends).toHaveLength(0)
+      // Pointer comes back inside.
+      inside = true
+      dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'mouse', clientX: 20, clientY: 20, type: 'pointermove' }))
+      const appendsAfterReturn = engine._calls.filter(c => c.kind === 'appendInput')
+      expect(appendsAfterReturn).toHaveLength(1)
+      if (appendsAfterReturn[0]?.kind === 'appendInput' && appendsAfterReturn[0].event.kind === 'move') {
+        expect(appendsAfterReturn[0].event.samples[0]?.x).toBeCloseTo(100, 6)
+        expect(appendsAfterReturn[0].event.samples[0]?.y).toBeCloseTo(200, 6)
+      }
+    })
+
+    it('pointerup outside document finalizes at last valid mapped point', () => {
+      // Begin inside, move outside, pointerup outside.
+      // The finalize must use the last valid document position, not fallback
+      // canvas coordinates and not the outside-document position.
+      let inside = true
+      const { canvas, engine } = setupWithMapper(() => {
+        return inside ? { x: 100, y: 200 } : null
+      })
+      dispatch(canvas, 'pointerdown', makeEvent({ pointerType: 'mouse', clientX: 10, clientY: 10 }))
+      // Move inside (valid).
+      dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'mouse', clientX: 15, clientY: 15, type: 'pointermove' }))
+      // Pointer leaves the document.
+      inside = false
+      // Move outside — should be dropped.
+      dispatch(canvas, 'pointermove', makeEvent({ pointerType: 'mouse', clientX: 200, clientY: 200, type: 'pointermove' }))
+      // Pointerup outside — finalize at last valid point (100, 200), not
+      // at fallback canvas coords (200, 200).
+      dispatch(canvas, 'pointerup', makeEvent({ pointerType: 'mouse', clientX: 200, clientY: 200, type: 'pointerup' }))
+      const finalize = engine._calls.find(c => c.kind === 'finalizeStroke')
+      expect(finalize).toBeDefined()
+      if (finalize?.kind === 'finalizeStroke' && finalize.event.kind === 'end') {
+        // The end sample must use the last valid mapped coordinates (100, 200),
+        // not the outside-document client coordinates (200, 200).
+        expect(finalize.event.sample.x).toBeCloseTo(100, 6)
+        expect(finalize.event.sample.y).toBeCloseTo(200, 6)
+      }
+    })
   })
 })

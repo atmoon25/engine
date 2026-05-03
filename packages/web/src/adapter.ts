@@ -70,9 +70,15 @@ export type WebInputAdapterOptions = {
   readonly observeResize?: boolean
   /**
    * Optional document-bounds mapper. Converts client coordinates to document
-   * coordinates, or returns null for points outside the document. When provided,
-   * the adapter skips stroke creation for outside-document pointers but keeps
-   * them tracked in activePointers so they can be promoted to gesture mode.
+   * coordinates, or returns null for points outside the document. When provided:
+   * - pointerdown outside document → no stroke starts (pointer stays tracked
+   *   for gesture promotion)
+   * - pointerdown inside document → stroke starts with mapped coordinates
+   * - pointermove inside document → append mapped coordinates
+   * - pointermove outside document → sample is dropped, not appended
+   * - pointerup outside document → finalize at last valid mapped point
+   * No fallback full-canvas coordinates are ever injected when this returns
+   * null. Legacy behavior (no mapper) preserves full-canvas drawing.
    */
   readonly mapClientPointToDocumentPoint?: (
     point: { clientX: number; clientY: number },
@@ -372,6 +378,14 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
       return
     }
     if (!activeStrokes.has(event.pointerId)) return
+    // When a document-bounds mapper is active and the pointer is outside
+    // the document, skip this move sample — don't draw on the pasteboard.
+    if (options.mapClientPointToDocumentPoint) {
+      const docPoint = options.mapClientPointToDocumentPoint(
+        { clientX: event.clientX, clientY: event.clientY },
+      )
+      if (docPoint === null) return
+    }
     // Viewport may have shifted since pointerdown — refresh the inverse so
     // move samples convert against the current camera.
     syncTransform()
@@ -474,10 +488,14 @@ export const createWebInputAdapter = (options: WebInputAdapterOptions): WebInput
  * Extends CoordinateMapper so that `toDocument` delegates to a host-provided
  * document-bounds mapper. When the mapper returns coordinates, those are
  * used as the authoritative document-space position. When it returns null
- * (point outside document), falls back to the base affine-matrix mapping
- * so ongoing strokes that drift outside the document still get valid coords.
+ * (point outside the finite document), returns the last valid mapped point
+ * so end/finalize events land at the document boundary instead of injecting
+ * fallback full-canvas coordinates. The adapter's move path skips samples
+ * when the mapper returns null, so no outside-document samples are appended.
  */
 class DocumentBoundsCoordinateMapper extends CoordinateMapper {
+  private lastValid: { x: number; y: number } | null = null
+
   constructor(
     canvas: HTMLCanvasElement,
     private readonly mapFn: (point: { clientX: number; clientY: number }) => { x: number; y: number } | null,
@@ -487,7 +505,16 @@ class DocumentBoundsCoordinateMapper extends CoordinateMapper {
 
   toDocument(event: { clientX: number; clientY: number }): { x: number; y: number } {
     const mapped = this.mapFn(event)
-    if (mapped !== null) return mapped
+    if (mapped !== null) {
+      this.lastValid = mapped
+      return mapped
+    }
+    // Outside the finite document — return last valid point for end events.
+    // The adapter's move path skips null-mapped samples entirely, so this
+    // path is only reached for finalize/end events where we need a valid
+    // coordinate rather than injecting fallback canvas-local coords.
+    if (this.lastValid !== null) return this.lastValid
+    // No valid point yet (shouldn't happen — begin path blocks null).
     return super.toDocument(event)
   }
 }
