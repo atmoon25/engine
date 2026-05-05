@@ -106,22 +106,71 @@ describe('restore_view intent', () => {
     expect(v.getState().devicePixelRatio).toBe(2)
   })
 
-  it('preserves current mirrorX if previous did not set it', () => {
+  it('preserves current mirrorX=false if previous also had mirrorX=false', () => {
     const v = new ViewportController(DOC, VP)
+    // mirrorX starts as undefined. Pan then actual_size saves the snapshot with mirrorX: undefined.
     v.apply({ kind: 'pan_by', dx: 50, dy: 50 })
-    // Save prev when mirrorX is undefined
     v.apply({ kind: 'actual_size' })
     const prev = v.getPreviousView()
     expect(prev).not.toBeNull()
+    // mirrorX: undefined is saved as-is (TypeScript uses `as ViewportState` cast internally)
     expect(prev!.mirrorX).toBeUndefined()
-    // Now toggle mirror
-    v.apply({ kind: 'toggle_mirror' })
+    // Toggle mirror then restore
+    v.apply({ kind: 'toggle_mirror' }) // true
     expect(v.getState().mirrorX).toBe(true)
-    // Restore - previous view has mirrorX=undefined
-    // so restore should not affect mirrorX (undefined spread does nothing)
     v.apply({ kind: 'restore_view' })
-    // Current mirrorX=true is preserved because prev.mirrorX was undefined
+    // Restore should bring back mirrorX=undefined from previous
+    expect(v.getState().mirrorX).toBeUndefined()
+  })
+})
+
+describe('set_mirror intent', () => {
+  it('sets mirrorX to true', () => {
+    const v = new ViewportController(DOC, VP)
+    expect(v.getState().mirrorX).toBeUndefined()
+    v.apply({ kind: 'set_mirror', mirrorX: true })
     expect(v.getState().mirrorX).toBe(true)
+  })
+
+  it('sets mirrorX to false', () => {
+    const v = new ViewportController(DOC, VP)
+    v.apply({ kind: 'set_mirror', mirrorX: true })
+    expect(v.getState().mirrorX).toBe(true)
+    v.apply({ kind: 'set_mirror', mirrorX: false })
+    expect(v.getState().mirrorX).toBe(false)
+  })
+
+  it('does NOT change translation', () => {
+    const v = new ViewportController(DOC, VP)
+    v.apply({ kind: 'pan_by', dx: 100, dy: 50 })
+    const tx = v.getState().translation.x
+    const ty = v.getState().translation.y
+    v.apply({ kind: 'set_mirror', mirrorX: true })
+    expect(v.getState().translation.x).toBe(tx)
+    expect(v.getState().translation.y).toBe(ty)
+  })
+
+  it('does NOT change scale', () => {
+    const v = new ViewportController(DOC, VP)
+    v.apply({ kind: 'zoom_by', factor: 2, origin: { x: 400, y: 300 } })
+    const scale = v.getState().scale
+    v.apply({ kind: 'set_mirror', mirrorX: true })
+    expect(v.getState().scale).toBe(scale)
+  })
+
+  it('does NOT change rotation', () => {
+    const v = new ViewportController(DOC, VP)
+    v.apply({ kind: 'set_mirror', mirrorX: true })
+    expect(v.getState().rotation).toBe(0)
+  })
+
+  it('does NOT save previous view', () => {
+    const v = new ViewportController(DOC, VP)
+    // Neither zoom_by nor set_mirror saves previous view
+    v.apply({ kind: 'zoom_by', factor: 3, origin: { x: 400, y: 300 } })
+    v.apply({ kind: 'set_mirror', mirrorX: true })
+    // No previous view was saved by either call
+    expect(v.getPreviousView()).toBeNull()
   })
 })
 

@@ -176,6 +176,10 @@ All camera changes go through `engine.applyCameraIntent(intent)`:
 // Flip View — toggle display-only horizontal mirror
 { kind: 'toggle_mirror' }
 
+// Explicitly set mirror state (true or false)
+{ kind: 'set_mirror', mirrorX: true }
+{ kind: 'set_mirror', mirrorX: false }
+
 // Existing intents (unchanged)
 { kind: 'pan_by', dx, dy }
 { kind: 'zoom_by', factor, origin }
@@ -247,7 +251,20 @@ All zoom paths respect these bounds: `zoom_by`, `zoom_to`, `zoom_to_fit`, `actua
 
 ### Pan Constraints
 
-Pan constraints are document-aware. The document may drift partially off-screen but cannot go so far that it becomes unrecoverable. The default bounds mode is `'none'` (unconstrained), but host apps can enable `'hard'` or `'elastic'` via `engine.configureViewport({ boundsMode: 'hard' })`.
+Pan constraints are document-aware. The document may drift partially off-screen but cannot go so far that it becomes unrecoverable.
+
+- Default bounds mode: `'none'` (unconstrained) — preserved for backward compatibility
+- Main Canvas demo: `boundsMode: 'hard'` — prevents infinite pan in normal use
+- `minVisibleMargin = min(80px, vpDim * 0.25)` — at least this much of the document stays recoverable
+
+Enable via:
+```ts
+engine.configureViewport({
+  boundsMode: 'hard', // or 'elastic'
+  minScale: 0.05,
+  maxScale: 32,
+})
+```
 
 ### Export and MirrorX
 
@@ -280,17 +297,19 @@ Rotation is **out of scope** for Phase 2A. The `composeViewportMatrix` function 
 | `mirrorX` in ViewportState | ✅ |
 | `mirrorX` in viewport transform matrix | ✅ |
 | `toggle_mirror` intent | ✅ |
+| `set_mirror` intent | ✅ |
 | `actual_size` intent | ✅ |
 | `restore_view` intent | ✅ |
 | Previous-view snapshot (deep clone) | ✅ |
 | Previous view NOT restored for viewportSize/documentSize/devicePixelRatio | ✅ |
 | Zoom bounds enforced on all paths | ✅ |
-| Pan constraints (document-aware) | ✅ |
+| Pan constraints (document-aware, opt-in via `boundsMode`) | ✅ |
 | `screenToDocumentPoint` accounts for mirrorX | ✅ |
 | `documentToScreenPoint` accounts for mirrorX | ✅ |
 | `fromEngineViewport` preserves mirrorX | ✅ |
 | `actualSizeView` preserves mirrorX | ✅ |
 | `restorePreviousView` copies mirrorX | ✅ |
+| `clampCamera` preserves mirrorX | ✅ |
 | `fitDocumentToViewport` sets mirrorX=false | ✅ |
 | Export ignores mirrorX | ✅ |
 | Demo toolbar: Fit, 100%, Restore, Flip, Zoom % | ✅ |

@@ -64,6 +64,13 @@ const engine = createDrawingEngine({
   deterministicTick,
 })
 
+// Enable document-aware pan constraints + zoom bounds for main Canvas tab
+engine.configureViewport({
+  boundsMode: 'hard',
+  minScale: 0.05,
+  maxScale: 32,
+})
+
 // All family presets + the eraser are registered up-front so the toolbar can
 // switch among them without round-tripping through the engine.
 const workbench = createBrushWorkbench(engine, allDemoPresets, defaultDemoBrushId)
@@ -823,14 +830,19 @@ const restoreViewBtn = document.getElementById('btn-restore-view') as HTMLButton
 const flipViewBtn = document.getElementById('btn-flip-view') as HTMLButtonElement | null
 const zoomPct = document.getElementById('zoom-pct') as HTMLElement | null
 
-// Update zoom % display on viewport changes
-const updateZoomPct = (): void => {
-  if (!zoomPct) return
+// Update zoom % display AND flip button active state from viewport_changed
+const updateViewControls = (): void => {
   const vp = engine.getViewport()
-  zoomPct.textContent = `${Math.round(vp.scale * 100)}%`
+  if (zoomPct) {
+    zoomPct.textContent = `${Math.round(vp.scale * 100)}%`
+  }
+  if (flipViewBtn) {
+    flipViewBtn.classList.toggle('active', !!vp.mirrorX)
+    flipViewBtn.setAttribute('aria-pressed', vp.mirrorX ? 'true' : 'false')
+  }
 }
-engine.on('viewport_changed', updateZoomPct)
-updateZoomPct()
+engine.on('viewport_changed', updateViewControls)
+updateViewControls()
 
 // Fit View button (existing btn-reset-view)
 const resetViewBtn = document.getElementById('btn-reset-view') as HTMLButtonElement | null
@@ -855,9 +867,6 @@ restoreViewBtn?.addEventListener('click', () => {
 flipViewBtn?.addEventListener('click', () => {
   engine.applyCameraIntent({ kind: 'toggle_mirror' })
   engine.requestRender()
-  // Update flip button active state
-  const vp = engine.getViewport()
-  flipViewBtn.classList.toggle('active', !!vp.mirrorX)
 })
 
 window.addEventListener('beforeunload', () => {

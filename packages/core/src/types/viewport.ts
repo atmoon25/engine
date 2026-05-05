@@ -38,4 +38,5 @@ export type CameraIntent =
   | { readonly kind: 'focus_bounds'; readonly bounds: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } }
   | { readonly kind: 'actual_size' }
   | { readonly kind: 'toggle_mirror' }
+  | { readonly kind: 'set_mirror'; readonly mirrorX: boolean }
   | { readonly kind: 'restore_view' }

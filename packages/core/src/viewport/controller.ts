@@ -44,16 +44,18 @@ export class ViewportController {
   getTransform(): ViewportTransform { return buildViewportTransform(this.state) }
 
   private savePreviousView(): void {
-    // Deep clone to avoid mutation if state is updated in-place later
+    // Deep clone to avoid mutation if state is updated in-place later.
+    // Type assertion needed — with exactOptionalPropertyTypes, assigning
+    // undefined explicitly to an optional boolean field is a type error.
     this._previousView = {
       translation: { ...this.state.translation },
       scale: this.state.scale,
       rotation: this.state.rotation,
+      mirrorX: this.state.mirrorX,
       viewportSize: { ...this.state.viewportSize },
-      devicePixelRatio: this.state.devicePixelRatio,
       documentSize: { ...this.state.documentSize },
-      ...(this.state.mirrorX !== undefined && { mirrorX: this.state.mirrorX }),
-    }
+      devicePixelRatio: this.state.devicePixelRatio,
+    } as ViewportState
   }
 
   /** Axis-aligned document-space rect covering the visible viewport window. */
@@ -165,19 +167,24 @@ export class ViewportController {
         this.state = { ...this.state, mirrorX: !this.state.mirrorX }
         return
       }
+      case 'set_mirror': {
+        this.state = { ...this.state, mirrorX: intent.mirrorX }
+        return
+      }
       case 'restore_view': {
         const prev = this._previousView
         if (!prev) return
         // Restore only the camera fields onto the current viewport/document size.
         // Restoring viewportSize/documentSize/devicePixelRatio from a stale snapshot
         // would cause mis-match after window resize.
-        this.state = this.withBoundsApplied({
+        const restored: ViewportState = {
           ...this.state,
           translation: { ...prev.translation },
           scale: prev.scale,
           rotation: prev.rotation,
-          ...(prev.mirrorX !== undefined ? { mirrorX: prev.mirrorX } : {}),
-        })
+          mirrorX: prev.mirrorX,
+        } as ViewportState
+        this.state = this.withBoundsApplied(restored)
         return
       }
       case 'focus_bounds': {
