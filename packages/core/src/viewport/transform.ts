@@ -4,17 +4,43 @@ import { mat3 } from '../util/math.js'
 
 /**
  * Build the document → viewport (CSS-pixel) matrix for a viewport state.
- * Order: doc → translate(-doc-anchor) → scale → rotate → translate(viewport-anchor)
  *
- * The viewport state stores a translation in viewport-pixel space and treats
- * (0,0) of the document as the rotation/scale origin, then applies the
- * translation.
+ * Normal mode (mirrorX = false):
+ *   screen = translate(tx, ty) * rotate(r) * scale(s) * doc
+ *
+ * Mirrored mode (mirrorX = true):
+ *   The document is horizontally flipped around a vertical line through the
+ *   document's center. This is equivalent to:
+ *     translate(tx + docW*scale, ty) * scale(-scale, scale) * rotate(r) * doc
+ *   where docW is the document width in logical pixels.
+ *
+ *   Mathematically:
+ *     screenX = tx + docW*scale + (-scale) * (docX*cos(r) - docY*sin(r))
+ *     screenY = ty + scale * (docX*sin(r) + docY*cos(r))
+ *
+ *   For r=0 (no rotation):
+ *     screenX = tx + docW*scale - scale*docX = tx + scale*(docW - docX)
+ *     screenY = ty + scale*docY
+ *
+ *   The inverse of the mirrored matrix correctly maps screen points to
+ *   document coordinates so drawing appears under the pointer while mirrored.
  */
 export const composeViewportMatrix = (state: ViewportState): AffineMatrix => {
-  const t = mat3.translate(state.translation.x, state.translation.y)
-  const r = mat3.rotate(state.rotation)
-  const s = mat3.scale(state.scale, state.scale)
-  return mat3.multiply(t, mat3.multiply(r, s))
+  const { translation: t, scale, rotation } = state
+  const docW = state.documentSize.width
+
+  if (state.mirrorX) {
+    // Mirror: flip horizontally around the document's right edge.
+    // Equivalent to: translate(tx + docW*scale, ty) * scale(-scale, scale) * rotate(r)
+    const m = mat3.rotate(rotation)
+    const mirrored = mat3.multiply(mat3.translate(docW * scale, 0), mat3.scale(-scale, scale))
+    const withRotate = mat3.multiply(mat3.translate(t.x, t.y), mat3.multiply(mirrored, m))
+    return withRotate
+  }
+
+  const r = mat3.rotate(rotation)
+  const s = mat3.scale(scale, scale)
+  return mat3.multiply(mat3.translate(t.x, t.y), mat3.multiply(r, s))
 }
 
 export const buildViewportTransform = (state: ViewportState): ViewportTransform => {

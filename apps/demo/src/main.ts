@@ -817,6 +817,49 @@ zoomOutBtn?.addEventListener('click', () => {
   engine.requestRender()
 })
 
+// New canvas view buttons
+const actualSizeBtn = document.getElementById('btn-actual-size') as HTMLButtonElement | null
+const restoreViewBtn = document.getElementById('btn-restore-view') as HTMLButtonElement | null
+const flipViewBtn = document.getElementById('btn-flip-view') as HTMLButtonElement | null
+const zoomPct = document.getElementById('zoom-pct') as HTMLElement | null
+
+// Update zoom % display on viewport changes
+const updateZoomPct = (): void => {
+  if (!zoomPct) return
+  const vp = engine.getViewport()
+  zoomPct.textContent = `${Math.round(vp.scale * 100)}%`
+}
+engine.on('viewport_changed', updateZoomPct)
+updateZoomPct()
+
+// Fit View button (existing btn-reset-view)
+const resetViewBtn = document.getElementById('btn-reset-view') as HTMLButtonElement | null
+resetViewBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'zoom_to_fit' })
+  engine.requestRender()
+})
+
+// 100% / Actual Size
+actualSizeBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'actual_size' })
+  engine.requestRender()
+})
+
+// Restore View
+restoreViewBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'restore_view' })
+  engine.requestRender()
+})
+
+// Flip View
+flipViewBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'toggle_mirror' })
+  engine.requestRender()
+  // Update flip button active state
+  const vp = engine.getViewport()
+  flipViewBtn.classList.toggle('active', !!vp.mirrorX)
+})
+
 window.addEventListener('beforeunload', () => {
   clearInterval(fxPoll)
   historyOff()

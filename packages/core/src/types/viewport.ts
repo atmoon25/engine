@@ -18,6 +18,8 @@ export type ViewportState = {
   readonly viewportSize: Size
   readonly devicePixelRatio: number
   readonly documentSize: Size
+  /** Display-only horizontal mirror. Does NOT modify document data or export. */
+  readonly mirrorX?: boolean
 }
 
 export type ViewportTransform = {
@@ -34,3 +36,6 @@ export type CameraIntent =
   | { readonly kind: 'reset' }
   | { readonly kind: 'zoom_to_fit' }
   | { readonly kind: 'focus_bounds'; readonly bounds: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } }
+  | { readonly kind: 'actual_size' }
+  | { readonly kind: 'toggle_mirror' }
+  | { readonly kind: 'restore_view' }
