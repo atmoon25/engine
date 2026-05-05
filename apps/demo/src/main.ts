@@ -799,12 +799,52 @@ engine.requestRender()
 const documentFrame = document.getElementById('document-frame') as HTMLElement | null
 const updateDocumentFrame = (): void => {
   if (!documentFrame) return
-  const docVpState = fromEngineViewport(engine.getViewport())
-  const tl = docVpState.documentTopLeft
-  documentFrame.style.left = `${tl.x}px`
-  documentFrame.style.top = `${tl.y}px`
-  documentFrame.style.width = `${docVpState.documentVisualSize.width}px`
-  documentFrame.style.height = `${docVpState.documentVisualSize.height}px`
+  const vp = engine.getViewport()
+  const snapshot = engine.getSnapshot()
+  if (!snapshot) return
+
+  const { rotation = 0, mirrorX = false } = vp
+  const scale = vp.scale
+  const tx = vp.translation.x
+  const ty = vp.translation.y
+  const docW = snapshot.size.width
+  const docH = snapshot.size.height
+  const vpW = vp.viewportSize.width
+  const vpH = vp.viewportSize.height
+
+  // Center the frame in the viewport as the zero-rotation state
+  const frameLeft = (vpW - docW * scale) / 2
+  const frameTop = (vpH - docH * scale) / 2
+  documentFrame.style.left = `${frameLeft}px`
+  documentFrame.style.top = `${frameTop}px`
+  documentFrame.style.width = `${docW * scale}px`
+  documentFrame.style.height = `${docH * scale}px`
+
+  if (rotation === 0 && !mirrorX) {
+    documentFrame.style.transform = ''
+    return
+  }
+
+  const cosR = Math.cos(rotation)
+  const sinR = Math.sin(rotation)
+  let a: number, b: number, c: number, d: number
+
+  if (mirrorX) {
+    // R(r) * S(-s,s) matrix: a=-cosR*s, b=-sinR*s, c=-sinR*s, d=cosR*s
+    a = -cosR * scale
+    b = -sinR * scale
+    c = -sinR * scale
+    d = cosR * scale
+  } else {
+    // R(r) * S(s,s) matrix: a=cosR*s, b=sinR*s, c=-sinR*s, d=cosR*s
+    a = cosR * scale
+    b = sinR * scale
+    c = -sinR * scale
+    d = cosR * scale
+  }
+  // transform-origin: center center is set in CSS, so the transform applies
+  // around the frame's center (which equals the viewport center)
+  documentFrame.style.transform = `matrix(${a}, ${b}, ${c}, ${d}, 0, 0)`
 }
 const viewportChangedOff = engine.on('viewport_changed', updateDocumentFrame)
 updateDocumentFrame()

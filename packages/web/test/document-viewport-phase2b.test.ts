@@ -10,6 +10,7 @@ import {
   fitDocumentToViewport,
   fromEngineViewport,
   createViewportState,
+  isScreenPointInsideDocument,
 } from '@drawtopia/engine-web'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -265,3 +266,177 @@ describe('fromEngineViewport preserves rotation', () => {
 // NOTE: Phase 2B will implement:
 // - gesture_transform: { kind: 'gesture_transform', origin, pan, scaleFactor, rotationDelta }
 // This will be tested once the combined gesture handler is wired in the demo.
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fix 3 tests: rotation-safe helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('isScreenPointInsideDocument with rotation', () => {
+  it('returns true for a point inside the rotated document', () => {
+    const ev = fromEngineViewport(engineViewport({
+      rotation: Math.PI / 4,
+      scale: 1,
+      translation: { x: 0, y: 0 },
+    }))
+    // Center of the document should be inside
+    const inside = { x: 50, y: 50 }
+    expect(isScreenPointInsideDocument(inside, ev)).toBe(true)
+  })
+
+  it('returns false for a point outside the rotated document', () => {
+    const ev = fromEngineViewport(engineViewport({
+      rotation: Math.PI / 4,
+      scale: 1,
+      translation: { x: 0, y: 0 },
+    }))
+    // Far outside should be false
+    expect(isScreenPointInsideDocument({ x: 200, y: 200 }, ev)).toBe(false)
+  })
+})
+
+describe('zoomAtScreenPoint with rotation', () => {
+  it('keeps the document point under the cursor fixed when zooming while rotated', () => {
+    const ev = fromEngineViewport(engineViewport({
+      rotation: Math.PI / 4,
+      scale: 1,
+      translation: { x: 0, y: 0 },
+    }))
+    // Pick a screen point inside the document
+    const screenPt = { x: 50, y: 50 }
+    const docBefore = screenToDocumentPoint(screenPt, ev)!
+    const zoomed = zoomAtScreenPoint(ev, screenPt, 2)
+    const docAfter = screenToDocumentPoint(screenPt, zoomed)
+    expect(docAfter).not.toBeNull()
+    expect(docAfter!.x).toBeCloseTo(docBefore.x, 5)
+    expect(docAfter!.y).toBeCloseTo(docBefore.y, 5)
+  })
+
+  it('works while rotated + mirrored', () => {
+    const ev = fromEngineViewport(engineViewport({
+      rotation: Math.PI / 4,
+      scale: 1,
+      mirrorX: true,
+      translation: { x: 0, y: 0 },
+    }))
+    // Find a screen point that maps back to a valid doc point by computing
+    // where doc(0,0) and doc(100,0) map to, then picking a point between them
+    const p1 = documentToScreenPoint({ x: 0, y: 0 }, ev)
+    const p2 = documentToScreenPoint({ x: 100, y: 100 }, ev)
+    const screenPt = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 }
+    const docBefore = screenToDocumentPoint(screenPt, ev)
+    expect(docBefore).not.toBeNull()
+    const zoomed = zoomAtScreenPoint(ev, screenPt, 2)
+    const docAfter = screenToDocumentPoint(screenPt, zoomed)
+    expect(docAfter).not.toBeNull()
+    expect(docAfter!.x).toBeCloseTo(docBefore!.x, 5)
+    expect(docAfter!.y).toBeCloseTo(docBefore!.y, 5)
+  })
+})
+
+describe('clampCamera preserves rotation', () => {
+  it('preserves rotation when clamping zoom to min', () => {
+    const ev = fromEngineViewport(engineViewport({
+      rotation: Math.PI / 3,
+      scale: 0.01,
+      mirrorX: true,
+    }))
+    const clamped = clampCamera(ev, 0.05, 32)
+    expect(clamped.camera.rotation).toBeCloseTo(Math.PI / 3, 9)
+    expect(clamped.camera.mirrorX).toBe(true)
+  })
+
+  it('preserves rotation when clamping zoom to max', () => {
+    const ev = fromEngineViewport(engineViewport({
+      rotation: -Math.PI / 6,
+      scale: 100,
+      mirrorX: false,
+    }))
+    const clamped = clampCamera(ev, 0.05, 32)
+    expect(clamped.camera.rotation).toBeCloseTo(-Math.PI / 6, 9)
+    expect(clamped.camera.mirrorX).toBe(false)
+  })
+})
+
+describe('panByScreenDelta with rotation', () => {
+  it('rotates screen-space delta before applying', () => {
+    const ev = fromEngineViewport(engineViewport({
+      rotation: Math.PI / 2,
+      scale: 1,
+      translation: { x: 0, y: 0 },
+    }))
+    // Pan rightward on screen
+    const panned = panByScreenDelta(ev, { x: 10, y: 0 })
+    // After 90° rotation, panning right on screen should move the document LEFT (negative x)
+    // Because the document's x-axis is now pointing UP on screen
+    expect(panned.camera.x).toBeCloseTo(0, 6)
+    expect(panned.camera.y).toBeCloseTo(-10, 6)
+  })
+})
+
+describe('restorePreviousView preserves rotation', () => {
+  it('preserves current rotation when previous omits it', () => {
+    const current = fromEngineViewport(engineViewport({
+      rotation: Math.PI / 4,
+      scale: 1,
+    }))
+    const previous = createViewportState(
+      { width: 200, height: 200 },
+      { width: 100, height: 100 },
+      { x: 0, y: 0, zoom: 1 },
+    )
+    const restored = restorePreviousView(current, previous)
+    expect(restored).not.toBeNull()
+    expect(restored!.camera.rotation).toBeCloseTo(Math.PI / 4, 9)
+  })
+
+  it('restores previous rotation when previous specifies it', () => {
+    const current = fromEngineViewport(engineViewport({
+      rotation: Math.PI / 4,
+      scale: 1,
+    }))
+    const previous = createViewportState(
+      { width: 200, height: 200 },
+      { width: 100, height: 100 },
+      { x: 10, y: 20, zoom: 2, rotation: Math.PI / 6 },
+    )
+    const restored = restorePreviousView(current, previous)
+    expect(restored).not.toBeNull()
+    expect(restored!.camera.rotation).toBeCloseTo(Math.PI / 6, 9)
+  })
+})
+
+describe('fitDocumentToViewport resets rotation and mirrorX', () => {
+  it('resets rotation and mirrorX to defaults', () => {
+    const ev = fromEngineViewport(engineViewport({
+      rotation: Math.PI / 3,
+      scale: 5,
+      mirrorX: true,
+    }))
+    const fitted = fitDocumentToViewport(ev, { minZoom: 0.1, maxZoom: 10 })
+    expect(fitted.camera.rotation).toBe(0)
+    expect(fitted.camera.mirrorX).toBe(false)
+  })
+})
+
+describe('actualSizeView preserves rotation and mirrorX', () => {
+  it('preserves rotation', () => {
+    const ev = fromEngineViewport(engineViewport({
+      rotation: Math.PI / 5,
+      scale: 3,
+    }))
+    const actual = actualSizeView(ev)
+    expect(actual.camera.rotation).toBeCloseTo(Math.PI / 5, 9)
+    expect(actual.camera.mirrorX).toBe(false)
+  })
+
+  it('preserves mirrorX', () => {
+    const ev = fromEngineViewport(engineViewport({
+      rotation: 0,
+      scale: 2,
+      mirrorX: true,
+    }))
+    const actual = actualSizeView(ev)
+    expect(actual.camera.mirrorX).toBe(true)
+    expect(actual.camera.rotation).toBe(0)
+  })
+})
