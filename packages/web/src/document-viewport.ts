@@ -201,6 +201,7 @@ export function zoomAtScreenPoint(
     x: newX,
     y: newY,
     zoom: clamped,
+    mirrorX: state.camera.mirrorX ?? false,
   })
 }
 
@@ -215,6 +216,7 @@ export function panByScreenDelta(
     x: state.camera.x + delta.x,
     y: state.camera.y + delta.y,
     zoom: state.camera.zoom,
+    mirrorX: state.camera.mirrorX ?? false,
   })
 }
 

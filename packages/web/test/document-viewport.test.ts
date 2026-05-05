@@ -12,6 +12,8 @@ import {
   createViewportState,
   withMirrorX,
   fitDocumentToViewport,
+  zoomAtScreenPoint,
+  panByScreenDelta,
 } from '@drawtopia/engine-web'
 
 // Helper to build a minimal engine-viewport-like object
@@ -253,5 +255,74 @@ describe('withMirrorX', () => {
     const next = withMirrorX(state, true)
     expect(next.camera.mirrorX).toBe(true)
     expect(next.camera.x).toBe(10)
+  })
+})
+
+describe('zoomAtScreenPoint', () => {
+  it('preserves mirrorX', () => {
+    const state = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 100, y: 50, zoom: 2, mirrorX: true },
+    )
+    const next = zoomAtScreenPoint(state, { x: 400, y: 300 }, 4)
+    expect(next.camera.mirrorX).toBe(true)
+  })
+
+  it('keeps document point under cursor fixed after zoom', () => {
+    const state = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 100, y: 50, zoom: 2 },
+    )
+    // Screen point (400, 300) maps to document point (150, 125)
+    const next = zoomAtScreenPoint(state, { x: 400, y: 300 }, 4)
+    const docPt = screenToDocumentPoint({ x: 400, y: 300 }, next)
+    expect(docPt).not.toBeNull()
+    expect(docPt!.x).toBeCloseTo(150, 4)
+    expect(docPt!.y).toBeCloseTo(125, 4)
+  })
+
+  it('clamps zoom to 0.05-32', () => {
+    const state = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 100, y: 50, zoom: 2 },
+    )
+    const next = zoomAtScreenPoint(state, { x: 400, y: 300 }, 999)
+    expect(next.camera.zoom).toBeLessThanOrEqual(32)
+  })
+})
+
+describe('panByScreenDelta', () => {
+  it('preserves mirrorX', () => {
+    const state = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 100, y: 50, zoom: 2, mirrorX: true },
+    )
+    const next = panByScreenDelta(state, { x: 10, y: 20 })
+    expect(next.camera.mirrorX).toBe(true)
+  })
+
+  it('moves camera by delta', () => {
+    const state = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 100, y: 50, zoom: 2 },
+    )
+    const next = panByScreenDelta(state, { x: 10, y: 20 })
+    expect(next.camera.x).toBe(110)
+    expect(next.camera.y).toBe(70)
+  })
+
+  it('preserves zoom', () => {
+    const state = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 100, y: 50, zoom: 2, mirrorX: true },
+    )
+    const next = panByScreenDelta(state, { x: 50, y: -30 })
+    expect(next.camera.zoom).toBe(2)
   })
 })
