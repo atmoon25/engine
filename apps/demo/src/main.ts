@@ -69,6 +69,7 @@ engine.configureViewport({
   boundsMode: 'hard',
   minScale: 0.05,
   maxScale: 32,
+  rotationEnabled: true,
 })
 
 // All family presets + the eraser are registered up-front so the toolbar can

@@ -117,13 +117,13 @@ export function fitDocumentToViewport(args: {
  * Supports both mirrorX and rotation.
  * Returns `null` if the point is outside the document bounds.
  *
- * When mirrorX is true, the document is horizontally flipped.
- * Touching the LEFT of the screen draws on the RIGHT of the document
- * (Photoshop-style mirror preview). The inverse viewport transform
- * is used so that render and input use the same coordinate math.
+ * The forward transform order (doc → screen) is:
+ *   scale → rotate → mirror → translate
+ * where mirror = translate(docW*scale, 0) * scale(-scale, scale)
  *
- * When rotation is set, applies the full inverse transform matrix so that
- * drawing appears under the pointer while the document is rotated.
+ * The inverse transform order (screen → doc) is:
+ *   translate⁻¹ → mirror⁻¹ → rotate⁻¹ → scale⁻¹
+ * where mirror⁻¹ = scale(-1/scale, 1/scale) * translate(-docW, 0)
  */
 export function screenToDocumentPoint(
   screenPoint: Point2D,
@@ -132,48 +132,55 @@ export function screenToDocumentPoint(
   const { camera, documentSize } = state
   const zoom = camera.zoom
   const rotation = camera.rotation ?? 0
+  const mirrorX = camera.mirrorX ?? false
+
+  // Step 1: subtract translation → centered screen coords
+  const sx = screenPoint.x - camera.x
+  const sy = screenPoint.y - camera.y
 
   let docX: number
   let docY: number
 
-  if (rotation !== 0) {
-    // Full inverse transform for rotation case:
-    // Translate screen to origin-centered coords, apply inverse rotation,
-    // apply inverse scale, translate back, apply mirror if needed.
-    const tx = camera.x
-    const ty = camera.y
+  if (mirrorX) {
+    // Inverse transform order: translate⁻¹ → mirror⁻¹ → rotate⁻¹ → scale⁻¹
+    // translate⁻¹: sx = screenX - camera.x, sy = screenY - camera.y (done above)
+    // mirror⁻¹: T(-docW, 0) * S(-1, 1)
+    // rotate⁻¹: R(-rotation) = transpose of R
+    // scale⁻¹: divide by zoom
+    const cosR = Math.cos(rotation)
+    const sinR = Math.sin(rotation)
+    const docW = documentSize.width
+
+    // Apply mirror inverse first: T(-docW, 0) * S(-1, 1)
+    // After S(-1, 1): (-sx, sy); after T(-docW, 0): (docW - sx, sy)
+    const mirroredX = docW - sx
+    const mirroredY = sy
+
+    // Apply rotate⁻¹ (rotate by -rotation) to the mirrored point
+    const rotatedX = mirroredX * cosR + mirroredY * sinR
+    const rotatedY = -mirroredX * sinR + mirroredY * cosR
+
+    // Apply scale⁻¹: divide by zoom
+    // Forward: screenX = tx + docW*s - scaledX, where scaledX = s*docX (after mirror flip)
+    // Inverse: scaledX = tx + docW*s - screenX; then docX = scaledX / s
+    docX = (docW - rotatedX) / zoom
+    docY = rotatedY / zoom
+  } else if (rotation !== 0) {
+    // No mirror, with rotation: translate⁻¹ → rotate⁻¹ → scale⁻¹
     const cosR = Math.cos(rotation)
     const sinR = Math.sin(rotation)
 
-    // Step 1: subtract translation → centered screen coords
-    const sx = screenPoint.x - tx
-    const sy = screenPoint.y - ty
+    // Scale inverse
+    const scaledX = sx / zoom
+    const scaledY = sy / zoom
 
-    // Step 2: inverse rotation (rotate by -rotation)
-    const rx = sx * cosR + sy * sinR
-    const ry = -sx * sinR + sy * cosR
-
-    // Step 3: inverse scale
-    const dx = rx / zoom
-    const dy = ry / zoom
-
-    // Step 4: if mirrored, apply horizontal mirror around document center
-    if (camera.mirrorX) {
-      docX = documentSize.width - dx
-      docY = dy
-    } else {
-      docX = dx
-      docY = dy
-    }
-  } else if (camera.mirrorX) {
-    // Simplified mirrored (no rotation) — inverse of:
-    // screenX = camera.x + (documentWidth - docX) * zoom
-    // → docX = documentWidth - (screenX - camera.x) / zoom
-    docX = documentSize.width - (screenPoint.x - camera.x) / zoom
-    docY = (screenPoint.y - camera.y) / zoom
+    // Rotate inverse
+    docX = scaledX * cosR + scaledY * sinR
+    docY = -scaledX * sinR + scaledY * cosR
   } else {
-    docX = (screenPoint.x - camera.x) / zoom
-    docY = (screenPoint.y - camera.y) / zoom
+    // No mirror, no rotation: simple scale inverse
+    docX = sx / zoom
+    docY = sy / zoom
   }
 
   if (docX < 0 || docX > documentSize.width || docY < 0 || docY > documentSize.height) {
@@ -186,39 +193,58 @@ export function screenToDocumentPoint(
  * Convert a document point to screen coordinates.
  * Supports both mirrorX and rotation.
  *
- * When mirrorX is true, the document is horizontally flipped.
- * The document's LEFT edge appears at the RIGHT side of the screen.
+ * The forward transform order (doc → screen) is:
+ *   scale → rotate → mirror → translate
+ * where mirror = translate(docW*scale, 0) * scale(-scale, scale)
  */
 export function documentToScreenPoint(
   documentPoint: Point2D,
   state: DocumentViewportState,
 ): Point2D {
-  const { camera } = state
+  const { camera, documentSize } = state
   const zoom = camera.zoom
   const rotation = camera.rotation ?? 0
+  const mirrorX = camera.mirrorX ?? false
 
-  let docX = documentPoint.x
-  let docY = documentPoint.y
-
-  // Apply mirror before transform if needed
-  if (camera.mirrorX) {
-    docX = state.documentSize.width - docX
-  }
+  const cosR = Math.cos(rotation)
+  const sinR = Math.sin(rotation)
+  const docW = documentSize.width
 
   let screenX: number
   let screenY: number
 
-  if (rotation !== 0) {
-    // Apply rotation then scale, then translate
-    const cosR = Math.cos(rotation)
-    const sinR = Math.sin(rotation)
-    const sx = docX * cosR - docY * sinR
-    const sy = docX * sinR + docY * cosR
-    screenX = sx * zoom + camera.x
-    screenY = sy * zoom + camera.y
+  if (mirrorX) {
+    // Forward transform with mirror: scale → rotate → mirror → translate
+    // Step 1: scale
+    const sx = documentPoint.x * zoom
+    const sy = documentPoint.y * zoom
+    // Step 2: rotate
+    const rx = sx * cosR - sy * sinR
+    const ry = sx * sinR + sy * cosR
+    // Step 3: mirror = translate(docW, 0) * scale(-1, 1)
+    // Scale was already applied in Step 1, so mirror applies scale(-1, 1) only.
+    // After scale(-1, 1): (-rx, ry)
+    // After translate(docW, 0): (docW - rx, ry)
+    const mx = docW - rx
+    const my = ry
+    // Step 4: translate
+    screenX = mx + camera.x
+    screenY = my + camera.y
+  } else if (rotation !== 0) {
+    // Forward transform without mirror: scale → rotate → translate
+    // Step 1: scale
+    const sx = documentPoint.x * zoom
+    const sy = documentPoint.y * zoom
+    // Step 2: rotate
+    const rx = sx * cosR - sy * sinR
+    const ry = sx * sinR + sy * cosR
+    // Step 3: translate
+    screenX = rx + camera.x
+    screenY = ry + camera.y
   } else {
-    screenX = docX * zoom + camera.x
-    screenY = docY * zoom + camera.y
+    // No mirror, no rotation: simple scale then translate
+    screenX = documentPoint.x * zoom + camera.x
+    screenY = documentPoint.y * zoom + camera.y
   }
 
   return { x: screenX, y: screenY }
@@ -226,21 +252,24 @@ export function documentToScreenPoint(
 
 /**
  * Test whether a screen point falls inside the visible document rectangle.
+ * Uses rotation-aware inverse transform when rotation is set.
  */
 export function isScreenPointInsideDocument(
   screenPoint: Point2D,
   state: DocumentViewportState,
 ): boolean {
-  const docX = (screenPoint.x - state.camera.x) / state.camera.zoom
-  const docY = (screenPoint.y - state.camera.y) / state.camera.zoom
+  const doc = screenToDocumentPoint(screenPoint, state)
+  if (!doc) return false
   return (
-    docX >= 0 && docX <= state.documentSize.width &&
-    docY >= 0 && docY <= state.documentSize.height
+    doc.x >= 0 && doc.x <= state.documentSize.width &&
+    doc.y >= 0 && doc.y <= state.documentSize.height
   )
 }
 
 /**
  * Zoom around a screen point, keeping that point anchored in document space.
+ * Uses rotation-aware inverse transform to correctly compute the anchor document
+ * point even when rotation is set.
  */
 export function zoomAtScreenPoint(
   state: DocumentViewportState,
@@ -249,17 +278,59 @@ export function zoomAtScreenPoint(
 ): DocumentViewportState {
   const clamped = Math.max(0.05, Math.min(32, nextZoom))
   // Document point under the cursor must stay fixed after zoom.
-  const docX = (screenPoint.x - state.camera.x) / state.camera.zoom
-  const docY = (screenPoint.y - state.camera.y) / state.camera.zoom
-  const newX = screenPoint.x - docX * clamped
-  const newY = screenPoint.y - docY * clamped
-  return createViewportState(state.viewportSize, state.documentSize, {
-    x: newX,
-    y: newY,
-    zoom: clamped,
-    mirrorX: state.camera.mirrorX ?? false,
-    rotation: state.camera.rotation ?? 0,
-  })
+  // Use rotation-aware inverse transform to get the correct anchor point.
+  const doc = screenToDocumentPoint(screenPoint, state)
+  if (!doc) {
+    // Point is outside document, just zoom without changing position
+    return createViewportState(state.viewportSize, state.documentSize, {
+      x: state.camera.x,
+      y: state.camera.y,
+      zoom: clamped,
+      mirrorX: state.camera.mirrorX ?? false,
+      rotation: state.camera.rotation ?? 0,
+    })
+  }
+  // To keep the document point anchored at screenPoint after zoom change:
+  // newCamera = screenPoint - forwardTransform(doc, clamped, rotation, mirrorX)
+  // where forwardTransform applies scale → rotate → mirror → translate (with tx=ty=0)
+  const cosR = Math.cos(state.camera.rotation ?? 0)
+  const sinR = Math.sin(state.camera.rotation ?? 0)
+  const mirrored = state.camera.mirrorX ?? false
+  const docW = state.documentSize.width
+
+  if (mirrored) {
+    // scale → rotate → mirror(translate(docW,0)*scale(-1,1))
+    const sx = doc.x * clamped
+    const sy = doc.y * clamped
+    const rx = sx * cosR - sy * sinR
+    const ry = sx * sinR + sy * cosR
+    const mx = docW - rx  // mirror = scale(-1,1) then translate(docW,0): (-rx, ry) → (docW-rx, ry)
+    const my = ry
+    const newX = screenPoint.x - mx
+    const newY = screenPoint.y - my
+    return createViewportState(state.viewportSize, state.documentSize, {
+      x: newX,
+      y: newY,
+      zoom: clamped,
+      mirrorX: state.camera.mirrorX ?? false,
+      rotation: state.camera.rotation ?? 0,
+    })
+  } else {
+    // scale → rotate (no mirror)
+    const sx = doc.x * clamped
+    const sy = doc.y * clamped
+    const rx = sx * cosR - sy * sinR
+    const ry = sx * sinR + sy * cosR
+    const newX = screenPoint.x - rx
+    const newY = screenPoint.y - ry
+    return createViewportState(state.viewportSize, state.documentSize, {
+      x: newX,
+      y: newY,
+      zoom: clamped,
+      mirrorX: state.camera.mirrorX ?? false,
+      rotation: state.camera.rotation ?? 0,
+    })
+  }
 }
 
 /**
@@ -269,6 +340,23 @@ export function panByScreenDelta(
   state: DocumentViewportState,
   delta: Point2D,
 ): DocumentViewportState {
+  const rotation = state.camera.rotation ?? 0
+  if (rotation !== 0) {
+    // Rotate the screen-space delta by -rotation before applying.
+    // A rightward drag on screen should move the document's right edge toward
+    // the pointer, which means rotating the delta into document-space first.
+    const cosR = Math.cos(rotation)
+    const sinR = Math.sin(rotation)
+    const dx = delta.x * cosR + delta.y * sinR
+    const dy = -delta.x * sinR + delta.y * cosR
+    return createViewportState(state.viewportSize, state.documentSize, {
+      x: state.camera.x + dx,
+      y: state.camera.y + dy,
+      zoom: state.camera.zoom,
+      mirrorX: state.camera.mirrorX ?? false,
+      rotation: state.camera.rotation ?? 0,
+    })
+  }
   return createViewportState(state.viewportSize, state.documentSize, {
     x: state.camera.x + delta.x,
     y: state.camera.y + delta.y,
@@ -380,6 +468,7 @@ export function clampCamera(
     y: clampedY,
     zoom: clampedZoom,
     mirrorX: state.camera.mirrorX ?? false,
+    rotation: state.camera.rotation ?? 0,
   })
 }
 
