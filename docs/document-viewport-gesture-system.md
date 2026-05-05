@@ -132,3 +132,185 @@ For Painter's Dungeon:
 - Do not recreate the document from viewport size
 
 Painter's Dungeon should use the engine's coordinate mapping facilities rather than implementing its own screen-to-document math. The `@drawtopia/engine-web` package exports `fromEngineViewport`, `screenToDocumentPoint`, `documentToScreenPoint`, and `isScreenPointInsideDocument` for this purpose.
+
+---
+
+## Canvas View Phase 2A
+
+### Overview
+
+Canvas View Phase 2A adds display-only viewport camera controls to the Drawing Engine: Flip View (horizontal mirror preview), Fit View, 100% / Actual Size, and Restore View. These are implemented entirely at the engine viewport transform level — no CSS hacks, no DOM wrapping, no document-pixel mutation.
+
+### Viewport Camera State
+
+`engine.getViewport()` returns a `ViewportState` with these fields:
+
+```ts
+interface ViewportState {
+  translation: { x: number; y: number }  // document top-left in screen pixels
+  scale: number                           // zoom factor
+  rotation: number                        // radians (0 for canvas)
+  viewportSize: Size
+  devicePixelRatio: number
+  documentSize: Size
+  mirrorX?: boolean                       // display-only horizontal mirror
+}
+```
+
+`mirrorX` is **display-only**. It does NOT modify document pixels, stroke data, or export output.
+
+### Camera Intents
+
+All camera changes go through `engine.applyCameraIntent(intent)`:
+
+```ts
+// Fit View — center document with pasteboard visible; saves previous view
+{ kind: 'zoom_to_fit' }
+
+// 100% / Actual Size — zoom to 1.0, center document; saves previous view
+{ kind: 'actual_size' }
+
+// Restore View — return to saved previous view (translation, scale, rotation, mirrorX)
+{ kind: 'restore_view' }
+
+// Flip View — toggle display-only horizontal mirror
+{ kind: 'toggle_mirror' }
+
+// Explicitly set mirror state (true or false)
+{ kind: 'set_mirror', mirrorX: true }
+{ kind: 'set_mirror', mirrorX: false }
+
+// Existing intents (unchanged)
+{ kind: 'pan_by', dx, dy }
+{ kind: 'zoom_by', factor, origin }
+{ kind: 'zoom_to', scale, origin? }
+{ kind: 'reset' }
+```
+
+### Flip View / Horizontal Mirror
+
+Flip View is implemented through the engine's viewport transform matrix.
+
+**Normal mode:**
+```
+screenX = translation.x + docX * scale
+screenY = translation.y + docY * scale
+```
+
+**Mirrored mode:**
+```
+screenX = translation.x + (documentWidth - docX) * scale
+screenY = translation.y + docY * scale
+```
+
+The matrix equivalent (no rotation):
+```
+translate(tx + docW*scale, ty) * scale(-scale, scale)
+```
+
+The inverse of this matrix is used for input mapping, so drawing stays aligned under the pointer while mirrored.
+
+Key properties:
+- Mirror is **display-only** — document pixels and strokes are unchanged
+- Export **ignores mirrorX** — `engine.exportFlat({ region: { kind: 'document' } })` produces unmirrored output
+- Drawing **stays aligned** under the pointer because the same transform (and its inverse) govern both rendering and input mapping
+- Host apps call `engine.applyCameraIntent({ kind: 'toggle_mirror' })` — no CSS `scaleX(-1)` or DOM wrapping
+
+### Fit View
+
+Fit View:
+1. Saves the current view to `_previousView`
+2. Computes `scale = min(vpW/docW, vpH/docH)` clamped to `[minScale, maxScale]`
+3. Centers the document: `tx = (vpW - docW*scale)/2`, `ty = (vpH - docH*scale)/2`
+4. Resets `rotation = 0` and `mirrorX = false`
+
+### Actual Size / 100%
+
+Actual Size:
+1. Saves the current view to `_previousView`
+2. Sets `scale = 1.0` clamped to `[minScale, maxScale]`
+3. Centers: `tx = (vpW - docW)/2`, `ty = (vpH - docH)/2`
+4. **Preserves `mirrorX`** — if you were mirrored, you stay mirrored
+
+### Restore View
+
+Restore View:
+1. Reads `_previousView` snapshot
+2. Restores `translation`, `scale`, `rotation`, `mirrorX` from that snapshot
+3. **Does NOT restore** `viewportSize`, `documentSize`, or `devicePixelRatio` — so window resizes are handled correctly
+
+If no previous view is saved, `restore_view` is a no-op.
+
+### Zoom Bounds
+
+Default zoom bounds:
+- `minScale = 0.05` (5%)
+- `maxScale = 32` (3200%)
+
+All zoom paths respect these bounds: `zoom_by`, `zoom_to`, `zoom_to_fit`, `actual_size`, wheel zoom, and pinch zoom.
+
+### Pan Constraints
+
+Pan constraints are document-aware. The document may drift partially off-screen but cannot go so far that it becomes unrecoverable.
+
+- Default bounds mode: `'none'` (unconstrained) — preserved for backward compatibility
+- Main Canvas demo: `boundsMode: 'hard'` — prevents infinite pan in normal use
+- `minVisibleMargin = min(80px, vpDim * 0.25)` — at least this much of the document stays recoverable
+
+Enable via:
+```ts
+engine.configureViewport({
+  boundsMode: 'hard', // or 'elastic'
+  minScale: 0.05,
+  maxScale: 32,
+})
+```
+
+### Export and MirrorX
+
+Export is **always unmirrored**. `engine.exportFlat({ region: { kind: 'document' } })` reads from the document scratch surface, which is never affected by the view transform or `mirrorX`.
+
+### Coordinate Mapping
+
+`@drawtopia/engine-web` provides pure helpers for viewport coordinate math:
+
+```ts
+screenToDocumentPoint(screenPt, viewportState): Point2D | null
+documentToScreenPoint(docPt, viewportState): Point2D
+fromEngineViewport(engineViewport): DocumentViewportState
+actualSizeView(state): DocumentViewportState
+restorePreviousView(current, previous): DocumentViewportState | null
+clampCamera(state, minZoom, maxZoom): DocumentViewportState
+withMirrorX(state, mirror): DocumentViewportState
+```
+
+These all account for `mirrorX`. The same transform inverse used for rendering is used for input mapping — no CSS coordinate hacks.
+
+### Rotation
+
+Rotation is **out of scope** for Phase 2A. The `composeViewportMatrix` function supports `mirrorX` for the `rotation=0` case. `fromEngineViewport` explicitly notes this limitation. Adding rotation support requires updating `screenToDocumentPoint` and the document-frame overlay to use full affine transforms.
+
+### Phase 2A Summary
+
+| Feature | Status |
+|---------|--------|
+| `mirrorX` in ViewportState | ✅ |
+| `mirrorX` in viewport transform matrix | ✅ |
+| `toggle_mirror` intent | ✅ |
+| `set_mirror` intent | ✅ |
+| `actual_size` intent | ✅ |
+| `restore_view` intent | ✅ |
+| Previous-view snapshot (deep clone) | ✅ |
+| Previous view NOT restored for viewportSize/documentSize/devicePixelRatio | ✅ |
+| Zoom bounds enforced on all paths | ✅ |
+| Pan constraints (document-aware, opt-in via `boundsMode`) | ✅ |
+| `screenToDocumentPoint` accounts for mirrorX | ✅ |
+| `documentToScreenPoint` accounts for mirrorX | ✅ |
+| `fromEngineViewport` preserves mirrorX | ✅ |
+| `actualSizeView` preserves mirrorX | ✅ |
+| `restorePreviousView` copies mirrorX | ✅ |
+| `clampCamera` preserves mirrorX | ✅ |
+| `fitDocumentToViewport` sets mirrorX=false | ✅ |
+| Export ignores mirrorX | ✅ |
+| Demo toolbar: Fit, 100%, Restore, Flip, Zoom % | ✅ |
+| CSS scaleX canvas transform | ❌ None added |

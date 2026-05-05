@@ -14,4 +14,5 @@ export {
   screenToDocumentPoint, documentToScreenPoint,
   isScreenPointInsideDocument, zoomAtScreenPoint, panByScreenDelta,
   fromEngineViewport,
+  actualSizeView, restorePreviousView, clampCamera, withMirrorX,
 } from './document-viewport.js'

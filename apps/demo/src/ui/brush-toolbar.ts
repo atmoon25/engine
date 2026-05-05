@@ -188,11 +188,6 @@ export const wireBrushToolbar = (deps: {
     engine.requestRender()
   })
 
-  // ---- reset view ----
-  byId<HTMLButtonElement>('btn-reset-view').addEventListener('click', () => {
-    engine.applyCameraIntent({ kind: 'zoom_to_fit' })
-  })
-
   // ---- export ----
   byId<HTMLButtonElement>('btn-export').addEventListener('click', async () => {
     const r = await engine.exportFlat({

@@ -64,6 +64,13 @@ const engine = createDrawingEngine({
   deterministicTick,
 })
 
+// Enable document-aware pan constraints + zoom bounds for main Canvas tab
+engine.configureViewport({
+  boundsMode: 'hard',
+  minScale: 0.05,
+  maxScale: 32,
+})
+
 // All family presets + the eraser are registered up-front so the toolbar can
 // switch among them without round-tripping through the engine.
 const workbench = createBrushWorkbench(engine, allDemoPresets, defaultDemoBrushId)
@@ -814,6 +821,51 @@ zoomOutBtn?.addEventListener('click', () => {
   const vp = engine.getViewport()
   const center = { x: vp.viewportSize.width / 2, y: vp.viewportSize.height / 2 }
   engine.applyCameraIntent({ kind: 'zoom_by', factor: 1 / 1.3, origin: center })
+  engine.requestRender()
+})
+
+// New canvas view buttons
+const actualSizeBtn = document.getElementById('btn-actual-size') as HTMLButtonElement | null
+const restoreViewBtn = document.getElementById('btn-restore-view') as HTMLButtonElement | null
+const flipViewBtn = document.getElementById('btn-flip-view') as HTMLButtonElement | null
+const zoomPct = document.getElementById('zoom-pct') as HTMLElement | null
+
+// Update zoom % display AND flip button active state from viewport_changed
+const updateViewControls = (): void => {
+  const vp = engine.getViewport()
+  if (zoomPct) {
+    zoomPct.textContent = `${Math.round(vp.scale * 100)}%`
+  }
+  if (flipViewBtn) {
+    flipViewBtn.classList.toggle('active', !!vp.mirrorX)
+    flipViewBtn.setAttribute('aria-pressed', vp.mirrorX ? 'true' : 'false')
+  }
+}
+engine.on('viewport_changed', updateViewControls)
+updateViewControls()
+
+// Fit View button (existing btn-reset-view)
+const resetViewBtn = document.getElementById('btn-reset-view') as HTMLButtonElement | null
+resetViewBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'zoom_to_fit' })
+  engine.requestRender()
+})
+
+// 100% / Actual Size
+actualSizeBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'actual_size' })
+  engine.requestRender()
+})
+
+// Restore View
+restoreViewBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'restore_view' })
+  engine.requestRender()
+})
+
+// Flip View
+flipViewBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'toggle_mirror' })
   engine.requestRender()
 })
 

@@ -6,6 +6,8 @@ import { applyPanBounds, clampScale, defaultViewportConstraints } from './constr
 export class ViewportController {
   private state: ViewportState
   private constraints: ViewportConstraints
+  /** Snapshot of the view state before fit/size actions — used for restore_view. */
+  private _previousView: ViewportState | null = null
 
   constructor(documentSize: Size, viewportSize: Size = documentSize, devicePixelRatio = 1) {
     this.state = {
@@ -37,7 +39,24 @@ export class ViewportController {
 
   getConstraints(): ViewportConstraints { return this.constraints }
   getState(): ViewportState { return this.state }
+  /** Returns the previous view snapshot used for restore_view. */
+  getPreviousView(): ViewportState | null { return this._previousView }
   getTransform(): ViewportTransform { return buildViewportTransform(this.state) }
+
+  private savePreviousView(): void {
+    // Deep clone to avoid mutation if state is updated in-place later.
+    // Type assertion needed — with exactOptionalPropertyTypes, assigning
+    // undefined explicitly to an optional boolean field is a type error.
+    this._previousView = {
+      translation: { ...this.state.translation },
+      scale: this.state.scale,
+      rotation: this.state.rotation,
+      mirrorX: this.state.mirrorX,
+      viewportSize: { ...this.state.viewportSize },
+      documentSize: { ...this.state.documentSize },
+      devicePixelRatio: this.state.devicePixelRatio,
+    } as ViewportState
+  }
 
   /** Axis-aligned document-space rect covering the visible viewport window. */
   getVisibleDocumentRect(): { x: number; y: number; width: number; height: number } {
@@ -108,6 +127,7 @@ export class ViewportController {
         return
       }
       case 'reset': {
+        this.savePreviousView()
         this.state = this.withBoundsApplied({
           ...this.state,
           translation: { x: 0, y: 0 },
@@ -117,12 +137,55 @@ export class ViewportController {
         return
       }
       case 'zoom_to_fit': {
+        this.savePreviousView()
         const sx = this.state.viewportSize.width / Math.max(1, this.state.documentSize.width)
         const sy = this.state.viewportSize.height / Math.max(1, this.state.documentSize.height)
         const fit = clampScale(Math.min(sx, sy), this.constraints)
         const tx = (this.state.viewportSize.width - this.state.documentSize.width * fit) / 2
         const ty = (this.state.viewportSize.height - this.state.documentSize.height * fit) / 2
-        this.state = this.withBoundsApplied({ ...this.state, scale: fit, rotation: 0, translation: { x: tx, y: ty } })
+        this.state = this.withBoundsApplied({
+          ...this.state,
+          scale: fit,
+          rotation: 0,
+          mirrorX: false,
+          translation: { x: tx, y: ty },
+        })
+        return
+      }
+      case 'actual_size': {
+        this.savePreviousView()
+        const scale = clampScale(1, this.constraints)
+        const tx = (this.state.viewportSize.width - this.state.documentSize.width * scale) / 2
+        const ty = (this.state.viewportSize.height - this.state.documentSize.height * scale) / 2
+        this.state = this.withBoundsApplied({
+          ...this.state,
+          scale,
+          translation: { x: tx, y: ty },
+        })
+        return
+      }
+      case 'toggle_mirror': {
+        this.state = { ...this.state, mirrorX: !this.state.mirrorX }
+        return
+      }
+      case 'set_mirror': {
+        this.state = { ...this.state, mirrorX: intent.mirrorX }
+        return
+      }
+      case 'restore_view': {
+        const prev = this._previousView
+        if (!prev) return
+        // Restore only the camera fields onto the current viewport/document size.
+        // Restoring viewportSize/documentSize/devicePixelRatio from a stale snapshot
+        // would cause mis-match after window resize.
+        const restored: ViewportState = {
+          ...this.state,
+          translation: { ...prev.translation },
+          scale: prev.scale,
+          rotation: prev.rotation,
+          mirrorX: prev.mirrorX,
+        } as ViewportState
+        this.state = this.withBoundsApplied(restored)
         return
       }
       case 'focus_bounds': {
