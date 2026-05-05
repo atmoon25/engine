@@ -869,6 +869,47 @@ flipViewBtn?.addEventListener('click', () => {
   engine.requestRender()
 })
 
+// Rotation controls
+const rotateLeftBtn = document.getElementById('btn-rotate-left') as HTMLButtonElement | null
+const rotateRightBtn = document.getElementById('btn-rotate-right') as HTMLButtonElement | null
+const resetRotationBtn = document.getElementById('btn-reset-rotation') as HTMLButtonElement | null
+const rotationDeg = document.getElementById('rotation-deg') as HTMLElement | null
+
+// Update rotation display
+const updateRotationDisplay = (): void => {
+  const vp = engine.getViewport()
+  if (rotationDeg) {
+    const degrees = Math.round((vp.rotation * 180) / Math.PI)
+    rotationDeg.textContent = `${degrees}°`
+  }
+}
+engine.on('viewport_changed', updateRotationDisplay)
+updateRotationDisplay()
+
+// Get viewport center for rotation origin
+const getViewportCenter = (): { x: number; y: number } => {
+  const vp = engine.getViewport()
+  return { x: vp.viewportSize.width / 2, y: vp.viewportSize.height / 2 }
+}
+
+// Rotate left 15°
+rotateLeftBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'rotate_by', delta: -15 * (Math.PI / 180), origin: getViewportCenter() })
+  engine.requestRender()
+})
+
+// Rotate right 15°
+rotateRightBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'rotate_by', delta: 15 * (Math.PI / 180), origin: getViewportCenter() })
+  engine.requestRender()
+})
+
+// Reset rotation
+resetRotationBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'reset_rotation' })
+  engine.requestRender()
+})
+
 window.addEventListener('beforeunload', () => {
   clearInterval(fxPoll)
   historyOff()

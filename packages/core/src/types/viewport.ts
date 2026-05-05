@@ -39,4 +39,5 @@ export type CameraIntent =
   | { readonly kind: 'actual_size' }
   | { readonly kind: 'toggle_mirror' }
   | { readonly kind: 'set_mirror'; readonly mirrorX: boolean }
+  | { readonly kind: 'reset_rotation' }
   | { readonly kind: 'restore_view' }

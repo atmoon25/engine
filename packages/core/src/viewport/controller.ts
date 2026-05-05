@@ -172,6 +172,18 @@ export class ViewportController {
         this.state = { ...this.state, mirrorX: intent.mirrorX }
         return
       }
+      case 'reset_rotation': {
+        if (this.state.rotation === 0) return
+        const scale = this.state.scale
+        const tx = (this.state.viewportSize.width - this.state.documentSize.width * scale) / 2
+        const ty = (this.state.viewportSize.height - this.state.documentSize.height * scale) / 2
+        this.state = this.withBoundsApplied({
+          ...this.state,
+          rotation: 0,
+          translation: { x: tx, y: ty },
+        })
+        return
+      }
       case 'restore_view': {
         const prev = this._previousView
         if (!prev) return
