@@ -181,6 +181,68 @@ describe('restorePreviousView', () => {
     )
     expect(restorePreviousView(current, null)).toBeNull()
   })
+
+  it('restores previous mirrorX=true', () => {
+    const current = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 0, y: 0, zoom: 1, mirrorX: false },
+    )
+    const prev = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 100, y: 50, zoom: 2, mirrorX: true },
+    )
+    const restored = restorePreviousView(current, prev)
+    expect(restored!.camera.mirrorX).toBe(true)
+  })
+
+  it('restores previous mirrorX=false', () => {
+    const current = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 0, y: 0, zoom: 1, mirrorX: true },
+    )
+    const prev = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 100, y: 50, zoom: 2, mirrorX: false },
+    )
+    const restored = restorePreviousView(current, prev)
+    expect(restored!.camera.mirrorX).toBe(false)
+  })
+
+  it('preserves current mirrorX=true when previous omits mirrorX', () => {
+    // Construct previous WITHOUT a mirrorX field (mirrorX is optional)
+    const current = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 0, y: 0, zoom: 1, mirrorX: true },
+    )
+    const prev = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 100, y: 50, zoom: 2 },
+    )
+    // prev.camera.mirrorX is undefined
+    const restored = restorePreviousView(current, prev)
+    expect(restored!.camera.mirrorX).toBe(true)
+  })
+
+  it('leaves mirrorX undefined when both current and previous omit it', () => {
+    const current = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 0, y: 0, zoom: 1 },
+    )
+    const prev = createViewportState(
+      { width: 800, height: 600 },
+      { width: 1024, height: 768 },
+      { x: 100, y: 50, zoom: 2 },
+    )
+    const restored = restorePreviousView(current, prev)
+    expect(restored!.camera.mirrorX).toBeUndefined()
+  })
 })
 
 describe('clampCamera', () => {

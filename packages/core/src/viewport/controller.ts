@@ -154,11 +154,12 @@ export class ViewportController {
       }
       case 'actual_size': {
         this.savePreviousView()
-        const tx = (this.state.viewportSize.width - this.state.documentSize.width) / 2
-        const ty = (this.state.viewportSize.height - this.state.documentSize.height) / 2
+        const scale = clampScale(1, this.constraints)
+        const tx = (this.state.viewportSize.width - this.state.documentSize.width * scale) / 2
+        const ty = (this.state.viewportSize.height - this.state.documentSize.height * scale) / 2
         this.state = this.withBoundsApplied({
           ...this.state,
-          scale: clampScale(1, this.constraints),
+          scale,
           translation: { x: tx, y: ty },
         })
         return

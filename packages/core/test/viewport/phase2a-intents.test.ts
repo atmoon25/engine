@@ -63,6 +63,34 @@ describe('actual_size intent', () => {
     expect(prev).not.toBeNull()
     expect(prev!.scale).toBeCloseTo(3, 6)
   })
+
+  it('centers using clamped minScale when min > 1', () => {
+    // viewport 500x300, doc 100x100, minScale=2 → clamped scale=2
+    // centered tx = (500 - 100*2)/2 = 150, ty = (300 - 100*2)/2 = 50
+    const v = new ViewportController(
+      { width: 100, height: 100 },  // document (smaller than viewport)
+      { width: 500, height: 300 },  // viewport
+    )
+    v.configure({ minScale: 2, maxScale: 10 })
+    v.apply({ kind: 'actual_size' })
+    expect(v.getState().scale).toBe(2)
+    expect(v.getState().translation.x).toBeCloseTo(150, 4)
+    expect(v.getState().translation.y).toBeCloseTo(50, 4)
+  })
+
+  it('centers using clamped maxScale when max < 1', () => {
+    // viewport 500x300, doc 100x100, maxScale=0.5 → clamped scale=0.5
+    // centered tx = (500 - 100*0.5)/2 = 225, ty = (300 - 100*0.5)/2 = 125
+    const v = new ViewportController(
+      { width: 100, height: 100 },  // document (smaller than viewport)
+      { width: 500, height: 300 },  // viewport
+    )
+    v.configure({ minScale: 0.05, maxScale: 0.5 })
+    v.apply({ kind: 'actual_size' })
+    expect(v.getState().scale).toBe(0.5)
+    expect(v.getState().translation.x).toBeCloseTo(225, 4)
+    expect(v.getState().translation.y).toBeCloseTo(125, 4)
+  })
 })
 
 describe('restore_view intent', () => {

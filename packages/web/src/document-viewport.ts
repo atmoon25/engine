@@ -262,11 +262,14 @@ export function restorePreviousView(
   previous: DocumentViewportState | null,
 ): DocumentViewportState | null {
   if (!previous) return null
+  // Use previous mirrorX if defined; otherwise preserve current mirrorX.
+  // Only explicit true/false from previous overrides current.
+  const mirrorX = previous.camera.mirrorX ?? current.camera.mirrorX
   return createViewportState(current.viewportSize, current.documentSize, {
     x: previous.camera.x,
     y: previous.camera.y,
     zoom: previous.camera.zoom,
-    mirrorX: previous.camera.mirrorX ?? false,
+    ...(mirrorX !== undefined ? { mirrorX } : {}),
   })
 }
 
