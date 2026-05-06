@@ -3,6 +3,7 @@ import {
   createMaterialsModule,
   createWetSimulationModule,
   documentId,
+  buildDocumentPresentation,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { createWebInputAdapter, standardPolicy, noneRejection, fromEngineViewport, screenToDocumentPoint } from '@drawtopia/engine-web'
@@ -794,8 +795,8 @@ if (drawDiagnostics && showDrawDiagnostics) {
 engine.applyCameraIntent({ kind: 'zoom_to_fit' })
 engine.requestRender()
 
-// Document-frame overlay — positioned/sized to match the document's visual
-// rect in screen space. Updated on every viewport change.
+// Document-frame overlay — driven by core's presentation transform.
+// No separate matrix math. Consumes the same geometry as rendering.
 const documentFrame = document.getElementById('document-frame') as HTMLElement | null
 const updateDocumentFrame = (): void => {
   if (!documentFrame) return
@@ -803,48 +804,20 @@ const updateDocumentFrame = (): void => {
   const snapshot = engine.getSnapshot()
   if (!snapshot) return
 
-  const { rotation = 0, mirrorX = false } = vp
-  const scale = vp.scale
-  const tx = vp.translation.x
-  const ty = vp.translation.y
   const docW = snapshot.size.width
   const docH = snapshot.size.height
-  const vpW = vp.viewportSize.width
-  const vpH = vp.viewportSize.height
 
-  // Center the frame in the viewport as the zero-rotation state
-  const frameLeft = (vpW - docW * scale) / 2
-  const frameTop = (vpH - docH * scale) / 2
-  documentFrame.style.left = `${frameLeft}px`
-  documentFrame.style.top = `${frameTop}px`
-  documentFrame.style.width = `${docW * scale}px`
-  documentFrame.style.height = `${docH * scale}px`
+  // Use core's single source of truth for document presentation geometry
+  const presentation = buildDocumentPresentation(vp)
+  const m = presentation.matrix
 
-  if (rotation === 0 && !mirrorX) {
-    documentFrame.style.transform = ''
-    return
-  }
-
-  const cosR = Math.cos(rotation)
-  const sinR = Math.sin(rotation)
-  let a: number, b: number, c: number, d: number
-
-  if (mirrorX) {
-    // R(r) * S(-s,s) matrix: a=-cosR*s, b=-sinR*s, c=-sinR*s, d=cosR*s
-    a = -cosR * scale
-    b = -sinR * scale
-    c = -sinR * scale
-    d = cosR * scale
-  } else {
-    // R(r) * S(s,s) matrix: a=cosR*s, b=sinR*s, c=-sinR*s, d=cosR*s
-    a = cosR * scale
-    b = sinR * scale
-    c = -sinR * scale
-    d = cosR * scale
-  }
-  // transform-origin: center center is set in CSS, so the transform applies
-  // around the frame's center (which equals the viewport center)
-  documentFrame.style.transform = `matrix(${a}, ${b}, ${c}, ${d}, 0, 0)`
+  // Position frame at document origin with untransformed size,
+  // then apply the exact affine matrix from the engine.
+  documentFrame.style.left = `0px`
+  documentFrame.style.top = `0px`
+  documentFrame.style.width = `${docW}px`
+  documentFrame.style.height = `${docH}px`
+  documentFrame.style.transform = `matrix(${m.a}, ${m.b}, ${m.c}, ${m.d}, ${m.tx}, ${m.ty})`
 }
 const viewportChangedOff = engine.on('viewport_changed', updateDocumentFrame)
 updateDocumentFrame()
