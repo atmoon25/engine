@@ -18,6 +18,13 @@
  * in screen pixels, and `zoom` = scale factor from document → screen.
  */
 
+import {
+  buildDocumentPresentation,
+  documentToViewport,
+  viewportToDocument,
+} from '@drawtopia/engine-core'
+import type { ViewportState } from '@drawtopia/engine-core'
+
 export type Size2D = { width: number; height: number }
 export type Point2D = { x: number; y: number }
 
@@ -27,6 +34,8 @@ export type DocumentCamera = {
   zoom: number
   /** Display-only horizontal mirror. Does NOT modify document data or export. */
   mirrorX?: boolean
+  /** View rotation in radians. Does NOT modify document data or export. */
+  rotation?: number
 }
 
 export type DocumentViewportState = {
@@ -49,6 +58,24 @@ function safeZoom(z: number): number {
   return Math.max(eps, z)
 }
 
+/** Convert web DocumentViewportState to core ViewportState. */
+function toViewportState(state: DocumentViewportState): ViewportState {
+  return {
+    translation: { x: state.camera.x, y: state.camera.y },
+    scale: state.camera.zoom,
+    rotation: state.camera.rotation ?? 0,
+    viewportSize: state.viewportSize,
+    documentSize: state.documentSize,
+    devicePixelRatio: 1,
+    mirrorX: state.camera.mirrorX ?? false,
+  }
+}
+
+/** Get the document presentation using core's single source of truth. */
+function getPresentation(state: DocumentViewportState) {
+  return buildDocumentPresentation(toViewportState(state))
+}
+
 /**
  * Derive a full `DocumentViewportState` from raw sizes and a camera.
  */
@@ -66,6 +93,7 @@ export function createViewportState(
       y: camera.y,
       zoom,
       ...(camera.mirrorX !== undefined ? { mirrorX: camera.mirrorX as boolean } : {}),
+      ...(camera.rotation !== undefined ? { rotation: camera.rotation } : {}),
     },
     documentVisualSize: {
       width: documentSize.width * zoom,
@@ -105,86 +133,58 @@ export function fitDocumentToViewport(args: {
     y: (viewportSize.height - documentSize.height * zoom) / 2,
     zoom,
     mirrorX: false,
+    rotation: 0,
   })
 }
 
 /**
- * Convert a screen point to document coordinates.
+ * Convert a screen point to a document point using the inverse viewport transform.
  * Returns `null` if the point is outside the document bounds.
- *
- * When mirrorX is true, the document is horizontally flipped.
- * Touching the LEFT of the screen draws on the RIGHT of the document
- * (Photoshop-style mirror preview). The inverse viewport transform
- * is used so that render and input use the same coordinate math.
+ * Uses core's buildDocumentPresentation to ensure consistency with engine rendering.
  */
 export function screenToDocumentPoint(
   screenPoint: Point2D,
   state: DocumentViewportState,
 ): Point2D | null {
-  const { camera, documentSize } = state
-  const zoom = camera.zoom
-
-  // Apply the inverse of the mirrored transform:
-  // screenX = camera.x + (documentWidth - docX) * zoom
-  // → docX = documentWidth - (screenX - camera.x) / zoom
-  let docX: number
-  let docY: number
-  if (camera.mirrorX) {
-    docX = documentSize.width - (screenPoint.x - camera.x) / zoom
-    docY = (screenPoint.y - camera.y) / zoom
-  } else {
-    docX = (screenPoint.x - camera.x) / zoom
-    docY = (screenPoint.y - camera.y) / zoom
-  }
-
-  if (docX < 0 || docX > documentSize.width || docY < 0 || docY > documentSize.height) {
+  const presentation = getPresentation(state)
+  const doc = viewportToDocument(presentation.transform, screenPoint)
+  if (doc.x < 0 || doc.x > state.documentSize.width || doc.y < 0 || doc.y > state.documentSize.height) {
     return null
   }
-  return { x: docX, y: docY }
+  return doc
 }
 
 /**
  * Convert a document point to screen coordinates.
- *
- * When mirrorX is true, the document is horizontally flipped.
- * The document's LEFT edge appears at the RIGHT side of the screen.
+ * Uses core's buildDocumentPresentation to ensure consistency with engine rendering.
  */
 export function documentToScreenPoint(
   documentPoint: Point2D,
   state: DocumentViewportState,
 ): Point2D {
-  const { camera } = state
-  // Apply the mirrored transform:
-  // screenX = camera.x + (documentWidth - docX) * zoom
-  let screenX: number
-  if (camera.mirrorX) {
-    screenX = camera.x + (state.documentSize.width - documentPoint.x) * camera.zoom
-  } else {
-    screenX = documentPoint.x * camera.zoom + camera.x
-  }
-  return {
-    x: screenX,
-    y: documentPoint.y * camera.zoom + camera.y,
-  }
+  const presentation = getPresentation(state)
+  return documentToViewport(presentation.transform, documentPoint)
 }
 
 /**
  * Test whether a screen point falls inside the visible document rectangle.
+ * Uses rotation-aware inverse transform when rotation is set.
  */
 export function isScreenPointInsideDocument(
   screenPoint: Point2D,
   state: DocumentViewportState,
 ): boolean {
-  const docX = (screenPoint.x - state.camera.x) / state.camera.zoom
-  const docY = (screenPoint.y - state.camera.y) / state.camera.zoom
+  const doc = screenToDocumentPoint(screenPoint, state)
+  if (!doc) return false
   return (
-    docX >= 0 && docX <= state.documentSize.width &&
-    docY >= 0 && docY <= state.documentSize.height
+    doc.x >= 0 && doc.x <= state.documentSize.width &&
+    doc.y >= 0 && doc.y <= state.documentSize.height
   )
 }
 
 /**
  * Zoom around a screen point, keeping that point anchored in document space.
+ * Uses core's presentation transform for round-trip accuracy under rotation and mirror.
  */
 export function zoomAtScreenPoint(
   state: DocumentViewportState,
@@ -192,43 +192,69 @@ export function zoomAtScreenPoint(
   nextZoom: number,
 ): DocumentViewportState {
   const clamped = Math.max(0.05, Math.min(32, nextZoom))
-  // Document point under the cursor must stay fixed after zoom.
-  const docX = (screenPoint.x - state.camera.x) / state.camera.zoom
-  const docY = (screenPoint.y - state.camera.y) / state.camera.zoom
-  const newX = screenPoint.x - docX * clamped
-  const newY = screenPoint.y - docY * clamped
+  const doc = screenToDocumentPoint(screenPoint, state)
+  if (!doc) {
+    return createViewportState(state.viewportSize, state.documentSize, {
+      x: state.camera.x,
+      y: state.camera.y,
+      zoom: clamped,
+      mirrorX: state.camera.mirrorX ?? false,
+      rotation: state.camera.rotation ?? 0,
+    })
+  }
+
+  // Round-trip: compute where doc lands with new zoom, then adjust camera.
+  const nextState = createViewportState(state.viewportSize, state.documentSize, {
+    x: state.camera.x,
+    y: state.camera.y,
+    zoom: clamped,
+    mirrorX: state.camera.mirrorX ?? false,
+    rotation: state.camera.rotation ?? 0,
+  })
+
+  const screenAfter = documentToScreenPoint(doc, nextState)
+  const newX = state.camera.x + (screenPoint.x - screenAfter.x)
+  const newY = state.camera.y + (screenPoint.y - screenAfter.y)
+
   return createViewportState(state.viewportSize, state.documentSize, {
     x: newX,
     y: newY,
     zoom: clamped,
     mirrorX: state.camera.mirrorX ?? false,
+    rotation: state.camera.rotation ?? 0,
   })
 }
 
 /**
  * Pan the document by a screen-space delta.
+ * The delta is applied directly in screen space (no rotation, no scaling).
+ * Dragging right moves the visible document right regardless of rotation.
  */
 export function panByScreenDelta(
   state: DocumentViewportState,
   delta: Point2D,
 ): DocumentViewportState {
-  return createViewportState(state.viewportSize, state.documentSize, {
+  const cam: Record<string, unknown> = {
     x: state.camera.x + delta.x,
     y: state.camera.y + delta.y,
     zoom: state.camera.zoom,
-    mirrorX: state.camera.mirrorX ?? false,
-  })
+  }
+  if (state.camera.mirrorX !== undefined) {
+    cam.mirrorX = state.camera.mirrorX as boolean
+  }
+  if (state.camera.rotation !== undefined) {
+    cam.rotation = state.camera.rotation
+  }
+  return createViewportState(state.viewportSize, state.documentSize, cam as DocumentCamera)
 }
 
 /**
  * Derive a `DocumentViewportState` from the engine's `ViewportState`.
  *
- * **Important**: this conversion assumes `rotation === 0`. When the viewport
- * is rotated, the `translation` field is a post-rotation offset, not the
- * document top-left in screen pixels. The demo does not expose rotation
- * controls (default viewport constraints set `rotationEnabled: false`), so
- * this is safe. If rotation support is added later, the document-frame
- * overlay and hit-testing must switch to full affine transforms.
+ * fromEngineViewport preserves mirrorX and rotation.
+ * For exact transformed geometry, use core buildDocumentPresentation().
+ * documentTopLeft/documentVisualSize are convenience values and are not
+ * sufficient for rotated overlays.
  */
 export function fromEngineViewport(
   s: import('@drawtopia/engine-core').ViewportState,
@@ -236,13 +262,19 @@ export function fromEngineViewport(
   return createViewportState(
     { width: s.viewportSize.width, height: s.viewportSize.height },
     { width: s.documentSize.width, height: s.documentSize.height },
-    { x: s.translation.x, y: s.translation.y, zoom: s.scale, mirrorX: s.mirrorX ?? false },
+    {
+      x: s.translation.x,
+      y: s.translation.y,
+      zoom: s.scale,
+      ...(s.mirrorX !== undefined ? { mirrorX: s.mirrorX } : {}),
+      ...(s.rotation !== undefined ? { rotation: s.rotation } : {}),
+    },
   )
 }
 
 /**
  * Return a state at 100% zoom (1.0) with the document centered.
- * Does NOT change mirrorX.
+ * Preserves mirrorX and rotation.
  */
 export function actualSizeView(state: DocumentViewportState): DocumentViewportState {
   return createViewportState(state.viewportSize, state.documentSize, {
@@ -250,27 +282,38 @@ export function actualSizeView(state: DocumentViewportState): DocumentViewportSt
     y: (state.viewportSize.height - state.documentSize.height) / 2,
     zoom: 1,
     mirrorX: state.camera.mirrorX ?? false,
+    rotation: state.camera.rotation ?? 0,
   })
 }
 
 /**
  * Restore a previous camera state. Returns null if no previous state is available.
- * Copies the camera (x, y, zoom, mirrorX) from previous.
+ * Copies the camera (x, y, zoom, mirrorX, rotation) from previous.
+ * Only restores mirrorX/rotation if previous explicitly defined them.
  */
 export function restorePreviousView(
   current: DocumentViewportState,
   previous: DocumentViewportState | null,
 ): DocumentViewportState | null {
   if (!previous) return null
-  // Use previous mirrorX if defined; otherwise preserve current mirrorX.
-  // Only explicit true/false from previous overrides current.
   const mirrorX = previous.camera.mirrorX ?? current.camera.mirrorX
-  return createViewportState(current.viewportSize, current.documentSize, {
+  const rotation = previous.camera.rotation ?? current.camera.rotation
+  const newCamera: Record<string, unknown> = {
     x: previous.camera.x,
     y: previous.camera.y,
     zoom: previous.camera.zoom,
-    ...(mirrorX !== undefined ? { mirrorX } : {}),
-  })
+  }
+  if (previous.camera.mirrorX !== undefined) {
+    newCamera.mirrorX = mirrorX
+  } else if (current.camera.mirrorX !== undefined) {
+    newCamera.mirrorX = current.camera.mirrorX
+  }
+  if (previous.camera.rotation !== undefined) {
+    newCamera.rotation = rotation
+  } else if (current.camera.rotation !== undefined) {
+    newCamera.rotation = current.camera.rotation
+  }
+  return createViewportState(current.viewportSize, current.documentSize, newCamera as DocumentCamera)
 }
 
 /**
@@ -305,6 +348,7 @@ export function clampCamera(
     y: clampedY,
     zoom: clampedZoom,
     mirrorX: state.camera.mirrorX ?? false,
+    rotation: state.camera.rotation ?? 0,
   })
 }
 

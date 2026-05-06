@@ -489,6 +489,7 @@
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2),
                     0 0 0 1px rgba(255, 255, 255, 0.05);
         z-index: 5;
+        transform-origin: 0 0;
       }
 
       /* Status bar */
@@ -1003,6 +1004,15 @@
           <button class="btn" id="btn-flip-view" title="Flip View (horizontal mirror)">Flip</button>
           <span id="zoom-pct" style="min-width:3.5em;text-align:center;padding:0 4px;">100%</span>
           <button class="btn" id="btn-export" title="Export PNG">⤓ Export</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="group">
+          <button class="btn" id="btn-rotate-left" title="Rotate left 15°">&#11454;</button>
+          <button class="btn" id="btn-rotate-right" title="Rotate right 15°">&#11455;</button>
+          <button class="btn" id="btn-reset-rotation" title="Reset rotation">0°</button>
+          <span id="rotation-deg" style="min-width:3em;text-align:center;padding:0 4px;">0°</span>
         </div>
 
         <div class="divider"></div>

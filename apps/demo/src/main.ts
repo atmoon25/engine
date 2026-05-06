@@ -3,6 +3,7 @@ import {
   createMaterialsModule,
   createWetSimulationModule,
   documentId,
+  buildDocumentPresentation,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { createWebInputAdapter, standardPolicy, noneRejection, fromEngineViewport, screenToDocumentPoint } from '@drawtopia/engine-web'
@@ -66,9 +67,11 @@ const engine = createDrawingEngine({
 
 // Enable document-aware pan constraints + zoom bounds for main Canvas tab
 engine.configureViewport({
-  boundsMode: 'hard',
+  boundsMode: 'elastic',
   minScale: 0.05,
   maxScale: 32,
+  rotationEnabled: true,
+  padding: 96,
 })
 
 // All family presets + the eraser are registered up-front so the toolbar can
@@ -793,17 +796,29 @@ if (drawDiagnostics && showDrawDiagnostics) {
 engine.applyCameraIntent({ kind: 'zoom_to_fit' })
 engine.requestRender()
 
-// Document-frame overlay — positioned/sized to match the document's visual
-// rect in screen space. Updated on every viewport change.
+// Document-frame overlay — driven by core's presentation transform.
+// No separate matrix math. Consumes the same geometry as rendering.
 const documentFrame = document.getElementById('document-frame') as HTMLElement | null
 const updateDocumentFrame = (): void => {
   if (!documentFrame) return
-  const docVpState = fromEngineViewport(engine.getViewport())
-  const tl = docVpState.documentTopLeft
-  documentFrame.style.left = `${tl.x}px`
-  documentFrame.style.top = `${tl.y}px`
-  documentFrame.style.width = `${docVpState.documentVisualSize.width}px`
-  documentFrame.style.height = `${docVpState.documentVisualSize.height}px`
+  const vp = engine.getViewport()
+  const snapshot = engine.getSnapshot()
+  if (!snapshot) return
+
+  const docW = snapshot.size.width
+  const docH = snapshot.size.height
+
+  // Use core's single source of truth for document presentation geometry
+  const presentation = buildDocumentPresentation(vp)
+  const m = presentation.matrix
+
+  // Position frame at document origin with untransformed size,
+  // then apply the exact affine matrix from the engine.
+  documentFrame.style.left = `0px`
+  documentFrame.style.top = `0px`
+  documentFrame.style.width = `${docW}px`
+  documentFrame.style.height = `${docH}px`
+  documentFrame.style.transform = `matrix(${m.a}, ${m.b}, ${m.c}, ${m.d}, ${m.tx}, ${m.ty})`
 }
 const viewportChangedOff = engine.on('viewport_changed', updateDocumentFrame)
 updateDocumentFrame()
@@ -866,6 +881,47 @@ restoreViewBtn?.addEventListener('click', () => {
 // Flip View
 flipViewBtn?.addEventListener('click', () => {
   engine.applyCameraIntent({ kind: 'toggle_mirror' })
+  engine.requestRender()
+})
+
+// Rotation controls
+const rotateLeftBtn = document.getElementById('btn-rotate-left') as HTMLButtonElement | null
+const rotateRightBtn = document.getElementById('btn-rotate-right') as HTMLButtonElement | null
+const resetRotationBtn = document.getElementById('btn-reset-rotation') as HTMLButtonElement | null
+const rotationDeg = document.getElementById('rotation-deg') as HTMLElement | null
+
+// Update rotation display
+const updateRotationDisplay = (): void => {
+  const vp = engine.getViewport()
+  if (rotationDeg) {
+    const degrees = Math.round((vp.rotation * 180) / Math.PI)
+    rotationDeg.textContent = `${degrees}°`
+  }
+}
+engine.on('viewport_changed', updateRotationDisplay)
+updateRotationDisplay()
+
+// Get viewport center for rotation origin
+const getViewportCenter = (): { x: number; y: number } => {
+  const vp = engine.getViewport()
+  return { x: vp.viewportSize.width / 2, y: vp.viewportSize.height / 2 }
+}
+
+// Rotate left 15°
+rotateLeftBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'rotate_by', delta: -15 * (Math.PI / 180), origin: getViewportCenter() })
+  engine.requestRender()
+})
+
+// Rotate right 15°
+rotateRightBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'rotate_by', delta: 15 * (Math.PI / 180), origin: getViewportCenter() })
+  engine.requestRender()
+})
+
+// Reset rotation
+resetRotationBtn?.addEventListener('click', () => {
+  engine.applyCameraIntent({ kind: 'reset_rotation' })
   engine.requestRender()
 })
 

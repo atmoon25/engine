@@ -172,6 +172,17 @@ export class ViewportController {
         this.state = { ...this.state, mirrorX: intent.mirrorX }
         return
       }
+      case 'reset_rotation': {
+        if (this.state.rotation === 0) return
+        // Preserve the document point under the viewport center.
+        // This is consistent with rotate_by/rotate_to: the point under
+        // the rotation origin stays fixed.
+        const origin = viewportCenter(this.state.viewportSize)
+        const delta = -this.state.rotation
+        const translation = rotateAboutOrigin(this.state.translation, origin, delta)
+        this.state = this.withBoundsApplied({ ...this.state, rotation: 0, translation })
+        return
+      }
       case 'restore_view': {
         const prev = this._previousView
         if (!prev) return

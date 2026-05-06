@@ -113,10 +113,12 @@ describe('fromEngineViewport', () => {
     expect(state.camera.mirrorX).toBe(true)
   })
 
-  it('defaults mirrorX to false when not set', () => {
+  it('omits mirrorX when not set (for restorePreviousView preservation)', () => {
     const engineVp = makeEngineVp()
     const state = fromEngineViewport(engineVp)
-    expect(state.camera.mirrorX).toBe(false)
+    // mirrorX is optional — undefined means "not explicitly set"
+    // so restorePreviousView can preserve the current value
+    expect('mirrorX' in state.camera).toBe(false)
   })
 
   it('maps engine translation/scale correctly', () => {

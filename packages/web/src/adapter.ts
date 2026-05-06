@@ -1,8 +1,9 @@
 import type {
   CameraIntent, ColorRGBA, DrawingEngine, LayerId, NormalizedInputEvent,
-  PaintSource, PaintSourceStrokeSamplingSpace,
-  PointerType, RasterConstraint, StrokeId, ToolMode,
+  PaintSource, PaintSourceStrokeSamplingSpace, PointerType, RasterConstraint, StrokeId, ToolMode,
+  ViewportState,
 } from '@drawtopia/engine-core'
+import { buildViewportTransform } from '@drawtopia/engine-core'
 import { CoordinateMapper } from './normalize/coordinates.js'
 import {
   normalizeBeginEvent, normalizeCancelEvent, normalizeEndEvent, normalizeMoveEvent,
@@ -533,21 +534,16 @@ const mapType = (raw: string): PointerType => {
 }
 
 const asTransform = (engine: DrawingEngine) => {
-  const state = engine.getViewport()
-  // Build a forward-only matrix from state — the mapper only uses the inverse.
-  const c = Math.cos(state.rotation), s = Math.sin(state.rotation), k = state.scale
-  const matrix = {
-    a: c * k, b: s * k, c: -s * k, d: c * k,
-    tx: state.translation.x, ty: state.translation.y,
+  const snapshot = engine.getSnapshot()
+  const viewport = engine.getViewport()
+  const state: ViewportState = {
+    translation: viewport.translation,
+    scale: viewport.scale,
+    rotation: viewport.rotation ?? 0,
+    viewportSize: viewport.viewportSize,
+    documentSize: snapshot?.size ?? { width: 1, height: 1 },
+    devicePixelRatio: viewport.devicePixelRatio,
+    mirrorX: viewport.mirrorX ?? false,
   }
-  const det = matrix.a * matrix.d - matrix.b * matrix.c
-  const inv = det === 0 ? { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } : {
-    a: matrix.d / det,
-    b: -matrix.b / det,
-    c: -matrix.c / det,
-    d: matrix.a / det,
-    tx: (matrix.c * matrix.ty - matrix.d * matrix.tx) / det,
-    ty: (matrix.b * matrix.tx - matrix.a * matrix.ty) / det,
-  }
-  return { matrix, inverse: inv }
+  return buildViewportTransform(state)
 }

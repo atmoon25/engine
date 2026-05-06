@@ -74,6 +74,8 @@ export {
   visibleDocumentRect,
 } from './viewport/transform.js'
 export { defaultViewportConstraints, clampScale, applyPanBounds } from './viewport/constraints.js'
+export { buildDocumentPresentation } from './viewport/presentation.js'
+export type { DocumentPresentation } from './viewport/presentation.js'
 export type {
   FlatExportOptions, FlatExportResult, ExportFormat, ExportBackground, ExportRegion,
 } from './types/export.js'
