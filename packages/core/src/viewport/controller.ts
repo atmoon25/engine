@@ -174,14 +174,13 @@ export class ViewportController {
       }
       case 'reset_rotation': {
         if (this.state.rotation === 0) return
-        const scale = this.state.scale
-        const tx = (this.state.viewportSize.width - this.state.documentSize.width * scale) / 2
-        const ty = (this.state.viewportSize.height - this.state.documentSize.height * scale) / 2
-        this.state = this.withBoundsApplied({
-          ...this.state,
-          rotation: 0,
-          translation: { x: tx, y: ty },
-        })
+        // Preserve the document point under the viewport center.
+        // This is consistent with rotate_by/rotate_to: the point under
+        // the rotation origin stays fixed.
+        const origin = viewportCenter(this.state.viewportSize)
+        const delta = -this.state.rotation
+        const translation = rotateAboutOrigin(this.state.translation, origin, delta)
+        this.state = this.withBoundsApplied({ ...this.state, rotation: 0, translation })
         return
       }
       case 'restore_view': {

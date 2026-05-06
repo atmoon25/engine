@@ -1,4 +1,4 @@
-import type { AffineMatrix, DocumentPoint, Vec2 } from '../types/primitives.js'
+import type { AffineMatrix } from '../types/primitives.js'
 import type { ViewportState, ViewportTransform } from '../types/viewport.js'
 import { buildViewportTransform, documentToViewport } from './transform.js'
 

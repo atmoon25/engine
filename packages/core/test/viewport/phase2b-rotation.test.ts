@@ -267,8 +267,7 @@ describe('restore_view does not restore stale viewportSize/documentSize/devicePi
     v.configure({ rotationEnabled: true })
     v.apply({ kind: 'zoom_to', scale: 2 })
     v.apply({ kind: 'rotate_by', delta: Math.PI / 4, origin: { x: 100, y: 100 } })
-    v.apply({ kind: 'save_previous' as any }) // trigger save via zoom_to_fit first
-    // Save via zoom_to_fit
+    // Save via zoom_to_fit; zoom_to_fit saves previous view before resetting.
     v.apply({ kind: 'zoom_to_fit' })
     // Simulate viewport resize
     v.setSize({ width: 400, height: 400 }, 1)
