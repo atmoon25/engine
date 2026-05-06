@@ -22,6 +22,11 @@ export class TwoFingerGesture {
   private lastDistance: number | null = null
   private lastAngle: number | null = null
 
+  // Session-start baselines for threshold accumulation (not reset until gesture ends).
+  private startCenter: { x: number; y: number } | null = null
+  private startDistance: number | null = null
+  private startAngle: number | null = null
+
   // Per-session gesture activation state — once an axis crosses its
   // threshold it stays active so slow fine movements keep working.
   private panActive = false
@@ -40,9 +45,18 @@ export class TwoFingerGesture {
     if (this.active.size === 2) {
       const [a, b] = Array.from(this.active.values())
       if (!a || !b) return
-      this.lastCenter = midpoint(a, b)
-      this.lastDistance = dist(a, b)
-      this.lastAngle = Math.atan2(b.y - a.y, b.x - a.x)
+      const center = midpoint(a, b)
+      const distance = dist(a, b)
+      const angle = Math.atan2(b.y - a.y, b.x - a.x)
+
+      // Set session baselines + last-known for incremental emission
+      this.startCenter = center
+      this.startDistance = distance
+      this.startAngle = angle
+      this.lastCenter = center
+      this.lastDistance = distance
+      this.lastAngle = angle
+
       // Reset activation state for each new 2-finger session
       this.panActive = false
       this.zoomActive = false
@@ -61,38 +75,41 @@ export class TwoFingerGesture {
     const distance = dist(a, b)
     const angle = Math.atan2(b.y - a.y, b.x - a.x)
 
-    if (this.lastCenter) {
-      const dx = center.x - this.lastCenter.x
-      const dy = center.y - this.lastCenter.y
-      const panDist = Math.hypot(dx, dy)
-      // Activate pan only once midpoint moves beyond threshold
-      if (!this.panActive && panDist >= TwoFingerGesture.PAN_THRESHOLD_PX) {
+    // PAN: threshold against session start, emit incremental from last frame
+    if (this.startCenter) {
+      const totalDx = center.x - this.startCenter.x
+      const totalDy = center.y - this.startCenter.y
+      const totalPanDist = Math.hypot(totalDx, totalDy)
+      // Activate once total movement from session start crosses threshold
+      if (!this.panActive && totalPanDist >= TwoFingerGesture.PAN_THRESHOLD_PX) {
         this.panActive = true
       }
-      if (this.panActive && (dx !== 0 || dy !== 0)) {
-        this.emit({ kind: 'pan_by', dx, dy })
+      if (this.panActive && this.lastCenter && (center.x !== this.lastCenter.x || center.y !== this.lastCenter.y)) {
+        this.emit({ kind: 'pan_by', dx: center.x - this.lastCenter.x, dy: center.y - this.lastCenter.y })
       }
     }
 
-    if (this.lastDistance !== null && distance > 0) {
-      const factor = distance / this.lastDistance
-      // Activate zoom only once scale change exceeds threshold
-      if (!this.zoomActive && Math.abs(factor - 1) >= TwoFingerGesture.PINCH_ZOOM_THRESHOLD) {
+    // ZOOM: threshold against session start, emit incremental from last frame
+    if (this.startDistance !== null && distance > 0 && this.lastDistance !== null) {
+      const totalFactor = distance / this.startDistance
+      if (!this.zoomActive && Math.abs(totalFactor - 1) >= TwoFingerGesture.PINCH_ZOOM_THRESHOLD) {
         this.zoomActive = true
       }
-      if (this.zoomActive && Math.abs(factor - 1) > 1e-4) {
-        this.emit({ kind: 'zoom_by', factor, origin: { x: center.x, y: center.y } })
+      const frameFactor = distance / this.lastDistance
+      if (this.zoomActive && Math.abs(frameFactor - 1) > 1e-4) {
+        this.emit({ kind: 'zoom_by', factor: frameFactor, origin: { x: center.x, y: center.y } })
       }
     }
 
-    if (this.lastAngle !== null) {
-      const delta = normalizeAngle(angle - this.lastAngle)
-      // Activate rotation only once angle change exceeds threshold
-      if (!this.rotateActive && Math.abs(delta) >= TwoFingerGesture.ROTATION_THRESHOLD_RAD) {
+    // ROTATION: threshold against session start, emit incremental from last frame
+    if (this.startAngle !== null && this.lastAngle !== null) {
+      const totalDelta = normalizeAngle(angle - this.startAngle)
+      if (!this.rotateActive && Math.abs(totalDelta) >= TwoFingerGesture.ROTATION_THRESHOLD_RAD) {
         this.rotateActive = true
       }
-      if (this.rotateActive && Math.abs(delta) > 1e-4) {
-        this.emit({ kind: 'rotate_by', delta, origin: { x: center.x, y: center.y } })
+      const frameDelta = normalizeAngle(angle - this.lastAngle)
+      if (this.rotateActive && Math.abs(frameDelta) > 1e-4) {
+        this.emit({ kind: 'rotate_by', delta: frameDelta, origin: { x: center.x, y: center.y } })
       }
     }
 
@@ -107,6 +124,9 @@ export class TwoFingerGesture {
       this.lastCenter = null
       this.lastDistance = null
       this.lastAngle = null
+      this.startCenter = null
+      this.startDistance = null
+      this.startAngle = null
       this.panActive = false
       this.zoomActive = false
       this.rotateActive = false
@@ -118,6 +138,9 @@ export class TwoFingerGesture {
     this.lastCenter = null
     this.lastDistance = null
     this.lastAngle = null
+    this.startCenter = null
+    this.startDistance = null
+    this.startAngle = null
     this.panActive = false
     this.zoomActive = false
     this.rotateActive = false

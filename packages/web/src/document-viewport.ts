@@ -227,46 +227,34 @@ export function zoomAtScreenPoint(
 
 /**
  * Pan the document by a screen-space delta.
+ * The delta is applied directly in screen space (no rotation, no scaling).
+ * Dragging right moves the visible document right regardless of rotation.
  */
 export function panByScreenDelta(
   state: DocumentViewportState,
   delta: Point2D,
 ): DocumentViewportState {
-  const rotation = state.camera.rotation ?? 0
-  if (rotation !== 0) {
-    // Rotate the screen-space delta by -rotation before applying.
-    // A rightward drag on screen should move the document's right edge toward
-    // the pointer, which means rotating the delta into document-space first.
-    const cosR = Math.cos(rotation)
-    const sinR = Math.sin(rotation)
-    const dx = delta.x * cosR + delta.y * sinR
-    const dy = -delta.x * sinR + delta.y * cosR
-    return createViewportState(state.viewportSize, state.documentSize, {
-      x: state.camera.x + dx,
-      y: state.camera.y + dy,
-      zoom: state.camera.zoom,
-      mirrorX: state.camera.mirrorX ?? false,
-      rotation: state.camera.rotation ?? 0,
-    })
-  }
-  return createViewportState(state.viewportSize, state.documentSize, {
+  const cam: Record<string, unknown> = {
     x: state.camera.x + delta.x,
     y: state.camera.y + delta.y,
     zoom: state.camera.zoom,
-    mirrorX: state.camera.mirrorX ?? false,
-    rotation: state.camera.rotation ?? 0,
-  })
+  }
+  if (state.camera.mirrorX !== undefined) {
+    cam.mirrorX = state.camera.mirrorX as boolean
+  }
+  if (state.camera.rotation !== undefined) {
+    cam.rotation = state.camera.rotation
+  }
+  return createViewportState(state.viewportSize, state.documentSize, cam as DocumentCamera)
 }
 
 /**
  * Derive a `DocumentViewportState` from the engine's `ViewportState`.
  *
- * **Important**: this conversion assumes `rotation === 0`. When the viewport
- * is rotated, the `translation` field is a post-rotation offset, not the
- * document top-left in screen pixels. The demo does not expose rotation
- * controls (default viewport constraints set `rotationEnabled: false`), so
- * this is safe. If rotation support is added later, the document-frame
- * overlay and hit-testing must switch to full affine transforms.
+ * fromEngineViewport preserves mirrorX and rotation.
+ * For exact transformed geometry, use core buildDocumentPresentation().
+ * documentTopLeft/documentVisualSize are convenience values and are not
+ * sufficient for rotated overlays.
  */
 export function fromEngineViewport(
   s: import('@drawtopia/engine-core').ViewportState,

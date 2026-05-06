@@ -67,10 +67,11 @@ const engine = createDrawingEngine({
 
 // Enable document-aware pan constraints + zoom bounds for main Canvas tab
 engine.configureViewport({
-  boundsMode: 'hard',
+  boundsMode: 'elastic',
   minScale: 0.05,
   maxScale: 32,
   rotationEnabled: true,
+  padding: 96,
 })
 
 // All family presets + the eraser are registered up-front so the toolbar can

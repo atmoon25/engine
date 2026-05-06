@@ -358,18 +358,37 @@ describe('clampCamera preserves rotation', () => {
 })
 
 describe('panByScreenDelta with rotation', () => {
-  it('rotates screen-space delta before applying', () => {
-    const ev = fromEngineViewport(engineViewport({
-      rotation: Math.PI / 2,
-      scale: 1,
-      translation: { x: 0, y: 0 },
-    }))
-    // Pan rightward on screen
+  it('applies screen-space delta directly while unrotated', () => {
+    const ev = fromEngineViewport(engineViewport({ rotation: 0, scale: 1, translation: { x: 0, y: 0 } }))
+    const panned = panByScreenDelta(ev, { x: 5, y: 7 })
+    expect(panned.camera.x).toBe(5)
+    expect(panned.camera.y).toBe(7)
+    expect(panned.camera.zoom).toBe(1)
+    expect(panned.camera.rotation).toBe(0)
+    expect(panned.camera.mirrorX).toBeUndefined()
+  })
+
+  it('applies screen-space delta directly while rotated', () => {
+    const ev = fromEngineViewport(engineViewport({ rotation: Math.PI / 2, scale: 1, translation: { x: 0, y: 0 } }))
+    // Pan right on screen → camera moves right
     const panned = panByScreenDelta(ev, { x: 10, y: 0 })
-    // After 90° rotation, panning right on screen should move the document LEFT (negative x)
-    // Because the document's x-axis is now pointing UP on screen
-    expect(panned.camera.x).toBeCloseTo(0, 6)
-    expect(panned.camera.y).toBeCloseTo(-10, 6)
+    expect(panned.camera.x).toBe(10)
+    expect(panned.camera.y).toBe(0)
+    expect(panned.camera.rotation).toBeCloseTo(Math.PI / 2, 9)
+  })
+
+  it('preserves rotation', () => {
+    const ev = fromEngineViewport(engineViewport({ rotation: Math.PI / 4, scale: 1, translation: { x: 0, y: 0 } }))
+    const result = panByScreenDelta(ev, { dx: 10, dy: 20 })
+    expect(result).not.toBeNull()
+    expect(result.camera.rotation).toBeCloseTo(Math.PI / 4, 9)
+  })
+
+  it('preserves mirrorX', () => {
+    const ev = fromEngineViewport(engineViewport({ rotation: Math.PI / 4, scale: 1, mirrorX: true, translation: { x: 0, y: 0 } }))
+    const result = panByScreenDelta(ev, { dx: 10, dy: 20 })
+    expect(result).not.toBeNull()
+    expect(result.camera.mirrorX).toBe(true)
   })
 })
 
