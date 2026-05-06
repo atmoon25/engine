@@ -18,7 +18,12 @@
  * in screen pixels, and `zoom` = scale factor from document → screen.
  */
 
-import { buildViewportTransform } from '@drawtopia/engine-core'
+import {
+  buildDocumentPresentation,
+  documentToViewport,
+  viewportToDocument,
+} from '@drawtopia/engine-core'
+import type { ViewportState } from '@drawtopia/engine-core'
 
 export type Size2D = { width: number; height: number }
 export type Point2D = { x: number; y: number }
@@ -53,18 +58,22 @@ function safeZoom(z: number): number {
   return Math.max(eps, z)
 }
 
-/** Build the core viewport transform for a DocumentViewportState using buildViewportTransform. */
-function getViewportMatrix(state: DocumentViewportState) {
-  const { camera, documentSize } = state
-  return buildViewportTransform({
-    translation: { x: camera.x, y: camera.y },
-    scale: camera.zoom,
-    rotation: camera.rotation ?? 0,
+/** Convert web DocumentViewportState to core ViewportState. */
+function toViewportState(state: DocumentViewportState): ViewportState {
+  return {
+    translation: { x: state.camera.x, y: state.camera.y },
+    scale: state.camera.zoom,
+    rotation: state.camera.rotation ?? 0,
     viewportSize: state.viewportSize,
-    documentSize,
+    documentSize: state.documentSize,
     devicePixelRatio: 1,
-    mirrorX: camera.mirrorX ?? false,
-  })
+    mirrorX: state.camera.mirrorX ?? false,
+  }
+}
+
+/** Get the document presentation using core's single source of truth. */
+function getPresentation(state: DocumentViewportState) {
+  return buildDocumentPresentation(toViewportState(state))
 }
 
 /**
@@ -131,41 +140,30 @@ export function fitDocumentToViewport(args: {
 /**
  * Convert a screen point to a document point using the inverse viewport transform.
  * Returns `null` if the point is outside the document bounds.
- * Uses buildViewportTransform from core to ensure consistency with engine rendering.
+ * Uses core's buildDocumentPresentation to ensure consistency with engine rendering.
  */
 export function screenToDocumentPoint(
   screenPoint: Point2D,
   state: DocumentViewportState,
 ): Point2D | null {
-  const matrix = getViewportMatrix(state)
-  const inv = matrix.inverse
-  const sx = screenPoint.x
-  const sy = screenPoint.y
-
-  // Apply inverse transform: [docX, docY] = inverse_matrix * [sx, sy]
-  const docX = inv.a * sx + inv.c * sy + inv.tx
-  const docY = inv.b * sx + inv.d * sy + inv.ty
-
-  if (docX < 0 || docX > state.documentSize.width || docY < 0 || docY > state.documentSize.height) {
+  const presentation = getPresentation(state)
+  const doc = viewportToDocument(presentation.transform, screenPoint)
+  if (doc.x < 0 || doc.x > state.documentSize.width || doc.y < 0 || doc.y > state.documentSize.height) {
     return null
   }
-  return { x: docX, y: docY }
+  return doc
 }
 
 /**
  * Convert a document point to screen coordinates.
- * Uses buildViewportTransform from core to ensure consistency with engine rendering.
+ * Uses core's buildDocumentPresentation to ensure consistency with engine rendering.
  */
 export function documentToScreenPoint(
   documentPoint: Point2D,
   state: DocumentViewportState,
 ): Point2D {
-  const matrix = getViewportMatrix(state)
-  const m = matrix.matrix
-  return {
-    x: m.a * documentPoint.x + m.c * documentPoint.y + m.tx,
-    y: m.b * documentPoint.x + m.d * documentPoint.y + m.ty,
-  }
+  const presentation = getPresentation(state)
+  return documentToViewport(presentation.transform, documentPoint)
 }
 
 /**
@@ -186,8 +184,7 @@ export function isScreenPointInsideDocument(
 
 /**
  * Zoom around a screen point, keeping that point anchored in document space.
- * Uses rotation-aware inverse transform to correctly compute the anchor document
- * point even when rotation is set.
+ * Uses core's presentation transform for round-trip accuracy under rotation and mirror.
  */
 export function zoomAtScreenPoint(
   state: DocumentViewportState,
@@ -195,11 +192,8 @@ export function zoomAtScreenPoint(
   nextZoom: number,
 ): DocumentViewportState {
   const clamped = Math.max(0.05, Math.min(32, nextZoom))
-  // Document point under the cursor must stay fixed after zoom.
-  // Use rotation-aware inverse transform to get the correct anchor point.
   const doc = screenToDocumentPoint(screenPoint, state)
   if (!doc) {
-    // Point is outside document, just zoom without changing position
     return createViewportState(state.viewportSize, state.documentSize, {
       x: state.camera.x,
       y: state.camera.y,
@@ -208,50 +202,27 @@ export function zoomAtScreenPoint(
       rotation: state.camera.rotation ?? 0,
     })
   }
-  // To keep the document point anchored at screenPoint after zoom change:
-  // newCamera = screenPoint - forwardTransform(doc, clamped, rotation, mirrorX)
-  // where forwardTransform applies scale → rotate → mirror → translate (with tx=ty=0)
-  const cosR = Math.cos(state.camera.rotation ?? 0)
-  const sinR = Math.sin(state.camera.rotation ?? 0)
-  const mirrored = state.camera.mirrorX ?? false
-  const docW = state.documentSize.width
 
-  if (mirrored) {
-    // scale → rotate → mirror(translate(docW*s, 0)*scale(-s, s))
-    // Forward: screen = T(tx,ty) * T(docW*s,0) * S(-s,s) * R(r) * S(s,s) * doc
-    // After simplifying: screenX = tx + s*docW - s*(docX*cosR - docY*sinR)
-    //                   screenY = ty + s*(docX*sinR + docY*cosR)
-    const sx = doc.x * clamped
-    const sy = doc.y * clamped
-    const rx = sx * cosR - sy * sinR
-    const ry = sx * sinR + sy * cosR
-    const mx = docW * clamped - rx  // tx + s*docW - s*(docX*cosR - docY*sinR) → tx = screenX - (s*docW - s*(...))
-    const my = ry  // screenY = ty + ry → ty = screenY - ry
-    const newX = screenPoint.x - mx
-    const newY = screenPoint.y - my
-    return createViewportState(state.viewportSize, state.documentSize, {
-      x: newX,
-      y: newY,
-      zoom: clamped,
-      mirrorX: state.camera.mirrorX ?? false,
-      rotation: state.camera.rotation ?? 0,
-    })
-  } else {
-    // scale → rotate (no mirror)
-    const sx = doc.x * clamped
-    const sy = doc.y * clamped
-    const rx = sx * cosR - sy * sinR
-    const ry = sx * sinR + sy * cosR
-    const newX = screenPoint.x - rx
-    const newY = screenPoint.y - ry
-    return createViewportState(state.viewportSize, state.documentSize, {
-      x: newX,
-      y: newY,
-      zoom: clamped,
-      mirrorX: state.camera.mirrorX ?? false,
-      rotation: state.camera.rotation ?? 0,
-    })
-  }
+  // Round-trip: compute where doc lands with new zoom, then adjust camera.
+  const nextState = createViewportState(state.viewportSize, state.documentSize, {
+    x: state.camera.x,
+    y: state.camera.y,
+    zoom: clamped,
+    mirrorX: state.camera.mirrorX ?? false,
+    rotation: state.camera.rotation ?? 0,
+  })
+
+  const screenAfter = documentToScreenPoint(doc, nextState)
+  const newX = state.camera.x + (screenPoint.x - screenAfter.x)
+  const newY = state.camera.y + (screenPoint.y - screenAfter.y)
+
+  return createViewportState(state.viewportSize, state.documentSize, {
+    x: newX,
+    y: newY,
+    zoom: clamped,
+    mirrorX: state.camera.mirrorX ?? false,
+    rotation: state.camera.rotation ?? 0,
+  })
 }
 
 /**
