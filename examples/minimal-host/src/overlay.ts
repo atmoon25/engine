@@ -20,6 +20,9 @@ export function wireDocumentFrameOverlay(args: {
     const m = presentation.matrix
     const size = snapshot.size
 
+    frame.style.left = '0px'
+    frame.style.top = '0px'
+    frame.style.transformOrigin = '0 0'
     frame.style.width = `${size.width}px`
     frame.style.height = `${size.height}px`
     frame.style.transform = `matrix(${m.a}, ${m.b}, ${m.c}, ${m.d}, ${m.tx}, ${m.ty})`

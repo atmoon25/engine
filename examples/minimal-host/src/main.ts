@@ -37,6 +37,8 @@ engine.configureViewport({
   boundsMode: 'elastic',
   minScale: 0.05,
   maxScale: 32,
+  rotationEnabled: true,
+  padding: 96,
 })
 
 // 4. Document
