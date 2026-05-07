@@ -1,0 +1,20 @@
+{
+  "name": "@drawtopia/minimal-host-example",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@drawtopia/engine-core": "workspace:*",
+    "@drawtopia/engine-renderer-webgl": "workspace:*",
+    "@drawtopia/engine-web": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0",
+    "vite": "^5.4.0"
+  }
+}

@@ -111,12 +111,6 @@ The white document appearance comes from the engine-rendered document background
 
 ---
 
-## Rotation Limitation
-
-The `fromEngineViewport()` function assumes `rotation === 0`. When rotation is 0, `translation.x/y` equals the document top-left in screen pixels, and `scale` equals the zoom factor. Default viewport constraints have `rotationEnabled: false`, so this is safe. If rotation support is added later, the document-frame overlay and `screenToDocumentPoint` must switch to full affine transforms.
-
----
-
 ## Painter's Dungeon Integration
 
 For Painter's Dungeon:
@@ -288,7 +282,7 @@ These all account for `mirrorX`. The same transform inverse used for rendering i
 
 ### Rotation
 
-Rotation is **out of scope** for Phase 2A. The `composeViewportMatrix` function supports `mirrorX` for the `rotation=0` case. `fromEngineViewport` explicitly notes this limitation. Adding rotation support requires updating `screenToDocumentPoint` and the document-frame overlay to use full affine transforms.
+Rotation is fully supported via `buildDocumentPresentation()` from `@drawtopia/engine-web`. The `screenToDocumentPoint` and `documentToScreenPoint` functions both use the affine transform and are rotation-safe. `fromEngineViewport()` preserves viewport camera fields, including rotation and mirrorX — however, convenience values like `documentTopLeft`/`documentVisualSize` are not sufficient for exact rotated overlay geometry. Host apps that need exact transformed corners, AABB, or CSS matrix should use `buildDocumentPresentation()`.
 
 ### Phase 2A Summary
 

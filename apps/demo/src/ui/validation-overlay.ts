@@ -1,4 +1,5 @@
-import type { DrawingEngine, StrokeDebugEvent, ViewportState } from '@drawtopia/engine-core'
+import type { DrawingEngine, StrokeDebugEvent } from '@drawtopia/engine-core'
+import { buildDocumentPresentation, documentToViewport } from '@drawtopia/engine-core'
 
 /**
  * Draws smoothed points and stamp centers on a 2D canvas overlay for
@@ -44,14 +45,11 @@ export const wireValidationOverlay = (deps: {
   const resizeObserver = new ResizeObserver(() => { resizeToStage(); scheduleRedraw() })
   resizeObserver.observe(stage)
 
-  const vpToPixel = (state: ViewportState, x: number, y: number) => {
-    // Document → viewport using the engine's own transform (the renderer uses
-    // the same math internally; we reconstruct it here for overlay-only use).
-    const c = Math.cos(state.rotation), s = Math.sin(state.rotation), k = state.scale
-    const px = (c * k) * x + (-s * k) * y + state.translation.x
-    const py = (s * k) * x + (c * k) * y + state.translation.y
+  const vpToPixel = (state: import('@drawtopia/engine-core').ViewportState, x: number, y: number) => {
+    const pres = buildDocumentPresentation(state)
+    const screen = documentToViewport(pres.transform, { x, y })
     const dpr = state.devicePixelRatio
-    return { px: px * dpr, py: py * dpr }
+    return { px: screen.x * dpr, py: screen.y * dpr }
   }
 
   let redrawQueued = false
