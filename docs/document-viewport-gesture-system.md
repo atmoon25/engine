@@ -282,7 +282,7 @@ These all account for `mirrorX`. The same transform inverse used for rendering i
 
 ### Rotation
 
-Rotation is fully supported via `buildDocumentPresentation()` from `@drawtopia/engine-web`. The `screenToDocumentPoint` and `documentToScreenPoint` functions both use the full affine transform and are rotation-safe. For convenience methods like `fromEngineViewport()` that assume an unrotated view, use `buildDocumentPresentation()` when you need exact geometry under rotation.
+Rotation is fully supported via `buildDocumentPresentation()` from `@drawtopia/engine-web`. The `screenToDocumentPoint` and `documentToScreenPoint` functions both use the affine transform and are rotation-safe. `fromEngineViewport()` preserves viewport camera fields, including rotation and mirrorX — however, convenience values like `documentTopLeft`/`documentVisualSize` are not sufficient for exact rotated overlay geometry. Host apps that need exact transformed corners, AABB, or CSS matrix should use `buildDocumentPresentation()`.
 
 ### Phase 2A Summary
 
