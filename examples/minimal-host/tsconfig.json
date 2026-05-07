@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": ".",
+    "skipLibCheck": true,
+    "paths": {
+      "@drawtopia/engine-core": ["../../packages/core/dist/index.d.ts"],
+      "@drawtopia/engine-web": ["../../packages/web/dist/index.d.ts"],
+      "@drawtopia/engine-renderer-webgl": ["../../packages/renderer-webgl/dist/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*"]
+}
