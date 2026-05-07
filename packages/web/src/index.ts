@@ -16,3 +16,4 @@ export {
   fromEngineViewport,
   actualSizeView, restorePreviousView, clampCamera, withMirrorX,
 } from './document-viewport.js'
+export { buildDocumentPresentation, type DocumentPresentation } from '@drawtopia/engine-core'
