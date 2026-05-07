@@ -79,9 +79,13 @@ const adapter = createWebInputAdapter({
   },
 })
 
-// 8. Initial view
-engine.applyCameraIntent({ kind: 'zoom_to_fit' })
-engine.requestRender()
+// 8. Initial view — defer zoom_to_fit until after the first layout frame so
+// the CanvasResizeObserver (wired by createWebInputAdapter via queueMicrotask)
+// has pushed the real canvas dimensions into the engine's viewport size.
+requestAnimationFrame(() => {
+  engine.applyCameraIntent({ kind: 'zoom_to_fit' })
+  engine.requestRender()
+})
 
 // 9. Overlay
 let overlay: { dispose(): void } | null = null
