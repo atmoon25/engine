@@ -3,8 +3,8 @@ import {
   type Bubble,
   type BubbleSpawnerHook,
   type DrawingEngine,
-  type ViewportState,
 } from '@drawtopia/engine-core'
+import { buildDocumentPresentation, documentToViewport } from '@drawtopia/engine-core'
 
 /**
  * Demo FX overlay: composites a bubble spawner onto a 2D canvas that sits
@@ -59,15 +59,14 @@ export const wireFxOverlay = (deps: {
   const resizeObserver = new ResizeObserver(resizeToStage)
   resizeObserver.observe(stage)
 
-  const vpToPixel = (state: ViewportState, x: number, y: number): { px: number; py: number } => {
-    const c = Math.cos(state.rotation), s = Math.sin(state.rotation), k = state.scale
-    const px = (c * k) * x + (-s * k) * y + state.translation.x
-    const py = (s * k) * x + (c * k) * y + state.translation.y
+  const vpToPixel = (state: import('@drawtopia/engine-core').ViewportState, x: number, y: number): { px: number; py: number } => {
+    const pres = buildDocumentPresentation(state)
+    const screen = documentToViewport(pres.transform, { x, y })
     const dpr = state.devicePixelRatio
-    return { px: px * dpr, py: py * dpr }
+    return { px: screen.x * dpr, py: screen.y * dpr }
   }
 
-  const drawBubble = (state: ViewportState, b: Bubble): void => {
+  const drawBubble = (state: import('@drawtopia/engine-core').ViewportState, b: Bubble): void => {
     const { px, py } = vpToPixel(state, b.x, b.y)
     const r = Math.max(1, b.radius * state.scale * state.devicePixelRatio)
     const fade = Math.max(0, 1 - b.age / b.life)
