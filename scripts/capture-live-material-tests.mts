@@ -118,8 +118,14 @@ const captureScenario = async (page: Page, scenario: ScenarioMeta): Promise<Scen
   })
   await page.waitForFunction(
     id => {
+      const status = document.getElementById('lm-qa-status')?.textContent ?? ''
       const text = document.getElementById('live-material-qa-result-json')?.textContent ?? ''
-      return text.includes(`"scenarioId": "${id}"`) && text.includes('phase-1-qa-infrastructure-only')
+      try {
+        const result = JSON.parse(text) as Partial<ScenarioResult>
+        return status.startsWith(`${id}:`) && result.scenarioId === id && typeof result.status === 'string'
+      } catch {
+        return false
+      }
     },
     scenario.id,
   )
