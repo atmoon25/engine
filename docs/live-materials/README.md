@@ -1,0 +1,39 @@
+# Live Materials UX + QA
+
+This folder defines the user-experience North Star and AI-led build process for **Live Material** brushes: watercolor, oil, acrylic, and future smudge/paint materials.
+
+The purpose is to keep material work grounded in visible behavior instead of broad technical guesses.
+
+## Read in this order
+
+1. [`ux-north-star.md`](./ux-north-star.md) — what a Live Material brush is, how watercolor/oil/acrylic differ, and which existing engine concepts must be reused.
+2. [`oil-acrylic-ux-matrix.md`](./oil-acrylic-ux-matrix.md) — the scenario matrix for what users should see across flow/load/body/wetness/surface states.
+3. [`ai-visual-qa-strategy.md`](./ai-visual-qa-strategy.md) — how the AI builder should build with deterministic scenarios, screenshots, debug overlays, and staged acceptance checks.
+4. [`builder-handoff.md`](./builder-handoff.md) — paste-ready instructions for Hermes/Codex/Claude to start with docs + QA infrastructure before implementation.
+
+## Core principle
+
+Do not ask the AI to “build oil and acrylic” in one broad pass.
+
+Ask it to make one screenshoted scenario match one expected visible behavior, then protect that behavior with regression tests before moving to the next scenario.
+
+```text
+Define expected visible behavior
+→ generate deterministic scenario
+→ render in the demo/browser
+→ capture screenshot/debug overlays
+→ compare to expectation
+→ tune one property/system
+→ re-run
+→ only then build the next layer
+```
+
+## Non-negotiables
+
+- `PaintSource` remains the canonical incoming color/content model.
+- Brush texture/custom tip remains coverage/deposit modulation only; it must not recolor paint.
+- Shape, spacing, smoothing, pressure, tilt, jitter, constraints, and preview/final parity are existing strengths and should be reused.
+- Watercolor is already a Live Material family and should be treated as the architectural proof pattern, not copied blindly into oil/acrylic behavior.
+- Oil/acrylic must be built as sibling material behaviors, not siloed brush renderers.
+- UX expectations come before implementation.
+- Visual tests and screenshots must be created before or alongside every material behavior.
