@@ -28,7 +28,9 @@ import { wireEvalPanel } from './ui/eval-panel.js'
 import { wireColoringPageRegionTestPanel } from './ui/coloring-page-region-test.js'
 import { wireColoringPageMode } from './ui/coloring-page-mode.js'
 import { wirePaintSourceQAPanel } from './ui/paint-source-qa-panel.js'
+import { wireLiveMaterialQAPanel } from './ui/live-material-qa-panel.js'
 import { installPaintSourceQAGlobal } from './qa/paint-source-qa-global.js'
+import { installLiveMaterialQAGlobal } from './qa/live-material/live-material-global.js'
 import { createEngineTuningWizard } from './tuning/EngineTuningWizard.js'
 import './ui/coloring-page-region-test.css'
 import './ui/paint-source-qa.css'
@@ -561,16 +563,43 @@ const paintSourceQAPanel = (
 // surface independently of the visible UI.
 installPaintSourceQAGlobal()
 
+const lmQaList = document.getElementById('lm-qa-scenario-list') as HTMLElement | null
+const lmQaDetail = document.getElementById('lm-qa-detail') as HTMLElement | null
+const lmQaStatus = document.getElementById('lm-qa-status') as HTMLElement | null
+const lmQaMaterialFilter = document.getElementById('lm-qa-material-filter') as HTMLSelectElement | null
+const lmQaStageFilter = document.getElementById('lm-qa-stage-filter') as HTMLSelectElement | null
+const lmQaRunOne = document.getElementById('lm-qa-run-one') as HTMLButtonElement | null
+const lmQaRunAll = document.getElementById('lm-qa-run-all') as HTMLButtonElement | null
+const lmQaCopyJson = document.getElementById('lm-qa-copy-json') as HTMLButtonElement | null
+const liveMaterialQAPanel = (
+  lmQaList && lmQaDetail && lmQaStatus && lmQaMaterialFilter && lmQaStageFilter
+  && lmQaRunOne && lmQaRunAll && lmQaCopyJson
+)
+  ? wireLiveMaterialQAPanel({
+      scenarioList: lmQaList,
+      detailEl: lmQaDetail,
+      statusEl: lmQaStatus,
+      materialFilter: lmQaMaterialFilter,
+      stageFilter: lmQaStageFilter,
+      runOneButton: lmQaRunOne,
+      runAllButton: lmQaRunAll,
+      copyJsonButton: lmQaCopyJson,
+    })
+  : null
+installLiveMaterialQAGlobal()
+
 let testsRenderedOnce = false
 let evalRenderedOnce = false
 let coloringPageRenderedOnce = false
 let paintSourceQARenderedOnce = false
+let liveMaterialQARenderedOnce = false
 let tuningWizardMounted = false
 const tabCanvas = document.getElementById('tab-canvas') as HTMLButtonElement | null
 const tabTests = document.getElementById('tab-tests') as HTMLButtonElement | null
 const tabEval = document.getElementById('tab-eval') as HTMLButtonElement | null
 const tabColoringPage = document.getElementById('tab-coloring-page') as HTMLButtonElement | null
 const tabPaintSourceQA = document.getElementById('tab-paint-source-qa') as HTMLButtonElement | null
+const tabLiveMaterialQA = document.getElementById('tab-live-material-qa') as HTMLButtonElement | null
 const tabTuningWizard = document.getElementById('tab-tuning-wizard') as HTMLButtonElement | null
 const tuningWizardRoot = document.getElementById('tuning-wizard-root') as HTMLElement | null
 
@@ -584,19 +613,21 @@ const ensureTuningWizard = (): void => {
 }
 
 const setView = (
-  view: 'canvas' | 'tests' | 'eval' | 'coloring-page' | 'paint-source-qa' | 'tuning-wizard',
+  view: 'canvas' | 'tests' | 'eval' | 'coloring-page' | 'paint-source-qa' | 'live-material-qa' | 'tuning-wizard',
 ): void => {
   document.body.classList.toggle('view-canvas', view === 'canvas')
   document.body.classList.toggle('view-tests', view === 'tests')
   document.body.classList.toggle('view-eval', view === 'eval')
   document.body.classList.toggle('view-coloring-page', view === 'coloring-page')
   document.body.classList.toggle('view-paint-source-qa', view === 'paint-source-qa')
+  document.body.classList.toggle('view-live-material-qa', view === 'live-material-qa')
   document.body.classList.toggle('view-tuning-wizard', view === 'tuning-wizard')
   tabCanvas?.setAttribute('aria-selected', view === 'canvas' ? 'true' : 'false')
   tabTests?.setAttribute('aria-selected', view === 'tests' ? 'true' : 'false')
   tabEval?.setAttribute('aria-selected', view === 'eval' ? 'true' : 'false')
   tabColoringPage?.setAttribute('aria-selected', view === 'coloring-page' ? 'true' : 'false')
   tabPaintSourceQA?.setAttribute('aria-selected', view === 'paint-source-qa' ? 'true' : 'false')
+  tabLiveMaterialQA?.setAttribute('aria-selected', view === 'live-material-qa' ? 'true' : 'false')
   tabTuningWizard?.setAttribute('aria-selected', view === 'tuning-wizard' ? 'true' : 'false')
   if (view === 'tests' && !testsRenderedOnce) {
     testsRenderedOnce = true
@@ -614,6 +645,10 @@ const setView = (
     paintSourceQARenderedOnce = true
     paintSourceQAPanel?.refresh()
   }
+  if (view === 'live-material-qa' && !liveMaterialQARenderedOnce) {
+    liveMaterialQARenderedOnce = true
+    liveMaterialQAPanel?.refresh()
+  }
   if (view === 'tuning-wizard') {
     ensureTuningWizard()
     tuningWizardHandle?.refresh()
@@ -624,6 +659,7 @@ tabTests?.addEventListener('click', () => setView('tests'))
 tabEval?.addEventListener('click', () => setView('eval'))
 tabColoringPage?.addEventListener('click', () => setView('coloring-page'))
 tabPaintSourceQA?.addEventListener('click', () => setView('paint-source-qa'))
+tabLiveMaterialQA?.addEventListener('click', () => setView('live-material-qa'))
 tabTuningWizard?.addEventListener('click', () => setView('tuning-wizard'))
 
 // Cross-tab signaling from the Tuning Wizard. The wizard's per-step
