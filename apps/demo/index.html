@@ -43,6 +43,7 @@
       body > section#eval,
       body > section#coloring-page,
       body > section#paint-source-qa,
+      body > section#live-material-qa,
       body > section#tuning-wizard { grid-area: content; overflow: hidden; }
       body > section#tuning-wizard > #tuning-wizard-root { width: 100%; height: 100%; }
       body > footer.statusbar { grid-area: footer; }
@@ -53,29 +54,34 @@
       body.view-tests > section#eval { display: none; }
       body.view-tests > section#coloring-page { display: none; }
       body.view-tests > section#paint-source-qa { display: none; }
+      body.view-tests > section#live-material-qa { display: none; }
       body.view-tests > section#tuning-wizard { display: none; }
       body.view-canvas > section#visual-tests { display: none; }
       body.view-canvas > section#eval { display: none; }
       body.view-canvas > section#coloring-page { display: none; }
       body.view-canvas > section#paint-source-qa { display: none; }
+      body.view-canvas > section#live-material-qa { display: none; }
       body.view-canvas > section#tuning-wizard { display: none; }
       body.view-eval > header.toolbar { display: none; }
       body.view-eval > main { display: none; }
       body.view-eval > section#visual-tests { display: none; }
       body.view-eval > section#coloring-page { display: none; }
       body.view-eval > section#paint-source-qa { display: none; }
+      body.view-eval > section#live-material-qa { display: none; }
       body.view-eval > section#tuning-wizard { display: none; }
       body.view-coloring-page > header.toolbar { display: none; }
       body.view-coloring-page > main { display: none; }
       body.view-coloring-page > section#visual-tests { display: none; }
       body.view-coloring-page > section#eval { display: none; }
       body.view-coloring-page > section#paint-source-qa { display: none; }
+      body.view-coloring-page > section#live-material-qa { display: none; }
       body.view-coloring-page > section#tuning-wizard { display: none; }
       body.view-paint-source-qa > header.toolbar { display: none; }
       body.view-paint-source-qa > main { display: none; }
       body.view-paint-source-qa > section#visual-tests { display: none; }
       body.view-paint-source-qa > section#eval { display: none; }
       body.view-paint-source-qa > section#coloring-page { display: none; }
+      body.view-paint-source-qa > section#live-material-qa { display: none; }
       body.view-paint-source-qa > section#tuning-wizard { display: none; }
       body.view-tuning-wizard > header.toolbar { display: none; }
       body.view-tuning-wizard > main { display: none; }
@@ -83,6 +89,14 @@
       body.view-tuning-wizard > section#eval { display: none; }
       body.view-tuning-wizard > section#coloring-page { display: none; }
       body.view-tuning-wizard > section#paint-source-qa { display: none; }
+      body.view-tuning-wizard > section#live-material-qa { display: none; }
+      body.view-live-material-qa > header.toolbar { display: none; }
+      body.view-live-material-qa > main { display: none; }
+      body.view-live-material-qa > section#visual-tests { display: none; }
+      body.view-live-material-qa > section#eval { display: none; }
+      body.view-live-material-qa > section#coloring-page { display: none; }
+      body.view-live-material-qa > section#paint-source-qa { display: none; }
+      body.view-live-material-qa > section#tuning-wizard { display: none; }
 
       /* Brush Eval panel layout */
       section#eval {
@@ -854,6 +868,96 @@
         margin-left: auto;
       }
 
+
+      /* Live Material QA tab */
+      section#live-material-qa {
+        display: grid;
+        grid-template-columns: 320px 1fr;
+        min-height: 0;
+        background: var(--bg-app);
+      }
+      .lm-qa-sidebar {
+        border-right: 1px solid var(--border);
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      .lm-qa-controls,
+      .lm-qa-toolbar {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        padding: 10px 12px;
+        background: var(--bg-panel);
+        border-bottom: 1px solid var(--border);
+      }
+      .lm-qa-controls { flex-direction: column; align-items: stretch; }
+      .lm-qa-controls label {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        color: var(--text-muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: .04em;
+      }
+      .lm-qa-controls select {
+        background: var(--bg-input);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 6px;
+      }
+      .lm-qa-list { overflow-y: auto; padding: 6px; }
+      .lm-qa-row {
+        width: 100%;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        text-align: left;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text-soft);
+        padding: 8px;
+        cursor: pointer;
+      }
+      .lm-qa-row:hover { background: var(--bg-input); color: var(--text); }
+      .lm-qa-row.selected { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+      .lm-qa-badge {
+        min-width: 28px;
+        text-align: center;
+        font: 10px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+        border-radius: 999px;
+        background: var(--bg-input);
+        color: var(--text-muted);
+      }
+      .lm-qa-badge.not_implemented { background: #49371c; color: #f3c46d; }
+      .lm-qa-main { min-width: 0; overflow: auto; }
+      .lm-qa-status { color: var(--text-muted); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      #lm-qa-detail { padding: 16px; }
+      .lm-qa-card { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+      .lm-qa-card-header { display: flex; justify-content: space-between; gap: 16px; padding: 16px; border-bottom: 1px solid var(--border); }
+      .lm-qa-card-header h2 { margin: 0 0 4px 0; font-size: 20px; }
+      .lm-qa-card-header code { color: var(--text-muted); }
+      .lm-qa-status-pill { align-self: flex-start; padding: 5px 9px; border-radius: 999px; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; }
+      .lm-qa-status-pill.not_implemented { background: #49371c; color: #f3c46d; }
+      .lm-qa-meta-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--border); }
+      .lm-qa-meta-grid > div { background: var(--bg-elevated); padding: 10px; display: flex; flex-direction: column; gap: 4px; }
+      .lm-qa-meta-grid span { color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+      .lm-qa-meta-grid strong { color: var(--text); font-weight: 500; }
+      .lm-qa-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 16px; }
+      .lm-qa-columns section, .lm-qa-result-panel { background: var(--bg-app); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+      .lm-qa-columns h3, .lm-qa-preview h3 { margin: 0 0 8px 0; font-size: 13px; }
+      .lm-qa-columns li { margin-bottom: 6px; }
+      .lm-qa-preview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; padding: 0 16px 16px; }
+      .lm-qa-preview { min-height: 128px; border: 1px dashed var(--border-strong); border-radius: 10px; padding: 12px; background: linear-gradient(135deg, rgba(79,124,255,.10), rgba(242,190,90,.08)); }
+      .lm-qa-preview p { color: var(--text-soft); }
+      .lm-qa-preview small { color: var(--text-muted); }
+      .lm-qa-result-panel { margin: 0 16px 16px; }
+      .lm-qa-result-panel pre { margin: 0; white-space: pre-wrap; color: var(--text-soft); font-size: 12px; }
+
       /* Visual tests tab */
       section#visual-tests {
         background: var(--bg-app);
@@ -955,6 +1059,7 @@
       <button class="tab" id="tab-eval" role="tab" aria-selected="false" data-view="eval">Brush Eval</button>
       <button class="tab" id="tab-coloring-page" role="tab" aria-selected="false" data-view="coloring-page">Coloring Page</button>
       <button class="tab" id="tab-paint-source-qa" role="tab" aria-selected="false" data-view="paint-source-qa">PaintSource QA</button>
+      <button class="tab" id="tab-live-material-qa" role="tab" aria-selected="false" data-view="live-material-qa">Live Material QA</button>
       <button class="tab" id="tab-tuning-wizard" role="tab" aria-selected="false" data-view="tuning-wizard">Engine Tuning Wizard</button>
     </nav>
 
@@ -1390,6 +1495,30 @@
 
     <section id="tuning-wizard" role="tabpanel" aria-labelledby="tab-tuning-wizard">
       <div id="tuning-wizard-root"></div>
+    </section>
+
+
+    <section id="live-material-qa" role="tabpanel" aria-labelledby="tab-live-material-qa">
+      <aside class="lm-qa-sidebar">
+        <div class="lm-qa-controls">
+          <label>Material
+            <select id="lm-qa-material-filter"></select>
+          </label>
+          <label>Stage
+            <select id="lm-qa-stage-filter"></select>
+          </label>
+        </div>
+        <div class="lm-qa-list" id="lm-qa-scenario-list" role="listbox" aria-label="Live Material QA scenarios"></div>
+      </aside>
+      <div class="lm-qa-main">
+        <div class="lm-qa-toolbar">
+          <button class="btn" id="lm-qa-run-one" type="button">Run scenario</button>
+          <button class="btn" id="lm-qa-run-all" type="button">Run all</button>
+          <button class="btn" id="lm-qa-copy-json" type="button">Copy result JSON</button>
+          <span id="lm-qa-status" class="lm-qa-status"></span>
+        </div>
+        <div id="lm-qa-detail"></div>
+      </div>
     </section>
 
     <section id="paint-source-qa" role="tabpanel" aria-labelledby="tab-paint-source-qa">

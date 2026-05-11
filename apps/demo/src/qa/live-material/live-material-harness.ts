@@ -1,0 +1,83 @@
+import { getLiveMaterialScenario, listLiveMaterialScenarios } from './live-material-scenarios.js'
+import type {
+  LiveMaterialQAReport, LiveMaterialScenarioId, LiveMaterialScenarioMeta,
+  LiveMaterialScenarioResult, LiveMaterialScenarioStatus,
+} from './live-material-types.js'
+
+const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+const statusCounts = (results: readonly LiveMaterialScenarioResult[]): Record<LiveMaterialScenarioStatus, number> => {
+  const counts: Record<LiveMaterialScenarioStatus, number> = {
+    pass: 0,
+    warning: 0,
+    fail: 0,
+    not_implemented: 0,
+  }
+  for (const result of results) counts[result.status] += 1
+  return counts
+}
+
+const aggregateStatus = (counts: Readonly<Record<LiveMaterialScenarioStatus, number>>): LiveMaterialScenarioStatus => {
+  if (counts.fail > 0) return 'fail'
+  if (counts.warning > 0) return 'warning'
+  if (counts.not_implemented > 0) return 'not_implemented'
+  return 'pass'
+}
+
+export const listScenarios = (): readonly LiveMaterialScenarioMeta[] => listLiveMaterialScenarios()
+
+export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMaterialScenarioResult> => {
+  const started = now()
+  const scenario = getLiveMaterialScenario(id)
+  if (!scenario) {
+    return {
+      scenarioId: id,
+      status: 'fail',
+      summary: `Live Material QA scenario not found: ${id}`,
+      expected: [],
+      observed: ['The scenario id is not registered.'],
+      failureSigns: ['Unknown scenario id requested by UI/script.'],
+      requiredDebugViews: [],
+      nextAction: 'Check the Live Material scenario registry for a typo or missing scenario.',
+      durationMs: now() - started,
+    }
+  }
+
+  return {
+    scenarioId: scenario.id,
+    status: 'not_implemented',
+    summary: 'Phase 1 diagnostic placeholder: scenario is registered and runnable; final oil/acrylic simulation is not implemented yet.',
+    expected: scenario.userExpectation,
+    observed: [
+      'Scenario metadata is available for deterministic review.',
+      `Surface state: ${scenario.setup.surfaceState}.`,
+      `Brush setup: ${scenario.setup.brush}.`,
+      `PaintSource setup: ${scenario.setup.paintSourceDescription}.`,
+      `Stroke pattern: ${scenario.setup.strokePatternDescription}.`,
+      'Renderer-backed observations are intentionally deferred to later Live Material phases.',
+    ],
+    failureSigns: scenario.failureSigns,
+    requiredDebugViews: scenario.requiredDebugViews,
+    metrics: {
+      phase: '1-qa-infrastructure-only',
+      debugViewCount: scenario.requiredDebugViews.length,
+      finalMaterialSimulationImplemented: false,
+    },
+    nextAction: 'Use this diagnostic card and screenshot as the acceptance target before implementing the next material behavior phase.',
+    durationMs: now() - started,
+  }
+}
+
+export const runAll = async (): Promise<LiveMaterialQAReport> => {
+  const started = now()
+  const scenarios = await Promise.all(listScenarios().map(scenario => runScenario(scenario.id)))
+  const counts = statusCounts(scenarios)
+  return {
+    generatedAt: new Date().toISOString(),
+    status: aggregateStatus(counts),
+    total: scenarios.length,
+    counts,
+    scenarios,
+    durationMs: now() - started,
+  }
+}
