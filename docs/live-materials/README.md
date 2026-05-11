@@ -7,9 +7,10 @@ The purpose is to keep material work grounded in visible behavior instead of bro
 ## Read in this order
 
 1. [`ux-north-star.md`](./ux-north-star.md) — what a Live Material brush is, how watercolor/oil/acrylic differ, and which existing engine concepts must be reused.
-2. [`oil-acrylic-ux-matrix.md`](./oil-acrylic-ux-matrix.md) — the scenario matrix for what users should see across flow/load/body/wetness/surface states.
-3. [`ai-visual-qa-strategy.md`](./ai-visual-qa-strategy.md) — how the AI builder should build with deterministic scenarios, screenshots, debug overlays, and staged acceptance checks.
-4. [`builder-handoff.md`](./builder-handoff.md) — paste-ready instructions for Hermes/Codex/Claude to start with docs + QA infrastructure before implementation.
+2. [`property-behavior-reference.md`](./property-behavior-reference.md) — property-by-property expectations for flow, load, body, height, wetness, pickup, smear, texture, pressure, speed, layering, lighting, and more.
+3. [`oil-acrylic-ux-matrix.md`](./oil-acrylic-ux-matrix.md) — the scenario matrix for what users should see across flow/load/body/wetness/surface states.
+4. [`ai-visual-qa-strategy.md`](./ai-visual-qa-strategy.md) — how the AI builder should build with deterministic scenarios, screenshots, debug overlays, and staged acceptance checks.
+5. [`builder-handoff.md`](./builder-handoff.md) — paste-ready instructions for Hermes/Codex/Claude to start with docs + QA infrastructure before implementation.
 
 ## Core principle
 
@@ -34,6 +35,6 @@ Define expected visible behavior
 - Brush texture/custom tip remains coverage/deposit modulation only; it must not recolor paint.
 - Shape, spacing, smoothing, pressure, tilt, jitter, constraints, and preview/final parity are existing strengths and should be reused.
 - Watercolor is already a Live Material family and should be treated as the architectural proof pattern, not copied blindly into oil/acrylic behavior.
-- Oil/acrylic must be built as sibling material behaviors, not siloed brush renderers.
+- Oil/acrylic must be built as sibling material behaviors, not siloed renderers.
 - UX expectations come before implementation.
 - Visual tests and screenshots must be created before or alongside every material behavior.
