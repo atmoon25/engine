@@ -647,11 +647,17 @@ const passesThresholds = (config: ScenarioConfig, rendered: RenderedScenario): b
 }
 
 const commonObserved = (stats: PixelStats, rendered: RenderedScenario): readonly string[] => [
-  'Rendered on an oil material_raster layer with a solid PaintSource; brush texture remains coverage-only.',
+  'Rendered on an oil material_raster layer with a solid PaintSource; the shared canvas-tooth proxy remains coverage-only.',
   `Preview/final parity compared ${rendered.previewComparedPixels} pixels with ${rendered.previewFinalMismatchPixels} mismatches.`,
   `No autonomous spread outside the brush envelope (${stats.bloomOutsideStrokePixels} bloom pixels).`,
   'Pickup, smear, wet oil mixing, oil blender behavior, and height/lighting are intentionally not active in this batch.',
 ]
+
+// Temporary Phase 2 proxy for the future document/layer surface tooth system.
+const OIL_BLANK_QA_CANVAS_TEXTURE = {
+  textureKind: 'canvas' as const,
+  textureScale: 0.4,
+}
 
 const configs: Readonly<Record<OilBlankDepositId, ScenarioConfig>> = {
   'oil-blank-low-flow': {
@@ -666,8 +672,7 @@ const configs: Readonly<Record<OilBlankDepositId, ScenarioConfig>> = {
       spacing: 0.16,
       hardness: 0.64,
       aspectRatio: 1.22,
-      textureKind: 'paper-grain',
-      textureScale: 0.72,
+      ...OIL_BLANK_QA_CANVAS_TEXTURE,
       pressureOpacityInfluence: 0.14,
       pressureSizeInfluence: 0.18,
       jitterPosition: 0.09,
@@ -712,8 +717,7 @@ const configs: Readonly<Record<OilBlankDepositId, ScenarioConfig>> = {
       spacing: 0.16,
       hardness: 0.82,
       aspectRatio: 1.08,
-      textureKind: 'paper-grain',
-      textureScale: 0.5,
+      ...OIL_BLANK_QA_CANVAS_TEXTURE,
       pressureOpacityInfluence: 0.04,
       pressureSizeInfluence: 0.14,
       jitterPosition: 0.06,
@@ -756,8 +760,7 @@ const configs: Readonly<Record<OilBlankDepositId, ScenarioConfig>> = {
       spacing: 0.28,
       hardness: 0.78,
       aspectRatio: 1.05,
-      textureKind: 'canvas',
-      textureScale: 0.4,
+      ...OIL_BLANK_QA_CANVAS_TEXTURE,
       pressureOpacityInfluence: 0.95,
       pressureSizeInfluence: 0.22,
       jitterPosition: 0.16,
@@ -804,8 +807,7 @@ const configs: Readonly<Record<OilBlankDepositId, ScenarioConfig>> = {
       spacing: 0.22,
       hardness: 0.8,
       aspectRatio: 0.98,
-      textureKind: 'paper-grain',
-      textureScale: 0.46,
+      ...OIL_BLANK_QA_CANVAS_TEXTURE,
       pressureOpacityInfluence: 0.1,
       pressureSizeInfluence: 0.2,
       jitterPosition: 0.08,

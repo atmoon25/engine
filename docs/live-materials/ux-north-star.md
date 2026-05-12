@@ -94,6 +94,15 @@ For watercolor this is paper. For oil/acrylic this may be canvas, board, dried p
 
 Surface texture is layer/document scoped. It should not secretly move with the brush unless explicitly defined as a brush texture.
 
+Surface texture should be a central system, not a one-off hidden setting inside each material scenario. Oil and acrylic should share configurable receiving-surface presets such as canvas, board, paper-like tooth, and later dried-paint relief. Those presets should be sampled in document/layer coordinates so changing flow or load does not also change the underlying surface.
+
+Brush texture and surface texture are separate controls:
+
+- Brush texture controls where the tool touches and how deposit breaks up inside the brush footprint.
+- Surface texture controls what the paint lands on and should remain stable across comparable low/high flow or low/high load tests.
+
+During early QA phases, a brush texture may temporarily stand in for canvas tooth if no central surface system exists yet. That is only a QA proxy; the target architecture still needs a reusable canvas/surface texture layer so material behavior can be tuned without swapping texture families.
+
 ### Material behavior
 
 Material behavior answers:

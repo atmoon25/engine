@@ -35,6 +35,7 @@ Define expected visible behavior
 
 - `PaintSource` remains the canonical incoming color/content model.
 - Brush texture/custom tip remains coverage/deposit modulation only; it must not recolor paint.
+- Canvas/surface texture is a separate document/layer surface input. It should be configurable independently from brush texture so QA scenarios can vary flow/load without accidentally varying the receiving tooth.
 - Shape, spacing, smoothing, pressure, tilt, jitter, constraints, and preview/final parity are existing strengths and should be reused.
 - Watercolor is already a Live Material family and should be treated as the architectural proof pattern, not copied blindly into oil/acrylic behavior.
 - Oil/acrylic must be built as sibling material behaviors, not siloed renderers.

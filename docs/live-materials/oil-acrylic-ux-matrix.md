@@ -97,6 +97,8 @@ Acrylic high wetness + high body should feel like fresh heavy-body acrylic, but 
 
 Rule: high load can overpower texture; low load should reveal texture strongly.
 
+Texture is a controlled axis. Low/high flow and low/high load pairs should use the same receiving surface/canvas texture unless the scenario is explicitly about texture variation. Low load should reveal the shared tooth; high load should fill more of that same tooth. Switching from a grid-like canvas to grain/noise inside a load pair makes the screenshots ambiguous because the viewer cannot tell whether the difference came from load or from the surface.
+
 ## Pressure / speed rules
 
 Pressure should affect more than size.
