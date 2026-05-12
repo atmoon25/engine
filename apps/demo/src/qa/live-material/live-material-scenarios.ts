@@ -24,6 +24,7 @@ type ScenarioSeed = {
 const commonBlankViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'surface-state', 'preview-final-diff']
 const heightViews: readonly LiveMaterialDebugViewId[] = ['height', 'normal', 'lit-composite']
 const wetViews: readonly LiveMaterialDebugViewId[] = ['color', 'wetness', 'workability', 'pickup', 'height', 'surface-state']
+const oilSurfaceViews: readonly LiveMaterialDebugViewId[] = ['color', 'wetness', 'workability', 'pickup', 'height', 'surface-state', 'preview-final-diff']
 const acrylicLifecycleViews: readonly LiveMaterialDebugViewId[] = ['color', 'wetness', 'tackiness', 'dryness', 'height', 'surface-state']
 
 const buildScenario = (seed: ScenarioSeed): LiveMaterialScenario => ({
@@ -175,7 +176,7 @@ const seeds: readonly ScenarioSeed[] = [
     controls: { blend: 0.78, pickup: 0.55, wetness: 0.9 },
     userExpectation: ['New and existing oil mix creamily at contact.', 'Some old color is carried forward in stroke direction.'],
     failureSigns: ['Only flat alpha compositing.', 'Watercolor bloom instead of directional mixing.', 'No pickup channel.'],
-    requiredDebugViews: wetViews,
+    requiredDebugViews: oilSurfaceViews,
   },
   {
     id: 'oil-over-wet-thick-smear', title: 'Oil over wet thick paint smears ridges', material: 'oil', stage: 'surface-interaction', surfaceState: 'wet-thick',
@@ -183,7 +184,7 @@ const seeds: readonly ScenarioSeed[] = [
     controls: { blend: 0.82, pickup: 0.68, body: 0.9, wetness: 0.95 },
     userExpectation: ['Wet thick oil pushes into ribbons, grooves, ridges, and directional smears.', 'Height and color both move under the brush.'],
     failureSigns: ['Only color blurs while height stays frozen.', 'Acrylic-like partial scratch instead of buttery smear.', 'Undirected radial diffusion.'],
-    requiredDebugViews: wetViews,
+    requiredDebugViews: oilSurfaceViews,
   },
   {
     id: 'oil-high-pickup-color-carry', title: 'Oil high pickup carries old color', material: 'oil', stage: 'surface-interaction', surfaceState: 'wet-thin',
@@ -191,7 +192,7 @@ const seeds: readonly ScenarioSeed[] = [
     controls: { pickup: 0.9, blend: 0.72, wetness: 0.9 },
     userExpectation: ['Old color enters the brush and travels forward as directional streaks.', 'Overwork can begin to muddy, but movement remains painterly.'],
     failureSigns: ['No color carry beyond contact point.', 'Pickup replaces PaintSource entirely with old color.', 'Random noisy contamination.'],
-    requiredDebugViews: wetViews,
+    requiredDebugViews: oilSurfaceViews,
   },
   {
     id: 'oil-dry-brush-through-wet-thick', title: 'Oil dry brush pulls wet thick paint', material: 'oil', stage: 'surface-interaction', surfaceState: 'wet-thick',
@@ -199,7 +200,7 @@ const seeds: readonly ScenarioSeed[] = [
     controls: { flow: 0.15, load: 0.08, pickup: 0.75, body: 0.85 },
     userExpectation: ['Dry brush drags and pulls existing wet oil into streaks.', 'Incoming PaintSource is weak but still defined separately from pickup.'],
     failureSigns: ['Dry brush only deposits new pixels and leaves wet paint untouched.', 'PaintSource semantics are changed to mean blender/pickup.'],
-    requiredDebugViews: wetViews,
+    requiredDebugViews: oilSurfaceViews,
   },
   {
     id: 'oil-blender-existing-paint', title: 'Oil blender moves existing paint', material: 'oil', stage: 'surface-interaction', surfaceState: 'wet-thick',
@@ -207,7 +208,7 @@ const seeds: readonly ScenarioSeed[] = [
     controls: { load: 0, pickup: 0.85, smear: 0.85, blender: true },
     userExpectation: ['Existing paint is pushed and blended with little or no new color.', 'Brush feels like a material-aware blender, not a blur filter.'],
     failureSigns: ['Adds unexpected new color.', 'Gaussian blur with no directional material motion.', 'Height remains static while color smears.'],
-    requiredDebugViews: wetViews,
+    requiredDebugViews: oilSurfaceViews,
   },
   {
     id: 'oil-remains-workable', title: 'Oil remains workable after time passes', material: 'oil', stage: 'surface-interaction', surfaceState: 'wet-thin',
@@ -215,7 +216,7 @@ const seeds: readonly ScenarioSeed[] = [
     controls: { workabilityAfterWait: 0.85, dryness: 0.05 },
     userExpectation: ['Oil remains reworkable by default after the wait checkpoint.', 'Revisit stroke can still mix/pick up existing oil.'],
     failureSigns: ['Oil dries into acrylic-like stable layer immediately.', 'No workability debug state.', 'Revisit behaves as simple overpaint.'],
-    requiredDebugViews: ['color', 'wetness', 'workability', 'pickup', 'surface-state', 'preview-final-diff'],
+    requiredDebugViews: oilSurfaceViews,
   },
   {
     id: 'oil-vs-acrylic-blank', title: 'Oil vs acrylic on blank canvas', material: 'comparison', stage: 'comparison', surfaceState: 'blank',
