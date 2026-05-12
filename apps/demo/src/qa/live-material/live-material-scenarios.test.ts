@@ -43,13 +43,12 @@ describe('Live Material QA scenario registry', () => {
       expect(scenario.setup.brush.length).toBeGreaterThan(0)
       expect(scenario.setup.paintSourceDescription.length).toBeGreaterThan(0)
       expect(scenario.setup.strokePatternDescription.length).toBeGreaterThan(0)
-      expect(scenario.status).toBe('not_implemented')
     }
   })
 })
 
 describe('Live Material QA harness', () => {
-  it('returns a structured not_implemented result for registered scenarios', async () => {
+  it('returns a structured not_implemented result for unimplemented scenarios', async () => {
     const result = await runScenario('oil-blank-high-flow')
     expect(result.scenarioId).toBe('oil-blank-high-flow')
     expect(result.status).toBe('not_implemented')
@@ -59,10 +58,27 @@ describe('Live Material QA harness', () => {
     expect(result.metrics?.finalMaterialSimulationImplemented).toBe(false)
   })
 
-  it('runAll completes without throwing', async () => {
+  it('acrylic-blank-low-flow returns a pass or warning result with metrics', async () => {
+    const result = await runScenario('acrylic-blank-low-flow')
+    expect(result.scenarioId).toBe('acrylic-blank-low-flow')
+    expect(result.status === 'pass' || result.status === 'warning').toBe(true)
+    expect(result.metrics?.paintedPixels).toBeGreaterThan(0)
+    expect(result.metrics?.meanCoverageAlpha).toBeGreaterThan(0)
+    expect(result.metrics?.maxAlpha).toBeGreaterThan(0)
+    expect(result.metrics?.finalMaterialSimulationImplemented).toBe(true)
+    expect(result.metrics?.phase).toBe('2-blank-canvas-deposit')
+  })
+
+  it('runAll includes the implemented scenario', async () => {
     const report = await runAll()
     expect(report.total).toBe(expectedIds.length)
-    expect(report.counts.not_implemented).toBe(expectedIds.length)
-    expect(report.status).toBe('not_implemented')
+    // At least one scenario should be pass or warning (acrylic-blank-low-flow)
+    const passOrWarn = report.scenarios.filter(
+      s => s.status === 'pass' || s.status === 'warning',
+    )
+    expect(passOrWarn.length).toBeGreaterThanOrEqual(1)
+    // The rest should be not_implemented
+    const notImpl = report.scenarios.filter(s => s.status === 'not_implemented')
+    expect(notImpl.length).toBe(expectedIds.length - 1)
   })
 })

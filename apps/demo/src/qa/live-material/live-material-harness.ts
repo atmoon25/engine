@@ -1,3 +1,7 @@
+import {
+  ACRYLIC_BLANK_LOW_FLOW_ID,
+  runAcrylicBlankLowFlowScenario,
+} from './live-material-acrylic-blank-low-flow.js'
 import { getLiveMaterialScenario, listLiveMaterialScenarios } from './live-material-scenarios.js'
 import type {
   LiveMaterialQAReport, LiveMaterialScenarioId, LiveMaterialScenarioMeta,
@@ -43,10 +47,14 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
     }
   }
 
+  if (scenario.id === ACRYLIC_BLANK_LOW_FLOW_ID) {
+    return runAcrylicBlankLowFlowScenario(scenario, started)
+  }
+
   return {
     scenarioId: scenario.id,
     status: 'not_implemented',
-    summary: 'Phase 1 diagnostic placeholder: scenario is registered and runnable; final oil/acrylic simulation is not implemented yet.',
+    summary: 'Phase 2: acrylic-blank-low-flow is implemented; other scenarios remain not_implemented.',
     expected: scenario.userExpectation,
     observed: [
       'Scenario metadata is available for deterministic review.',
@@ -59,11 +67,12 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
     failureSigns: scenario.failureSigns,
     requiredDebugViews: scenario.requiredDebugViews,
     metrics: {
-      phase: '1-qa-infrastructure-only',
+      phase: '2-blank-canvas-deposit',
+      implementedScenarioCount: 1,
       debugViewCount: scenario.requiredDebugViews.length,
       finalMaterialSimulationImplemented: false,
     },
-    nextAction: 'Use this diagnostic card and screenshot as the acceptance target before implementing the next material behavior phase.',
+    nextAction: 'Implement this scenario next or keep as not_implemented until its own phase.',
     durationMs: now() - started,
   }
 }

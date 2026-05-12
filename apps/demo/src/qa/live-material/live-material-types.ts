@@ -54,6 +54,17 @@ export type LiveMaterialDebugViewId =
 
 export type LiveMaterialScenarioStatus = 'pass' | 'warning' | 'fail' | 'not_implemented'
 
+export type LiveMaterialQAThumbnail = {
+  readonly width: number
+  readonly height: number
+  readonly rgba: Uint8Array | readonly number[]
+}
+
+export type LiveMaterialScenarioThumbnails = {
+  readonly normal: LiveMaterialQAThumbnail
+  readonly debugViews: Partial<Record<LiveMaterialDebugViewId, LiveMaterialQAThumbnail>>
+}
+
 export type LiveMaterialScenarioSetup = {
   readonly surfaceState: LiveMaterialSurfaceState
   readonly brush: string
@@ -88,6 +99,7 @@ export type LiveMaterialScenarioResult = {
   readonly observed: readonly string[]
   readonly failureSigns: readonly string[]
   readonly requiredDebugViews: readonly LiveMaterialDebugViewId[]
+  readonly thumbnails?: LiveMaterialScenarioThumbnails
   readonly screenshots?: Readonly<Record<string, string>>
   readonly metrics?: Readonly<Record<string, number | boolean | string>>
   readonly nextAction?: string
