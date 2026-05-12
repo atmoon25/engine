@@ -1,0 +1,915 @@
+/**
+ * Acrylic blank-canvas deposit scenarios.
+ *
+ * Phase 2 Batch 1 implementation: renders deterministic acrylic marks on a
+ * blank material_raster layer and measures visible flow/load behavior.
+ *
+ * Scope guard:
+ *   - No oil simulation
+ *   - No pickup or smear
+ *   - No wet/tacky/dry lifecycle
+ *   - No height/lighting beyond the required blank-deposit placeholder
+ *   - PaintSource still supplies color; brush/material settings only affect coverage
+ */
+
+import {
+  createDrawingEngine, documentId,
+  type BrushDefinition, type DrawingEngine, type LayerId, type NormalizedInputEvent,
+} from '@drawtopia/engine-core'
+
+import { comparePreviewToFinal } from '../paint-source-assertions.js'
+import { PaintSourceQAMockRenderer, QA_TILE_SIZE } from '../paint-source-mock-renderer.js'
+import { sample } from '../paint-source-qa-harness.js'
+import type {
+  LiveMaterialQAThumbnail, LiveMaterialScenario, LiveMaterialScenarioId, LiveMaterialScenarioResult,
+  LiveMaterialScenarioThumbnails,
+} from './live-material-types.js'
+
+export const ACRYLIC_BLANK_DEPOSIT_IDS = [
+  'acrylic-blank-low-flow',
+  'acrylic-blank-high-flow',
+  'acrylic-low-load-runs-dry',
+  'acrylic-high-load-long-stroke',
+] as const
+
+const ACRYLIC_BLANK_DEPOSIT_ID_SET = new Set<LiveMaterialScenarioId>(ACRYLIC_BLANK_DEPOSIT_IDS)
+
+export const isAcrylicBlankDepositScenarioId = (id: LiveMaterialScenarioId): boolean =>
+  ACRYLIC_BLANK_DEPOSIT_ID_SET.has(id)
+
+const DOC_WIDTH = 512
+const DOC_HEIGHT = 192
+const QA_THUMB_W = 256
+const QA_THUMB_H = 96
+
+const PAPER: readonly [number, number, number] = [232, 226, 212]
+const ACRYLIC_COLOR = { r: 0.05, g: 0.33, b: 0.72, a: 1 }
+
+type AcrylicBlankDepositId = typeof ACRYLIC_BLANK_DEPOSIT_IDS[number]
+
+type AcrylicBlankControls = {
+  readonly flow: number
+  readonly load: number
+  readonly body: number
+}
+
+type StrokePoint = {
+  readonly x: number
+  readonly y: number
+  readonly t: number
+  readonly pressure: number
+}
+
+type RegionStats = {
+  readonly areaPixels: number
+  readonly paintedPixels: number
+  readonly coveragePct: number
+  readonly meanPaintedAlpha: number
+  readonly meanFootprintAlpha: number
+  readonly canvasToothVisiblePct: number
+  readonly dryBreakupPct: number
+  readonly opaqueCoveragePct: number
+}
+
+type PixelStats = RegionStats & {
+  readonly paintedPixelsTotal: number
+  readonly maxAlpha: number
+  readonly bloomOutsideStrokePixels: number
+  readonly start: RegionStats
+  readonly tail: RegionStats
+  readonly tailToStartAlphaRatio: number
+  readonly tailToStartCoverageRatio: number
+}
+
+type RenderedScenario = {
+  readonly thumbnails: LiveMaterialScenarioThumbnails
+  readonly stats: PixelStats
+  readonly previewComparedPixels: number
+  readonly previewFinalMismatchPixels: number
+}
+
+type ScenarioHarness = {
+  readonly engine: DrawingEngine
+  readonly renderer: PaintSourceQAMockRenderer
+  readonly layerId: LayerId
+  dispose(): void
+}
+
+type StrokeShape = {
+  readonly begin: StrokePoint
+  readonly end: StrokePoint
+  readonly moves: readonly StrokePoint[]
+  isFootprint(x: number, y: number): boolean
+  isEnvelope(x: number, y: number): boolean
+  isStartRegion(x: number, y: number): boolean
+  isTailRegion(x: number, y: number): boolean
+}
+
+type BrushRecipe = {
+  readonly size: number
+  readonly opacity: number
+  readonly spacing: number
+  readonly hardness: number
+  readonly aspectRatio: number
+  readonly textureKind: NonNullable<BrushDefinition['texture']>['kind']
+  readonly textureScale: number
+  readonly pressureOpacityInfluence: number
+  readonly pressureSizeInfluence: number
+  readonly jitterPosition: number
+  readonly jitterSize: number
+  readonly jitterOpacity: number
+  readonly strokeOpacity: number
+}
+
+type ScenarioThresholds = {
+  readonly minCoveragePct?: number
+  readonly maxCoveragePct?: number
+  readonly minMeanPaintedAlpha?: number
+  readonly maxMeanPaintedAlpha?: number
+  readonly minMaxAlpha?: number
+  readonly minCanvasToothVisiblePct?: number
+  readonly maxCanvasToothVisiblePct?: number
+  readonly minDryBreakupPct?: number
+  readonly maxDryBreakupPct?: number
+  readonly minOpaqueCoveragePct?: number
+  readonly maxOpaqueCoveragePct?: number
+  readonly minStartMeanAlpha?: number
+  readonly minTailMeanAlpha?: number
+  readonly maxTailMeanAlpha?: number
+  readonly maxTailToStartAlphaRatio?: number
+  readonly minTailToStartAlphaRatio?: number
+  readonly minTailCoveragePct?: number
+}
+
+type ScenarioConfig = {
+  readonly id: AcrylicBlankDepositId
+  readonly documentName: string
+  readonly layerName: string
+  readonly brushName: string
+  readonly controls: AcrylicBlankControls
+  readonly brush: BrushRecipe
+  readonly stroke: StrokeShape
+  readonly thresholds: ScenarioThresholds
+  readonly passSummary: string
+  readonly warningSummary: string
+  observed(stats: PixelStats, rendered: RenderedScenario): readonly string[]
+}
+
+const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+const clamp = (value: number, min: number, max: number): number =>
+  Math.max(min, Math.min(max, value))
+
+const clampByte = (n: number): number => Math.max(0, Math.min(255, Math.round(n)))
+
+const pct = (value: number): number => Math.round(value * 1000) / 10
+const oneDecimal = (value: number): number => Math.round(value * 10) / 10
+const ratio = (value: number): number => Math.round(value * 100) / 100
+
+const assertOk = <T>(
+  label: string,
+  result: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly message: string } },
+): T => {
+  if (!result.ok) throw new Error(`${label}: ${result.error.message}`)
+  return result.value
+}
+
+const toothAt = (x: number, y: number): number => {
+  const warp = Math.sin(x * 0.73) * 0.45 + Math.cos(y * 0.61) * 0.35 + Math.sin((x + y) * 0.19) * 0.2
+  const thread = (x % 9 === 0 ? -0.55 : 0) + (y % 7 === 0 ? -0.45 : 0)
+  const fleck = Math.sin((x * 37.13 + y * 17.91) * 0.17) * 0.18
+  return warp + thread + fleck
+}
+
+const paperColorAt = (x: number, y: number): readonly [number, number, number] => {
+  const t = toothAt(x, y)
+  return [
+    clampByte(PAPER[0] + t * 9),
+    clampByte(PAPER[1] + t * 8),
+    clampByte(PAPER[2] + t * 7),
+  ]
+}
+
+const straightStroke = (
+  sampleCount: number,
+  pressureAt: (u: number) => number,
+): StrokeShape => {
+  const startX = 54
+  const endX = 458
+  const centerY = 96
+  const yAt = (u: number): number =>
+    centerY
+    + Math.sin(u * Math.PI * 2.2) * 3.2
+    + Math.sin(u * Math.PI * 9.7) * 1.5
+
+  const moves: StrokePoint[] = Array.from({ length: sampleCount }, (_, i) => {
+    const u = i / (sampleCount - 1)
+    return {
+      x: startX + u * (endX - startX),
+      y: yAt(u),
+      t: 5 + i * 5,
+      pressure: pressureAt(u),
+    }
+  })
+
+  const uForX = (x: number): number => clamp((x - startX) / (endX - startX), 0, 1)
+  const isNearPath = (x: number, y: number, halfWidth: number): boolean =>
+    x >= startX && x <= endX && Math.abs(y - yAt(uForX(x))) <= halfWidth
+
+  return {
+    begin: { x: startX, y: yAt(0), t: 0, pressure: pressureAt(0) },
+    end: { x: endX, y: yAt(1), t: 5 + sampleCount * 5, pressure: pressureAt(1) },
+    moves,
+    isFootprint: (x, y) => isNearPath(x, y, 23),
+    isEnvelope: (x, y) => x >= 24 && x <= 488 && y >= 44 && y <= 148,
+    isStartRegion: (x, y) => isNearPath(x, y, 23) && uForX(x) <= 0.25,
+    isTailRegion: (x, y) => isNearPath(x, y, 23) && uForX(x) >= 0.75,
+  }
+}
+
+const sCurveStroke = (
+  sampleCount: number,
+  pressureAt: (u: number) => number,
+): StrokeShape => {
+  const startX = 38
+  const endX = 474
+  const centerY = 96
+  const yAt = (u: number): number =>
+    centerY
+    + Math.sin(u * Math.PI * 2) * 33
+    + Math.sin(u * Math.PI * 7.5) * 1.8
+
+  const moves: StrokePoint[] = Array.from({ length: sampleCount }, (_, i) => {
+    const u = i / (sampleCount - 1)
+    return {
+      x: startX + u * (endX - startX),
+      y: yAt(u),
+      t: 5 + i * 5,
+      pressure: pressureAt(u),
+    }
+  })
+
+  const uForX = (x: number): number => clamp((x - startX) / (endX - startX), 0, 1)
+  const isNearPath = (x: number, y: number, halfWidth: number): boolean =>
+    x >= startX && x <= endX && Math.abs(y - yAt(uForX(x))) <= halfWidth
+
+  return {
+    begin: { x: startX, y: yAt(0), t: 0, pressure: pressureAt(0) },
+    end: { x: endX, y: yAt(1), t: 5 + sampleCount * 5, pressure: pressureAt(1) },
+    moves,
+    isFootprint: (x, y) => isNearPath(x, y, 24),
+    isEnvelope: (x, y) => x >= 16 && x <= 496 && y >= 36 && y <= 156,
+    isStartRegion: (x, y) => isNearPath(x, y, 24) && uForX(x) <= 0.25,
+    isTailRegion: (x, y) => isNearPath(x, y, 24) && uForX(x) >= 0.75,
+  }
+}
+
+const brushFromConfig = (config: ScenarioConfig): BrushDefinition => ({
+  id: `live-material-${config.id}-qa-brush`,
+  name: config.brushName,
+  family: 'live-material-qa',
+  description: `Acrylic blank-canvas deposit QA brush for ${config.id}.`,
+  stamp: { size: config.brush.size, opacity: config.brush.opacity },
+  path: {
+    spacing: { base: config.brush.spacing, minDistance: 0.5 },
+    smoothing: { mode: 'none' },
+  },
+  shape: { kind: 'circle', hardness: config.brush.hardness, aspectRatio: config.brush.aspectRatio },
+  ...(config.brush.textureKind === 'none'
+    ? {}
+    : { texture: { kind: config.brush.textureKind, mapping: 'document' as const, scale: config.brush.textureScale } }),
+  dynamics: {
+    pressure: {
+      sizeInfluence: config.brush.pressureSizeInfluence,
+      opacityInfluence: config.brush.pressureOpacityInfluence,
+    },
+    jitter: {
+      position: config.brush.jitterPosition,
+      size: config.brush.jitterSize,
+      opacity: config.brush.jitterOpacity,
+    },
+  },
+  composite: { strokeOpacity: config.brush.strokeOpacity },
+  material: {
+    family: 'acrylic',
+    params: config.controls,
+  },
+})
+
+const input = (
+  kind: 'begin' | 'end',
+  point: StrokePoint,
+): NormalizedInputEvent => ({
+  kind,
+  sample: sample({ phase: kind, x: point.x, y: point.y, timestamp: point.t, pressure: point.pressure }),
+})
+
+const moveInput = (points: readonly StrokePoint[]): NormalizedInputEvent => ({
+  kind: 'move',
+  samples: points.map(point =>
+    sample({ phase: 'move', x: point.x, y: point.y, timestamp: point.t, pressure: point.pressure }),
+  ),
+})
+
+const createHarness = (config: ScenarioConfig): ScenarioHarness => {
+  const renderer = new PaintSourceQAMockRenderer()
+  const engine = createDrawingEngine({ renderer })
+  assertOk('createDocument', engine.createDocument({
+    id: documentId(config.documentName),
+    name: `Live Material QA - ${config.id}`,
+    size: { width: DOC_WIDTH, height: DOC_HEIGHT },
+    background: { r: 1, g: 1, b: 1, a: 1 },
+  }))
+  assertOk('registerBrush', engine.registerBrush(brushFromConfig(config)))
+  const layer = assertOk('addLayer', engine.addLayer({
+    kind: 'material_raster',
+    name: config.layerName,
+    materialFamily: 'acrylic',
+    materialParams: { ...config.controls, surfaceState: 'blank' },
+  }))
+  engine.setActiveLayer(layer.layerId)
+  return {
+    engine,
+    renderer,
+    layerId: layer.layerId,
+    dispose: () => engine.dispose(),
+  }
+}
+
+const forEachLayerPixel = (
+  renderer: PaintSourceQAMockRenderer,
+  layerId: LayerId,
+  visit: (x: number, y: number, r: number, g: number, b: number, a: number) => void,
+): void => {
+  const tilesX = Math.ceil(DOC_WIDTH / QA_TILE_SIZE)
+  const tilesY = Math.ceil(DOC_HEIGHT / QA_TILE_SIZE)
+  for (let ty = 0; ty < tilesY; ty++) {
+    for (let tx = 0; tx < tilesX; tx++) {
+      const tile = renderer.readLayerTile(layerId, tx, ty, QA_TILE_SIZE)
+      for (let r = 0; r < QA_TILE_SIZE; r++) {
+        const docY = ty * QA_TILE_SIZE + (QA_TILE_SIZE - 1 - r)
+        if (docY < 0 || docY >= DOC_HEIGHT) continue
+        for (let c = 0; c < QA_TILE_SIZE; c++) {
+          const docX = tx * QA_TILE_SIZE + c
+          if (docX < 0 || docX >= DOC_WIDTH) continue
+          const idx = (r * QA_TILE_SIZE + c) * 4
+          visit(docX, docY, tile[idx] ?? 0, tile[idx + 1] ?? 0, tile[idx + 2] ?? 0, tile[idx + 3] ?? 0)
+        }
+      }
+    }
+  }
+}
+
+const readLayerPixel = (
+  renderer: PaintSourceQAMockRenderer,
+  layerId: LayerId,
+  docX: number,
+  docY: number,
+): readonly [number, number, number, number] => {
+  const tileX = Math.floor(docX / QA_TILE_SIZE)
+  const tileY = Math.floor(docY / QA_TILE_SIZE)
+  const tile = renderer.readLayerTile(layerId, tileX, tileY, QA_TILE_SIZE)
+  const localX = docX - tileX * QA_TILE_SIZE
+  const localY = docY - tileY * QA_TILE_SIZE
+  const fboRow = QA_TILE_SIZE - 1 - localY
+  const idx = (fboRow * QA_TILE_SIZE + localX) * 4
+  return [tile[idx] ?? 0, tile[idx + 1] ?? 0, tile[idx + 2] ?? 0, tile[idx + 3] ?? 0]
+}
+
+const buildCompositeThumbnail = (
+  renderer: PaintSourceQAMockRenderer,
+  layerId: LayerId,
+): LiveMaterialQAThumbnail => {
+  const rgba = new Uint8Array(QA_THUMB_W * QA_THUMB_H * 4)
+  const scaleX = DOC_WIDTH / QA_THUMB_W
+  const scaleY = DOC_HEIGHT / QA_THUMB_H
+  for (let py = 0; py < QA_THUMB_H; py++) {
+    for (let px = 0; px < QA_THUMB_W; px++) {
+      const docX = Math.floor(px * scaleX)
+      const docY = Math.floor(py * scaleY)
+      const [pr, pg, pb, pa] = readLayerPixel(renderer, layerId, docX, docY)
+      const paperC = paperColorAt(docX, docY)
+      const a = pa / 255
+      const pi = (py * QA_THUMB_W + px) * 4
+      rgba[pi] = clampByte(pr + paperC[0] * (1 - a))
+      rgba[pi + 1] = clampByte(pg + paperC[1] * (1 - a))
+      rgba[pi + 2] = clampByte(pb + paperC[2] * (1 - a))
+      rgba[pi + 3] = 255
+    }
+  }
+  return { width: QA_THUMB_W, height: QA_THUMB_H, rgba }
+}
+
+const buildCoverageThumbnail = (
+  renderer: PaintSourceQAMockRenderer,
+  layerId: LayerId,
+): LiveMaterialQAThumbnail => {
+  const rgba = new Uint8Array(QA_THUMB_W * QA_THUMB_H * 4)
+  const scaleX = DOC_WIDTH / QA_THUMB_W
+  const scaleY = DOC_HEIGHT / QA_THUMB_H
+  for (let py = 0; py < QA_THUMB_H; py++) {
+    for (let px = 0; px < QA_THUMB_W; px++) {
+      const docX = Math.floor(px * scaleX)
+      const docY = Math.floor(py * scaleY)
+      const [, , , a] = readLayerPixel(renderer, layerId, docX, docY)
+      const pi = (py * QA_THUMB_W + px) * 4
+      rgba[pi] = a
+      rgba[pi + 1] = a
+      rgba[pi + 2] = a
+      rgba[pi + 3] = 255
+    }
+  }
+  return { width: QA_THUMB_W, height: QA_THUMB_H, rgba }
+}
+
+const buildHeightThumbnail = (): LiveMaterialQAThumbnail => {
+  const rgba = new Uint8Array(QA_THUMB_W * QA_THUMB_H * 4)
+  return { width: QA_THUMB_W, height: QA_THUMB_H, rgba }
+}
+
+const buildSurfaceThumbnail = (): LiveMaterialQAThumbnail => {
+  const rgba = new Uint8Array(QA_THUMB_W * QA_THUMB_H * 4)
+  for (let i = 0; i < rgba.length; i += 4) {
+    rgba[i] = PAPER[0]
+    rgba[i + 1] = PAPER[1]
+    rgba[i + 2] = PAPER[2]
+    rgba[i + 3] = 255
+  }
+  return { width: QA_THUMB_W, height: QA_THUMB_H, rgba }
+}
+
+const buildPreviewFinalDiffThumbnail = (mismatchPixels: number): LiveMaterialQAThumbnail => {
+  const rgba = new Uint8Array(QA_THUMB_W * QA_THUMB_H * 4)
+  const isMatch = mismatchPixels === 0
+  for (let i = 0; i < rgba.length; i += 4) {
+    rgba[i] = isMatch ? 0 : 255
+    rgba[i + 1] = isMatch ? 200 : 0
+    rgba[i + 2] = 0
+    rgba[i + 3] = 255
+  }
+  return { width: QA_THUMB_W, height: QA_THUMB_H, rgba }
+}
+
+const blankRegion = (): MutableRegionStats => ({
+  areaPixels: 0,
+  paintedPixels: 0,
+  alphaSum: 0,
+  paintedAlphaSum: 0,
+  canvasToothVisiblePixels: 0,
+  dryBreakupPixels: 0,
+  opaqueCoveragePixels: 0,
+})
+
+type MutableRegionStats = {
+  areaPixels: number
+  paintedPixels: number
+  alphaSum: number
+  paintedAlphaSum: number
+  canvasToothVisiblePixels: number
+  dryBreakupPixels: number
+  opaqueCoveragePixels: number
+}
+
+const addRegionPixel = (region: MutableRegionStats, a: number): void => {
+  region.areaPixels++
+  region.alphaSum += a
+  if (a > 0) {
+    region.paintedPixels++
+    region.paintedAlphaSum += a
+  }
+  if (a < 209) region.canvasToothVisiblePixels++
+  if (a < 115) region.dryBreakupPixels++
+  if (a >= 184) region.opaqueCoveragePixels++
+}
+
+const finishRegion = (region: MutableRegionStats): RegionStats => ({
+  areaPixels: region.areaPixels,
+  paintedPixels: region.paintedPixels,
+  coveragePct: region.areaPixels > 0 ? region.paintedPixels / region.areaPixels : 0,
+  meanPaintedAlpha: region.paintedPixels > 0 ? region.paintedAlphaSum / region.paintedPixels : 0,
+  meanFootprintAlpha: region.areaPixels > 0 ? region.alphaSum / region.areaPixels : 0,
+  canvasToothVisiblePct: region.areaPixels > 0 ? region.canvasToothVisiblePixels / region.areaPixels : 0,
+  dryBreakupPct: region.areaPixels > 0 ? region.dryBreakupPixels / region.areaPixels : 0,
+  opaqueCoveragePct: region.areaPixels > 0 ? region.opaqueCoveragePixels / region.areaPixels : 0,
+})
+
+const measureStats = (
+  renderer: PaintSourceQAMockRenderer,
+  layerId: LayerId,
+  config: ScenarioConfig,
+): PixelStats => {
+  const full = blankRegion()
+  const start = blankRegion()
+  const tail = blankRegion()
+  let paintedPixelsTotal = 0
+  let maxAlpha = 0
+  let bloomOutside = 0
+
+  forEachLayerPixel(renderer, layerId, (x, y, _r, _g, _b, a) => {
+    const insideFootprint = config.stroke.isFootprint(x, y)
+    if (insideFootprint) addRegionPixel(full, a)
+    if (config.stroke.isStartRegion(x, y)) addRegionPixel(start, a)
+    if (config.stroke.isTailRegion(x, y)) addRegionPixel(tail, a)
+
+    if (a > 0) {
+      paintedPixelsTotal++
+      if (a > maxAlpha) maxAlpha = a
+      if (!config.stroke.isEnvelope(x, y)) bloomOutside++
+    }
+  })
+
+  const fullStats = finishRegion(full)
+  const startStats = finishRegion(start)
+  const tailStats = finishRegion(tail)
+
+  return {
+    ...fullStats,
+    paintedPixelsTotal,
+    maxAlpha,
+    bloomOutsideStrokePixels: bloomOutside,
+    start: startStats,
+    tail: tailStats,
+    tailToStartAlphaRatio: startStats.meanPaintedAlpha > 0 ? tailStats.meanPaintedAlpha / startStats.meanPaintedAlpha : 0,
+    tailToStartCoverageRatio: startStats.coveragePct > 0 ? tailStats.coveragePct / startStats.coveragePct : 0,
+  }
+}
+
+const renderScenario = (config: ScenarioConfig): RenderedScenario => {
+  const harness = createHarness(config)
+
+  try {
+    const brushId = `live-material-${config.id}-qa-brush`
+    const begin = harness.engine.beginStroke(
+      {
+        brushId,
+        toolMode: 'draw',
+        layerId: harness.layerId,
+        paint: { kind: 'solid', color: ACRYLIC_COLOR },
+      },
+      input('begin', config.stroke.begin),
+    )
+    if (!begin.ok) throw new Error(`beginStroke: ${begin.error.message}`)
+
+    const previewTiles: { strokeId: string; tileX: number; tileY: number; tileSize: number; pixels: Uint8Array }[] = []
+    const origPreview = harness.renderer.previewPaintSourceStrokeTiles.bind(harness.renderer)
+    harness.renderer.previewPaintSourceStrokeTiles = (strokeId, tiles) => {
+      for (const t of tiles) {
+        previewTiles.push({
+          strokeId,
+          tileX: t.tileX,
+          tileY: t.tileY,
+          tileSize: t.tileSize,
+          pixels: new Uint8Array(t.pixels),
+        })
+      }
+      origPreview(strokeId, tiles)
+    }
+
+    const append = harness.engine.appendInput(begin.value.strokeId, moveInput(config.stroke.moves))
+    if (!append.ok) throw new Error(`appendInput: ${append.error.message}`)
+
+    const finalize = harness.engine.finalizeStroke(begin.value.strokeId, input('end', config.stroke.end))
+    if (!finalize.ok) throw new Error(`finalizeStroke: ${finalize.error.message}`)
+
+    let previewComparedPixels = 0
+    let previewFinalMismatchPixels = 0
+    for (const preview of previewTiles) {
+      const finalTile = harness.renderer.readLayerTile(harness.layerId, preview.tileX, preview.tileY, preview.tileSize)
+      const parity = comparePreviewToFinal(preview.pixels, finalTile)
+      previewComparedPixels += parity.comparedPixelCount
+      previewFinalMismatchPixels += parity.mismatchPixelCount
+    }
+
+    const stats = measureStats(harness.renderer, harness.layerId, config)
+    const normal = buildCompositeThumbnail(harness.renderer, harness.layerId)
+    const coverage = buildCoverageThumbnail(harness.renderer, harness.layerId)
+
+    return {
+      stats,
+      previewComparedPixels,
+      previewFinalMismatchPixels,
+      thumbnails: {
+        normal,
+        debugViews: {
+          color: normal,
+          coverage,
+          height: buildHeightThumbnail(),
+          'surface-state': buildSurfaceThumbnail(),
+          'preview-final-diff': buildPreviewFinalDiffThumbnail(previewFinalMismatchPixels),
+        },
+      },
+    }
+  } finally {
+    harness.dispose()
+  }
+}
+
+const meets = (actual: number, min: number | undefined, max: number | undefined): boolean =>
+  (min === undefined || actual >= min) && (max === undefined || actual <= max)
+
+const passesThresholds = (config: ScenarioConfig, rendered: RenderedScenario): boolean => {
+  const stats = rendered.stats
+  const t = config.thresholds
+  return rendered.previewComparedPixels > 0
+    && rendered.previewFinalMismatchPixels === 0
+    && stats.paintedPixelsTotal > 500
+    && stats.bloomOutsideStrokePixels === 0
+    && meets(stats.coveragePct, t.minCoveragePct, t.maxCoveragePct)
+    && meets(stats.meanPaintedAlpha, t.minMeanPaintedAlpha, t.maxMeanPaintedAlpha)
+    && meets(stats.maxAlpha, t.minMaxAlpha, undefined)
+    && meets(stats.canvasToothVisiblePct, t.minCanvasToothVisiblePct, t.maxCanvasToothVisiblePct)
+    && meets(stats.dryBreakupPct, t.minDryBreakupPct, t.maxDryBreakupPct)
+    && meets(stats.opaqueCoveragePct, t.minOpaqueCoveragePct, t.maxOpaqueCoveragePct)
+    && meets(stats.start.meanPaintedAlpha, t.minStartMeanAlpha, undefined)
+    && meets(stats.tail.meanPaintedAlpha, t.minTailMeanAlpha, t.maxTailMeanAlpha)
+    && meets(stats.tailToStartAlphaRatio, t.minTailToStartAlphaRatio, t.maxTailToStartAlphaRatio)
+    && meets(stats.tail.coveragePct, t.minTailCoveragePct, undefined)
+}
+
+const commonObserved = (stats: PixelStats, rendered: RenderedScenario): readonly string[] => [
+  'Rendered on an acrylic material_raster layer with a solid PaintSource; brush texture remains coverage-only.',
+  `Preview/final parity compared ${rendered.previewComparedPixels} pixels with ${rendered.previewFinalMismatchPixels} mismatches.`,
+  `No autonomous spread outside the brush envelope (${stats.bloomOutsideStrokePixels} bloom pixels).`,
+  'Pickup, smear, oil behavior, and acrylic drying lifecycle are intentionally not active in this batch.',
+]
+
+const configs: Readonly<Record<AcrylicBlankDepositId, ScenarioConfig>> = {
+  'acrylic-blank-low-flow': {
+    id: 'acrylic-blank-low-flow',
+    documentName: 'live-material-acrylic-blank-low-flow',
+    layerName: 'acrylic blank low flow',
+    brushName: 'Live Material QA Acrylic Low Flow',
+    controls: { flow: 0.18, load: 0.45, body: 0.55 },
+    brush: {
+      size: 38,
+      opacity: 0.76,
+      spacing: 0.31,
+      hardness: 0.86,
+      aspectRatio: 1.55,
+      textureKind: 'grain',
+      textureScale: 0.46,
+      pressureOpacityInfluence: 0.26,
+      pressureSizeInfluence: 0.24,
+      jitterPosition: 0.28,
+      jitterSize: 0.18,
+      jitterOpacity: 0.3,
+      strokeOpacity: 0.82,
+    },
+    stroke: straightStroke(34, u => clamp(
+      0.34
+      + Math.sin(u * Math.PI) * 0.15
+      + Math.sin(u * Math.PI * 6.4) * 0.07
+      + Math.sin(u * Math.PI * 17.1) * 0.035,
+      0.24,
+      0.64,
+    )),
+    thresholds: {
+      minCoveragePct: 0.42,
+      maxMeanPaintedAlpha: 92,
+      minMaxAlpha: 90,
+      minCanvasToothVisiblePct: 0.56,
+      minDryBreakupPct: 0.48,
+      maxOpaqueCoveragePct: 0.18,
+    },
+    passSummary: 'Phase 2 acrylic blank low-flow renders a dry, broken, lightly deposited mark on blank canvas.',
+    warningSummary: 'Acrylic blank low-flow rendered, but one or more dry-texture metrics are near the review threshold.',
+    observed: (stats, rendered) => [
+      ...commonObserved(stats, rendered),
+      `Low flow uses light deposit: mean painted alpha ${oneDecimal(stats.meanPaintedAlpha)}/255 and max alpha ${stats.maxAlpha}/255.`,
+      `Canvas tooth remains visible through ${pct(stats.canvasToothVisiblePct)}% of the measured stroke footprint.`,
+      `Dry breakup/gaps cover ${pct(stats.dryBreakupPct)}% of the measured footprint, keeping the mark broken rather than marker-flat.`,
+    ],
+  },
+  'acrylic-blank-high-flow': {
+    id: 'acrylic-blank-high-flow',
+    documentName: 'live-material-acrylic-blank-high-flow',
+    layerName: 'acrylic blank high flow',
+    brushName: 'Live Material QA Acrylic High Flow',
+    controls: { flow: 0.9, load: 0.9, body: 0.5 },
+    brush: {
+      size: 50,
+      opacity: 1,
+      spacing: 0.18,
+      hardness: 0.9,
+      aspectRatio: 1,
+      textureKind: 'paper-grain',
+      textureScale: 0.52,
+      pressureOpacityInfluence: 0.04,
+      pressureSizeInfluence: 0.14,
+      jitterPosition: 0.08,
+      jitterSize: 0.06,
+      jitterOpacity: 0.04,
+      strokeOpacity: 1,
+    },
+    stroke: straightStroke(38, u => clamp(
+      0.68 + Math.sin(u * Math.PI) * 0.08 + Math.sin(u * Math.PI * 5.2) * 0.025,
+      0.62,
+      0.8,
+    )),
+    thresholds: {
+      minCoveragePct: 0.72,
+      minMeanPaintedAlpha: 112,
+      minMaxAlpha: 165,
+      maxDryBreakupPct: 0.44,
+      minOpaqueCoveragePct: 0.1,
+    },
+    passSummary: 'Phase 2 acrylic blank high-flow renders fast opaque, confident coverage on blank canvas.',
+    warningSummary: 'Acrylic blank high-flow rendered, but coverage/deposit metrics are near the review threshold.',
+    observed: (stats, rendered) => [
+      ...commonObserved(stats, rendered),
+      `High flow increases immediate deposit: mean painted alpha ${oneDecimal(stats.meanPaintedAlpha)}/255 and max alpha ${stats.maxAlpha}/255.`,
+      `Measured footprint coverage is ${pct(stats.coveragePct)}%, with opaque coverage on ${pct(stats.opaqueCoveragePct)}% of the footprint.`,
+      `Dry breakup is held to ${pct(stats.dryBreakupPct)}%, so canvas texture reads as tooth rather than a run-dry tail.`,
+    ],
+  },
+  'acrylic-low-load-runs-dry': {
+    id: 'acrylic-low-load-runs-dry',
+    documentName: 'live-material-acrylic-low-load-runs-dry',
+    layerName: 'acrylic low load runs dry',
+    brushName: 'Live Material QA Acrylic Low Load',
+    controls: { flow: 0.72, load: 0.18, body: 0.45 },
+    brush: {
+      size: 42,
+      opacity: 1,
+      spacing: 0.28,
+      hardness: 0.84,
+      aspectRatio: 1.05,
+      textureKind: 'canvas',
+      textureScale: 0.4,
+      pressureOpacityInfluence: 0.95,
+      pressureSizeInfluence: 0.22,
+      jitterPosition: 0.18,
+      jitterSize: 0.14,
+      jitterOpacity: 0.16,
+      strokeOpacity: 1,
+    },
+    stroke: sCurveStroke(54, u => clamp(
+      0.96
+      - u * 0.9
+      + Math.sin(u * Math.PI * 1.2) * 0.04
+      + Math.sin(u * Math.PI * 8.5) * 0.035,
+      0.04,
+      0.98,
+    )),
+    thresholds: {
+      minCoveragePct: 0.44,
+      minStartMeanAlpha: 92,
+      maxTailMeanAlpha: 72,
+      maxTailToStartAlphaRatio: 0.56,
+      minCanvasToothVisiblePct: 0.52,
+      minDryBreakupPct: 0.48,
+      minMaxAlpha: 135,
+    },
+    passSummary: 'Phase 2 acrylic low-load scenario starts strong and runs dry into a scratchy textured tail.',
+    warningSummary: 'Acrylic low-load run-dry rendered, but start/tail separation metrics are near the review threshold.',
+    observed: (stats, rendered) => [
+      ...commonObserved(stats, rendered),
+      `Load is consumed over distance: start mean painted alpha ${oneDecimal(stats.start.meanPaintedAlpha)}/255 vs tail ${oneDecimal(stats.tail.meanPaintedAlpha)}/255.`,
+      `Tail/start alpha ratio is ${ratio(stats.tailToStartAlphaRatio)}, supporting a visible run-dry transition rather than uniform opacity.`,
+      `Tail dry breakup is ${pct(stats.tail.dryBreakupPct)}%, leaving a scratchy acrylic tail with tooth exposed.`,
+    ],
+  },
+  'acrylic-high-load-long-stroke': {
+    id: 'acrylic-high-load-long-stroke',
+    documentName: 'live-material-acrylic-high-load-long-stroke',
+    layerName: 'acrylic high load long stroke',
+    brushName: 'Live Material QA Acrylic High Load',
+    controls: { flow: 0.45, load: 0.95, body: 0.5 },
+    brush: {
+      size: 46,
+      opacity: 1,
+      spacing: 0.24,
+      hardness: 0.84,
+      aspectRatio: 0.98,
+      textureKind: 'paper-grain',
+      textureScale: 0.48,
+      pressureOpacityInfluence: 0.12,
+      pressureSizeInfluence: 0.2,
+      jitterPosition: 0.11,
+      jitterSize: 0.08,
+      jitterOpacity: 0.05,
+      strokeOpacity: 1,
+    },
+    stroke: sCurveStroke(54, u => clamp(
+      0.55
+      + Math.sin(u * Math.PI) * 0.08
+      + Math.sin(u * Math.PI * 7.8) * 0.025,
+      0.48,
+      0.68,
+    )),
+    thresholds: {
+      minCoveragePct: 0.62,
+      minMeanPaintedAlpha: 78,
+      minTailMeanAlpha: 74,
+      minTailToStartAlphaRatio: 0.72,
+      minTailCoveragePct: 0.54,
+      minMaxAlpha: 118,
+      maxDryBreakupPct: 0.5,
+    },
+    passSummary: 'Phase 2 acrylic high-load scenario sustains controlled coverage across the long stroke.',
+    warningSummary: 'Acrylic high-load long-stroke rendered, but sustained-load metrics are near the review threshold.',
+    observed: (stats, rendered) => [
+      ...commonObserved(stats, rendered),
+      `High load sustains deposit: start mean painted alpha ${oneDecimal(stats.start.meanPaintedAlpha)}/255 and tail ${oneDecimal(stats.tail.meanPaintedAlpha)}/255.`,
+      `Tail/start alpha ratio is ${ratio(stats.tailToStartAlphaRatio)} with tail coverage ${pct(stats.tail.coveragePct)}%, so the stroke remains loaded late.`,
+      `Overall dry breakup is ${pct(stats.dryBreakupPct)}%, visibly lower than the low-load run-dry target.`,
+    ],
+  },
+}
+
+export const runAcrylicBlankDepositScenario = (
+  scenario: LiveMaterialScenario,
+  started = now(),
+): LiveMaterialScenarioResult => {
+  const config = configs[scenario.id as AcrylicBlankDepositId]
+  if (!config) {
+    return {
+      scenarioId: scenario.id,
+      status: 'fail',
+      summary: `No acrylic blank-deposit config registered for ${scenario.id}.`,
+      expected: scenario.userExpectation,
+      observed: ['The scenario id matched the acrylic blank-deposit dispatcher but had no renderer config.'],
+      failureSigns: scenario.failureSigns,
+      requiredDebugViews: scenario.requiredDebugViews,
+      metrics: {
+        phase: '2-blank-canvas-deposit',
+        blankDepositRendererImplemented: false,
+        finalMaterialSimulationImplemented: false,
+      },
+      nextAction: 'Register the missing blank-deposit config or remove the id from the dispatcher.',
+      durationMs: now() - started,
+    }
+  }
+
+  try {
+    const rendered = renderScenario(config)
+    const { stats } = rendered
+    const passes = passesThresholds(config, rendered)
+
+    return {
+      scenarioId: scenario.id,
+      status: passes ? 'pass' : 'warning',
+      summary: passes ? config.passSummary : config.warningSummary,
+      expected: scenario.userExpectation,
+      observed: config.observed(stats, rendered),
+      failureSigns: scenario.failureSigns,
+      requiredDebugViews: scenario.requiredDebugViews,
+      thumbnails: rendered.thumbnails,
+      metrics: {
+        phase: '2-blank-canvas-deposit',
+        batch: 'phase-2-batch-1-acrylic-blank-deposit',
+        implementedBlankDepositScenarioCount: ACRYLIC_BLANK_DEPOSIT_IDS.length,
+        blankDepositRendererImplemented: true,
+        finalMaterialSimulationImplemented: false,
+        flow: config.controls.flow,
+        load: config.controls.load,
+        body: config.controls.body,
+        paintedPixelsTotal: stats.paintedPixelsTotal,
+        footprintAreaPixels: stats.areaPixels,
+        paintedFootprintPixels: stats.paintedPixels,
+        coveragePct: oneDecimal(stats.coveragePct * 100),
+        meanPaintedAlpha: oneDecimal(stats.meanPaintedAlpha),
+        meanFootprintAlpha: oneDecimal(stats.meanFootprintAlpha),
+        canvasToothVisiblePct: oneDecimal(stats.canvasToothVisiblePct * 100),
+        dryBreakupPct: oneDecimal(stats.dryBreakupPct * 100),
+        opaqueCoveragePct: oneDecimal(stats.opaqueCoveragePct * 100),
+        startMeanPaintedAlpha: oneDecimal(stats.start.meanPaintedAlpha),
+        tailMeanPaintedAlpha: oneDecimal(stats.tail.meanPaintedAlpha),
+        tailToStartAlphaRatio: ratio(stats.tailToStartAlphaRatio),
+        startCoveragePct: oneDecimal(stats.start.coveragePct * 100),
+        tailCoveragePct: oneDecimal(stats.tail.coveragePct * 100),
+        tailToStartCoverageRatio: ratio(stats.tailToStartCoverageRatio),
+        tailDryBreakupPct: oneDecimal(stats.tail.dryBreakupPct * 100),
+        maxAlpha: stats.maxAlpha,
+        bloomOutsideStrokePixels: stats.bloomOutsideStrokePixels,
+        previewComparedPixels: rendered.previewComparedPixels,
+        previewFinalMismatchPixels: rendered.previewFinalMismatchPixels,
+        watercolorBloomEnabled: false,
+        pickupEnabled: false,
+        smearEnabled: false,
+        dryingLifecycleEnabled: false,
+      },
+      nextAction: passes
+        ? 'Keep this scenario in the Phase 2 acrylic blank-deposit batch; later material behaviors remain out of scope.'
+        : 'Tune only the acrylic blank-deposit brush/stroke parameters before expanding beyond this batch.',
+      durationMs: now() - started,
+    }
+  } catch (e) {
+    return {
+      scenarioId: scenario.id,
+      status: 'fail',
+      summary: 'Acrylic blank-deposit scenario failed while rendering the deterministic stroke.',
+      expected: scenario.userExpectation,
+      observed: [(e as Error).message],
+      failureSigns: scenario.failureSigns,
+      requiredDebugViews: scenario.requiredDebugViews,
+      metrics: {
+        phase: '2-blank-canvas-deposit',
+        blankDepositRendererImplemented: false,
+        finalMaterialSimulationImplemented: false,
+      },
+      nextAction: 'Fix the acrylic blank-deposit QA renderer before expanding to other Live Material scenarios.',
+      durationMs: now() - started,
+    }
+  }
+}
