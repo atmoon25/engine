@@ -2,8 +2,8 @@ import { getLiveMaterialDebugView } from '../qa/live-material/live-material-debu
 import { runAll, runScenario } from '../qa/live-material/live-material-harness.js'
 import { getLiveMaterialScenario, listLiveMaterialScenarios } from '../qa/live-material/live-material-scenarios.js'
 import type {
-  LiveMaterialFamily, LiveMaterialQAReport, LiveMaterialScenarioId,
-  LiveMaterialScenarioMeta, LiveMaterialScenarioResult, LiveMaterialStage,
+  LiveMaterialDebugViewId, LiveMaterialFamily, LiveMaterialQAReport, LiveMaterialQAThumbnail,
+  LiveMaterialScenarioId, LiveMaterialScenarioMeta, LiveMaterialScenarioResult, LiveMaterialStage,
 } from '../qa/live-material/live-material-types.js'
 
 export type LiveMaterialQAPanelDeps = {
@@ -66,6 +66,67 @@ const renderList = (ul: HTMLElement, items: readonly string[]): void => {
 const jsonForClipboard = (lastResult: LiveMaterialScenarioResult | null, lastReport: LiveMaterialQAReport | null): string =>
   JSON.stringify(lastReport ?? lastResult ?? { status: 'no_result' }, null, 2)
 
+const drawThumbnail = (canvas: HTMLCanvasElement, thumbnail: LiveMaterialQAThumbnail): void => {
+  canvas.width = thumbnail.width
+  canvas.height = thumbnail.height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const img = ctx.createImageData(thumbnail.width, thumbnail.height)
+  img.data.set(thumbnail.rgba)
+  ctx.putImageData(img, 0, 0)
+}
+
+const renderThumbnailPanel = (
+  panel: HTMLElement,
+  title: string,
+  thumbnail: LiveMaterialQAThumbnail,
+  description: string,
+): void => {
+  panel.textContent = ''
+  const h3 = document.createElement('h3')
+  h3.textContent = title
+  const canvas = document.createElement('canvas')
+  canvas.dataset.liveMaterialPreview = title.toLowerCase().replaceAll(' ', '-')
+  drawThumbnail(canvas, thumbnail)
+  const small = document.createElement('small')
+  small.textContent = description
+  panel.append(h3, canvas, small)
+}
+
+const summarizeThumbnail = (thumbnail: LiveMaterialQAThumbnail | undefined): unknown => {
+  if (!thumbnail) return undefined
+  return {
+    width: thumbnail.width,
+    height: thumbnail.height,
+    rgbaBytes: thumbnail.rgba.length,
+  }
+}
+
+const resultForJson = (result: LiveMaterialScenarioResult | undefined, scenarioId: LiveMaterialScenarioId): unknown => {
+  if (!result) {
+    const scenario = getLiveMaterialScenario(scenarioId)
+    return {
+      scenarioId,
+      status: 'not_implemented',
+      expected: scenario?.userExpectation ?? [],
+      failureSigns: scenario?.failureSigns ?? [],
+      requiredDebugViews: scenario?.requiredDebugViews ?? [],
+      note: 'Click Run scenario or Run all to create a structured result packet.',
+    }
+  }
+  if (!result.thumbnails) return result
+  return {
+    ...result,
+    thumbnails: {
+      normal: summarizeThumbnail(result.thumbnails.normal),
+      debugViews: Object.fromEntries(
+        Object.entries(result.thumbnails.debugViews)
+          .map(([id, thumbnail]) => [id, summarizeThumbnail(thumbnail)]),
+      ),
+    },
+  }
+}
+
 export const wireLiveMaterialQAPanel = (deps: LiveMaterialQAPanelDeps): LiveMaterialQAPanel => {
   const resultsById = new Map<LiveMaterialScenarioId, LiveMaterialScenarioResult>()
   let selectedId: LiveMaterialScenarioId | null = scenarios[0]?.id ?? null
@@ -102,7 +163,10 @@ export const wireLiveMaterialQAPanel = (deps: LiveMaterialQAPanelDeps): LiveMate
       const badge = document.createElement('span')
       badge.className = 'lm-qa-badge'
       const result = resultsById.get(scenario.id)
-      badge.textContent = result?.status === 'not_implemented' ? 'NI' : '·'
+      const currentScenario = getLiveMaterialScenario(scenario.id)
+      const status = result?.status ?? currentScenario?.status ?? 'not_implemented'
+      const statusShort: Record<string, string> = { pass: '✓', warning: '⚠', fail: '✗', not_implemented: 'NI' }
+      badge.textContent = statusShort[status] ?? '·'
       if (result) badge.classList.add(result.status)
       row.appendChild(badge)
 
@@ -187,14 +251,23 @@ export const wireLiveMaterialQAPanel = (deps: LiveMaterialQAPanelDeps): LiveMate
     preview.className = 'lm-qa-preview-grid'
     const normal = document.createElement('div')
     normal.className = 'lm-qa-preview normal'
-    normal.innerHTML = '<h3>Normal preview</h3><p>Diagnostic placeholder: no final oil/acrylic renderer is implemented in Phase 1.</p>'
+    if (result?.thumbnails?.normal) {
+      renderThumbnailPanel(normal, 'Normal preview', result.thumbnails.normal, 'Rendered scenario output.')
+    } else {
+      normal.innerHTML = '<h3>Normal preview</h3><p>Phase 2: acrylic-blank-low-flow has renderer-backed results; other scenarios remain placeholders.</p>'
+    }
     preview.appendChild(normal)
     for (const debugId of scenario.requiredDebugViews) {
       const debug = getLiveMaterialDebugView(debugId)
       const panel = document.createElement('div')
       panel.className = 'lm-qa-preview debug'
       panel.dataset.debugView = debug.id
-      panel.innerHTML = `<h3>${debug.label}</h3><p>${debug.phase1Placeholder}</p><small>${debug.description}</small>`
+      const thumbnail = result?.thumbnails?.debugViews[debug.id as LiveMaterialDebugViewId]
+      if (thumbnail) {
+        renderThumbnailPanel(panel, debug.label, thumbnail, debug.description)
+      } else {
+        panel.innerHTML = `<h3>${debug.label}</h3><p>${debug.phase1Placeholder}</p><small>${debug.description}</small>`
+      }
       preview.appendChild(panel)
     }
     card.appendChild(preview)
@@ -203,14 +276,7 @@ export const wireLiveMaterialQAPanel = (deps: LiveMaterialQAPanelDeps): LiveMate
     resultPanel.className = 'lm-qa-result-panel'
     const pre = document.createElement('pre')
     pre.id = 'live-material-qa-result-json'
-    pre.textContent = JSON.stringify(result ?? {
-      scenarioId: scenario.id,
-      status: 'not_implemented',
-      expected: scenario.userExpectation,
-      failureSigns: scenario.failureSigns,
-      requiredDebugViews: scenario.requiredDebugViews,
-      note: 'Click Run scenario or Run all to create a structured result packet.',
-    }, null, 2)
+    pre.textContent = JSON.stringify(resultForJson(result, scenario.id), null, 2)
     resultPanel.appendChild(pre)
     card.appendChild(resultPanel)
 

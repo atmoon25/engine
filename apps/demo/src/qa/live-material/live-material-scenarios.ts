@@ -28,7 +28,7 @@ const acrylicLifecycleViews: readonly LiveMaterialDebugViewId[] = ['color', 'wet
 
 const buildScenario = (seed: ScenarioSeed): LiveMaterialScenario => ({
   ...seed,
-  status: 'not_implemented',
+  status: 'not_implemented' as const,  // Phase 2: acrylic-blank-low-flow is implemented in live-material-harness.ts; other scenarios remain not_implemented.
   setup: {
     surfaceState: seed.surfaceState,
     brush: seed.brush,

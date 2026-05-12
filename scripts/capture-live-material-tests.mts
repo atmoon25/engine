@@ -80,8 +80,7 @@ const main = async (): Promise<void> => {
       const dir = materialDir(scenario.material)
       await mkdir(join(OUTDIR, dir), { recursive: true })
       const relativePath = `${dir}/${scenario.id}.png`
-      const card = page.locator('#live-material-qa-card')
-      await card.screenshot({ path: join(OUTDIR, relativePath) })
+      await captureCardScreenshot(page, join(OUTDIR, relativePath))
       index.push({ ...scenario, status: result.status, screenshot: relativePath })
       console.log(`${scenario.id}: ${result.status} -> ${relativePath}`)
     }
@@ -98,6 +97,22 @@ const main = async (): Promise<void> => {
   }
 
   console.log(`\nDone. Output: ${OUTDIR}/`)
+}
+
+const captureCardScreenshot = async (page: Page, path: string): Promise<void> => {
+  const card = page.locator('#live-material-qa-card')
+  await card.waitFor({ state: 'visible' })
+  const box = await card.boundingBox()
+  if (!box) throw new Error('live-material-qa-card bounds not found')
+  await page.screenshot({
+    path,
+    clip: {
+      x: Math.max(0, Math.floor(box.x)),
+      y: Math.max(0, Math.floor(box.y)),
+      width: Math.ceil(box.width),
+      height: Math.ceil(box.height),
+    },
+  })
 }
 
 const captureScenario = async (page: Page, scenario: ScenarioMeta): Promise<ScenarioResult> => {
