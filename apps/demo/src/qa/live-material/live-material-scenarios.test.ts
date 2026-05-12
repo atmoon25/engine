@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { runAll, runScenario } from './live-material-harness.js'
+import { ACRYLIC_BLANK_DEPOSIT_IDS } from './live-material-acrylic-blank-deposit.js'
 import { LIVE_MATERIAL_SCENARIOS, listLiveMaterialScenarios } from './live-material-scenarios.js'
 
 const expectedIds = [
@@ -58,27 +59,52 @@ describe('Live Material QA harness', () => {
     expect(result.metrics?.finalMaterialSimulationImplemented).toBe(false)
   })
 
-  it('acrylic-blank-low-flow returns a pass or warning result with metrics', async () => {
-    const result = await runScenario('acrylic-blank-low-flow')
-    expect(result.scenarioId).toBe('acrylic-blank-low-flow')
-    expect(result.status === 'pass' || result.status === 'warning').toBe(true)
-    expect(result.metrics?.paintedPixels).toBeGreaterThan(0)
-    expect(result.metrics?.meanCoverageAlpha).toBeGreaterThan(0)
-    expect(result.metrics?.maxAlpha).toBeGreaterThan(0)
-    expect(result.metrics?.finalMaterialSimulationImplemented).toBe(true)
-    expect(result.metrics?.phase).toBe('2-blank-canvas-deposit')
+  it('acrylic blank-deposit batch returns pass or warning results with scoped metrics', async () => {
+    const results = await Promise.all(ACRYLIC_BLANK_DEPOSIT_IDS.map(id => runScenario(id)))
+    for (const result of results) {
+      expect(result.status === 'pass' || result.status === 'warning').toBe(true)
+      expect(result.metrics?.blankDepositRendererImplemented).toBe(true)
+      expect(result.metrics?.finalMaterialSimulationImplemented).toBe(false)
+      expect(result.metrics?.paintedPixelsTotal).toBeGreaterThan(0)
+      expect(result.metrics?.meanPaintedAlpha).toBeGreaterThan(0)
+      expect(result.metrics?.maxAlpha).toBeGreaterThan(0)
+      expect(result.metrics?.phase).toBe('2-blank-canvas-deposit')
+    }
+
+    const lowFlow = results.find(r => r.scenarioId === 'acrylic-blank-low-flow')!
+    const highFlow = results.find(r => r.scenarioId === 'acrylic-blank-high-flow')!
+    expect(Number(highFlow.metrics?.meanPaintedAlpha)).toBeGreaterThan(Number(lowFlow.metrics?.meanPaintedAlpha))
+    expect(Number(highFlow.metrics?.opaqueCoveragePct)).toBeGreaterThan(Number(lowFlow.metrics?.opaqueCoveragePct))
+
+    const lowLoad = results.find(r => r.scenarioId === 'acrylic-low-load-runs-dry')!
+    const highLoad = results.find(r => r.scenarioId === 'acrylic-high-load-long-stroke')!
+    expect(Number(lowLoad.metrics?.tailToStartAlphaRatio)).toBeLessThan(Number(highLoad.metrics?.tailToStartAlphaRatio))
+    expect(Number(lowLoad.metrics?.tailMeanPaintedAlpha)).toBeLessThan(Number(highLoad.metrics?.tailMeanPaintedAlpha))
+  })
+
+  it('keeps adjacent oil, height, and wet-surface regressions unimplemented', async () => {
+    const adjacent = await Promise.all([
+      runScenario('oil-blank-low-flow'),
+      runScenario('acrylic-high-body-height'),
+      runScenario('acrylic-over-wet-thin-blend'),
+    ])
+    expect(adjacent.map(r => r.status)).toEqual(['not_implemented', 'not_implemented', 'not_implemented'])
+    for (const result of adjacent) {
+      expect(result.metrics?.blankDepositRendererImplemented).toBe(false)
+      expect(result.metrics?.finalMaterialSimulationImplemented).toBe(false)
+    }
   })
 
   it('runAll includes the implemented scenario', async () => {
     const report = await runAll()
     expect(report.total).toBe(expectedIds.length)
-    // At least one scenario should be pass or warning (acrylic-blank-low-flow)
+    // Phase 2 Batch 1 acrylic blank-deposit scenarios are implemented.
     const passOrWarn = report.scenarios.filter(
       s => s.status === 'pass' || s.status === 'warning',
     )
-    expect(passOrWarn.length).toBeGreaterThanOrEqual(1)
+    expect(passOrWarn.length).toBe(ACRYLIC_BLANK_DEPOSIT_IDS.length)
     // The rest should be not_implemented
     const notImpl = report.scenarios.filter(s => s.status === 'not_implemented')
-    expect(notImpl.length).toBe(expectedIds.length - 1)
+    expect(notImpl.length).toBe(expectedIds.length - ACRYLIC_BLANK_DEPOSIT_IDS.length)
   })
 })

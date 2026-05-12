@@ -1,7 +1,8 @@
 import {
-  ACRYLIC_BLANK_LOW_FLOW_ID,
-  runAcrylicBlankLowFlowScenario,
-} from './live-material-acrylic-blank-low-flow.js'
+  ACRYLIC_BLANK_DEPOSIT_IDS,
+  isAcrylicBlankDepositScenarioId,
+  runAcrylicBlankDepositScenario,
+} from './live-material-acrylic-blank-deposit.js'
 import { getLiveMaterialScenario, listLiveMaterialScenarios } from './live-material-scenarios.js'
 import type {
   LiveMaterialQAReport, LiveMaterialScenarioId, LiveMaterialScenarioMeta,
@@ -47,14 +48,14 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
     }
   }
 
-  if (scenario.id === ACRYLIC_BLANK_LOW_FLOW_ID) {
-    return runAcrylicBlankLowFlowScenario(scenario, started)
+  if (isAcrylicBlankDepositScenarioId(scenario.id)) {
+    return runAcrylicBlankDepositScenario(scenario, started)
   }
 
   return {
     scenarioId: scenario.id,
     status: 'not_implemented',
-    summary: 'Phase 2: acrylic-blank-low-flow is implemented; other scenarios remain not_implemented.',
+    summary: 'Phase 2 Batch 1 acrylic blank-deposit scenarios are implemented; other scenarios remain not_implemented.',
     expected: scenario.userExpectation,
     observed: [
       'Scenario metadata is available for deterministic review.',
@@ -68,7 +69,8 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
     requiredDebugViews: scenario.requiredDebugViews,
     metrics: {
       phase: '2-blank-canvas-deposit',
-      implementedScenarioCount: 1,
+      implementedBlankDepositScenarioCount: ACRYLIC_BLANK_DEPOSIT_IDS.length,
+      blankDepositRendererImplemented: false,
       debugViewCount: scenario.requiredDebugViews.length,
       finalMaterialSimulationImplemented: false,
     },

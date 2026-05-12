@@ -254,7 +254,7 @@ export const wireLiveMaterialQAPanel = (deps: LiveMaterialQAPanelDeps): LiveMate
     if (result?.thumbnails?.normal) {
       renderThumbnailPanel(normal, 'Normal preview', result.thumbnails.normal, 'Rendered scenario output.')
     } else {
-      normal.innerHTML = '<h3>Normal preview</h3><p>Phase 2: acrylic-blank-low-flow has renderer-backed results; other scenarios remain placeholders.</p>'
+      normal.innerHTML = '<h3>Normal preview</h3><p>Phase 2 Batch 1 acrylic blank-deposit scenarios have renderer-backed results; later scenarios remain placeholders.</p>'
     }
     preview.appendChild(normal)
     for (const debugId of scenario.requiredDebugViews) {

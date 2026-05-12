@@ -39,6 +39,8 @@ type ScenarioMeta = {
 type ScenarioResult = {
   readonly scenarioId: string
   readonly status: string
+  readonly summary?: string
+  readonly metrics?: Readonly<Record<string, number | boolean | string>>
 }
 
 const materialDir = (material: string): string => (material === 'comparison' ? 'comparison' : material)
@@ -73,7 +75,7 @@ const main = async (): Promise<void> => {
     await page.waitForFunction(() => !!(window as any).__LIVE_MATERIAL_QA__?.listScenarios)
 
     const scenarios = await page.evaluate<ScenarioMeta[]>(() => (window as any).__LIVE_MATERIAL_QA__.listScenarios())
-    const index: Array<ScenarioMeta & { status: string; screenshot: string }> = []
+    const index: Array<ScenarioMeta & { status: string; screenshot: string; summary?: string; metrics?: Readonly<Record<string, number | boolean | string>> }> = []
 
     for (const scenario of scenarios) {
       const result = await captureScenario(page, scenario)
@@ -81,14 +83,20 @@ const main = async (): Promise<void> => {
       await mkdir(join(OUTDIR, dir), { recursive: true })
       const relativePath = `${dir}/${scenario.id}.png`
       await captureCardScreenshot(page, join(OUTDIR, relativePath))
-      index.push({ ...scenario, status: result.status, screenshot: relativePath })
+      index.push({
+        ...scenario,
+        status: result.status,
+        screenshot: relativePath,
+        ...(result.summary ? { summary: result.summary } : {}),
+        ...(result.metrics ? { metrics: result.metrics } : {}),
+      })
       console.log(`${scenario.id}: ${result.status} -> ${relativePath}`)
     }
 
     await writeFile(join(OUTDIR, 'index.json'), JSON.stringify({
       generatedAt: new Date().toISOString(),
       source: ORIGIN,
-      phase: '1-qa-infrastructure-only',
+      phase: '2-blank-canvas-deposit',
       total: index.length,
       scenarios: index,
     }, null, 2))
