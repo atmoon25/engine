@@ -90,6 +90,7 @@ Acceptance:
 [ ] Low load runs dry over distance.
 [ ] High load sustains longer.
 [ ] Flow and load are visually distinct.
+[ ] Flow/load comparisons keep brush texture and canvas/surface texture fixed unless texture is the scenario variable.
 ```
 
 Review question:
@@ -244,6 +245,7 @@ Acceptance:
 ```text
 [ ] PaintSource still controls incoming color/content.
 [ ] Brush texture still controls contact/deposit only.
+[ ] Canvas/surface texture is document/layer scoped and configurable separately from brush texture.
 [ ] Material behavior controls interaction.
 [ ] Constraint clips output.
 [ ] Preview/final parity holds.

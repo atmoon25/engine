@@ -3,6 +3,11 @@ import {
   isAcrylicBlankDepositScenarioId,
   runAcrylicBlankDepositScenario,
 } from './live-material-acrylic-blank-deposit.js'
+import {
+  OIL_BLANK_DEPOSIT_IDS,
+  isOilBlankDepositScenarioId,
+  runOilBlankDepositScenario,
+} from './live-material-oil-blank-deposit.js'
 import { getLiveMaterialScenario, listLiveMaterialScenarios } from './live-material-scenarios.js'
 import type {
   LiveMaterialQAReport, LiveMaterialScenarioId, LiveMaterialScenarioMeta,
@@ -52,6 +57,10 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
     return runAcrylicBlankDepositScenario(scenario, started)
   }
 
+  if (isOilBlankDepositScenarioId(scenario.id)) {
+    return runOilBlankDepositScenario(scenario, started)
+  }
+
   return {
     scenarioId: scenario.id,
     status: 'not_implemented',
@@ -69,7 +78,7 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
     requiredDebugViews: scenario.requiredDebugViews,
     metrics: {
       phase: '2-blank-canvas-deposit',
-      implementedBlankDepositScenarioCount: ACRYLIC_BLANK_DEPOSIT_IDS.length,
+      implementedBlankDepositScenarioCount: ACRYLIC_BLANK_DEPOSIT_IDS.length + OIL_BLANK_DEPOSIT_IDS.length,
       blankDepositRendererImplemented: false,
       debugViewCount: scenario.requiredDebugViews.length,
       finalMaterialSimulationImplemented: false,

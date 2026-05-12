@@ -718,6 +718,27 @@ Failure signs:
 - Low flow/load + high texture should produce broken, toothy marks.
 - High flow/load should cover more texture.
 
+## Brush texture vs surface texture
+
+These are separate inputs.
+
+Brush texture:
+
+- belongs to the brush/tip/contact model
+- modulates coverage and deposit inside the brush footprint
+- must not supply RGB or recolor paint
+- may rotate, stretch, or move with the brush only when explicitly defined that way
+
+Surface/canvas texture:
+
+- belongs to the document, layer, or receiving surface
+- represents canvas tooth, board, paper tooth, dried-paint ridges, or later height-derived relief
+- should be sampled in document/layer coordinates
+- should be configurable independently, for example by `surfaceTextureId`, scale, strength, and seed or an equivalent structured surface descriptor
+- should remain fixed when comparing flow/load behavior unless the scenario explicitly varies texture
+
+Phase 2 oil/acrylic blank-deposit QA may use a brush-texture proxy for canvas tooth while the central surface system is not implemented. That proxy must stay coverage-only and fixed across paired scenarios so it does not become a hidden color source or a hidden flow/load variable.
+
 ## Test notes
 
 Debug overlays:
