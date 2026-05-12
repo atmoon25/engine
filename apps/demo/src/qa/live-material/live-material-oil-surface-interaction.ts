@@ -375,7 +375,7 @@ const straightCenterY = (x: number): number =>
 const buildInitialSurface = (config: ScenarioConfig, buffers: RenderBuffers): void => {
   switch (config.id) {
     case 'oil-over-wet-thin-mix':
-      addWetThinBand(buffers, [52, 111, 194], 112, 256, straightCenterY, 31)
+      addWetThinBand(buffers, [45, 103, 202], 106, 268, straightCenterY, 34)
       break
     case 'oil-over-wet-thick-smear':
       addWetThickPatch(buffers, [83, 74, 178], 126, 250, straightCenterY, 43, 30)
@@ -408,20 +408,29 @@ const centerYForStroke = (config: ScenarioConfig, u: number): number => {
     return 96 + Math.sin(u * Math.PI * 3.1) * 11 + Math.sin(u * Math.PI * 13.5) * 3.4
   }
   if (config.strokeKind === 'two-pass') {
-    return 86 + u * 24 + Math.sin(u * Math.PI * 2.2) * 3.5
+    return 72 + u * 46 + Math.sin(u * Math.PI * 2.2) * 4
   }
   return 96 + Math.sin(u * Math.PI * 2.1) * 4 + Math.sin(u * Math.PI * 9.4) * 1.4
 }
 
 const bristleLane = (config: ScenarioConfig, u: number, normalizedCross: number): number => {
-  const frequency = config.dryBrush ? 42 : config.blender ? 22 : config.surfaceCode === 2 ? 31 : 26
+  const frequency = config.dryBrush ? 28 : config.blender ? 22 : config.surfaceCode === 2 ? 31 : 26
   const wave = 0.5 + 0.5 * Math.cos(
     normalizedCross * frequency
     + Math.sin(u * Math.PI * 6.8) * 1.8
     + Math.sin(u * Math.PI * 17.2 + normalizedCross * 2.3) * 0.45,
   )
   const tooth = clamp(0.82 + toothAt(u * DOC_WIDTH, normalizedCross * 42 + 96) * 0.18, 0.45, 1.08)
-  if (config.dryBrush) return clamp(Math.pow(wave, 1.9) * tooth, 0, 1)
+  if (config.dryBrush) {
+    const longitudinalBreak = 0.5 + 0.5 * Math.sin(
+      u * Math.PI * 24.5
+      + Math.sin(normalizedCross * 6.1) * 2.6
+      + Math.sin(u * Math.PI * 5.4) * 1.5,
+    )
+    const skip = smoothstep(0.2, 0.86, longitudinalBreak)
+    const softenedLane = 0.18 + Math.pow(wave, 1.35) * 0.82
+    return clamp(softenedLane * tooth * (0.52 + skip * 0.48), 0, 1)
+  }
   if (config.blender) return clamp(0.42 + Math.pow(wave, 1.25) * 0.58, 0, 1)
   return clamp(0.34 + Math.pow(wave, 1.05) * 0.66, 0, 1)
 }
@@ -439,7 +448,7 @@ const strokeAt = (config: ScenarioConfig, x: number, y: number): StrokeSample =>
   const pressure = config.strokeKind === 'two-pass'
     ? clamp(0.46 + Math.sin(u * Math.PI) * 0.28, 0.42, 0.78)
     : clamp(0.58 + Math.sin(u * Math.PI) * 0.16 + Math.sin(u * Math.PI * 5.4) * 0.035, 0.48, 0.78)
-  const dryBreak = config.dryBrush ? smoothstep(0.18, 0.76, lane) : 1
+  const dryBreak = config.dryBrush ? smoothstep(0.14, 0.68, lane) : 1
   return {
     u,
     centerY,
@@ -902,19 +911,19 @@ const configs: Readonly<Record<OilSurfaceInteractionId, ScenarioConfig>> = {
     strokeStartX: 42,
     strokeEndX: 470,
     halfWidth: 30,
-    deposit: 0.52,
-    blend: 0.78,
-    pickup: 0.62,
-    smear: 0.42,
-    body: 0.3,
-    pushDistance: 42,
+    deposit: 0.44,
+    blend: 0.9,
+    pickup: 0.82,
+    smear: 0.55,
+    body: 0.34,
+    pushDistance: 58,
     dryBrush: false,
     blender: false,
     workabilityAfterWait: 0.9,
     drynessAfterWait: 0.02,
     directionalStartX: 138,
     carrySources: [
-      { x: 180, y: 96, color: [52, 111, 194], strength: 0.72, decay: 190, halfWidth: 38 },
+      { x: 176, y: 96, color: [45, 103, 202], strength: 0.92, decay: 230, halfWidth: 42 },
     ],
     thresholds: {
       minMeanPickup: 0.16,
@@ -1001,8 +1010,8 @@ const configs: Readonly<Record<OilSurfaceInteractionId, ScenarioConfig>> = {
     halfWidth: 34,
     deposit: 0.12,
     blend: 0.5,
-    pickup: 0.82,
-    smear: 0.86,
+    pickup: 0.9,
+    smear: 0.9,
     body: 0.72,
     pushDistance: 72,
     dryBrush: true,
@@ -1011,8 +1020,8 @@ const configs: Readonly<Record<OilSurfaceInteractionId, ScenarioConfig>> = {
     drynessAfterWait: 0.02,
     directionalStartX: 134,
     carrySources: [
-      { x: 178, y: 96, color: [42, 128, 108], strength: 0.54, decay: 156, halfWidth: 48 },
-      { x: 206, y: 82, color: [35, 91, 165], strength: 0.32, decay: 126, halfWidth: 34 },
+      { x: 178, y: 96, color: [42, 128, 108], strength: 0.68, decay: 188, halfWidth: 50 },
+      { x: 206, y: 82, color: [35, 91, 165], strength: 0.42, decay: 154, halfWidth: 36 },
     ],
     thresholds: {
       minMeanPickup: 0.17,
@@ -1063,26 +1072,26 @@ const configs: Readonly<Record<OilSurfaceInteractionId, ScenarioConfig>> = {
   },
   'oil-remains-workable': {
     id: 'oil-remains-workable',
-    incomingColor: [60, 126, 202],
+    incomingColor: [36, 122, 218],
     strokeKind: 'two-pass',
     surfaceCode: 1,
     strokeStartX: 54,
     strokeEndX: 456,
     halfWidth: 31,
-    deposit: 0.48,
-    blend: 0.78,
-    pickup: 0.68,
-    smear: 0.5,
+    deposit: 0.36,
+    blend: 0.88,
+    pickup: 0.78,
+    smear: 0.64,
     body: 0.5,
-    pushDistance: 52,
+    pushDistance: 68,
     dryBrush: false,
     blender: false,
     workabilityAfterWait: 0.88,
     drynessAfterWait: 0.04,
     directionalStartX: 130,
     carrySources: [
-      { x: 168, y: 98, color: [190, 61, 72], strength: 0.58, decay: 150, halfWidth: 42 },
-      { x: 218, y: 108, color: [199, 90, 45], strength: 0.36, decay: 108, halfWidth: 32 },
+      { x: 162, y: 94, color: [190, 61, 72], strength: 0.72, decay: 180, halfWidth: 44 },
+      { x: 218, y: 108, color: [199, 90, 45], strength: 0.48, decay: 140, halfWidth: 34 },
     ],
     thresholds: {
       minMeanPickup: 0.16,
