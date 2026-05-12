@@ -22,13 +22,13 @@ type ScenarioSeed = {
 }
 
 const commonBlankViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'surface-state', 'preview-final-diff']
-const heightViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'normal', 'surface-state']
+const heightViews: readonly LiveMaterialDebugViewId[] = ['height', 'normal', 'lit-composite']
 const wetViews: readonly LiveMaterialDebugViewId[] = ['color', 'wetness', 'workability', 'pickup', 'height', 'surface-state']
 const acrylicLifecycleViews: readonly LiveMaterialDebugViewId[] = ['color', 'wetness', 'tackiness', 'dryness', 'height', 'surface-state']
 
 const buildScenario = (seed: ScenarioSeed): LiveMaterialScenario => ({
   ...seed,
-  status: 'not_implemented' as const,  // Run the harness for Phase 2 Batch 1 acrylic blank-deposit statuses; later scenarios remain not_implemented.
+  status: 'not_implemented' as const,  // Renderer-backed status is returned by the harness; later phase scenarios remain not_implemented.
   setup: {
     surfaceState: seed.surfaceState,
     brush: seed.brush,

@@ -96,7 +96,7 @@ const main = async (): Promise<void> => {
     await writeFile(join(OUTDIR, 'index.json'), JSON.stringify({
       generatedAt: new Date().toISOString(),
       source: ORIGIN,
-      phase: '2-blank-canvas-deposit',
+      phase: '3-body-height-lighting',
       total: index.length,
       scenarios: index,
     }, null, 2))

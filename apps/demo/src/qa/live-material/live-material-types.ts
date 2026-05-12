@@ -44,6 +44,7 @@ export type LiveMaterialDebugViewId =
   | 'coverage'
   | 'height'
   | 'normal'
+  | 'lit-composite'
   | 'wetness'
   | 'workability'
   | 'dryness'

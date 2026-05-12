@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { runAll, runScenario } from "./live-material-harness.js"
 import { ACRYLIC_BLANK_DEPOSIT_IDS } from "./live-material-acrylic-blank-deposit.js"
 import { OIL_BLANK_DEPOSIT_IDS } from "./live-material-oil-blank-deposit.js"
+import { PHASE_3_BODY_HEIGHT_IDS } from "./live-material-phase-3-height-lighting.js"
 import { LIVE_MATERIAL_SCENARIOS, listLiveMaterialScenarios } from "./live-material-scenarios.js"
 
 const expectedIds = [
@@ -32,7 +33,25 @@ const expectedIds = [
   "oil-vs-acrylic-dry-brush-over-ridges",
 ]
 
-const TOTAL_BLANK_DEPOSIT = ACRYLIC_BLANK_DEPOSIT_IDS.length + OIL_BLANK_DEPOSIT_IDS.length
+const TOTAL_IMPLEMENTED = ACRYLIC_BLANK_DEPOSIT_IDS.length + OIL_BLANK_DEPOSIT_IDS.length + PHASE_3_BODY_HEIGHT_IDS.length
+
+const wetSurfaceAndComparisonIds = [
+  "acrylic-over-wet-thin-blend",
+  "acrylic-over-wet-thick-partial-smear",
+  "acrylic-over-tacky-drag",
+  "acrylic-over-dry-thin-layer",
+  "acrylic-dry-brush-over-dry-thick",
+  "acrylic-wet-tacky-dry-lifecycle",
+  "oil-over-wet-thin-mix",
+  "oil-over-wet-thick-smear",
+  "oil-high-pickup-color-carry",
+  "oil-dry-brush-through-wet-thick",
+  "oil-blender-existing-paint",
+  "oil-remains-workable",
+  "oil-vs-acrylic-blank",
+  "oil-vs-acrylic-over-wet-thick",
+  "oil-vs-acrylic-dry-brush-over-ridges",
+]
 
 describe("Live Material QA scenario registry", () => {
   it("lists the Phase 1 oil, acrylic, and comparison scenario ids", () => {
@@ -52,13 +71,19 @@ describe("Live Material QA scenario registry", () => {
 })
 
 describe("Live Material QA harness", () => {
-  it("returns a structured not_implemented result for unimplemented scenarios", async () => {
+  it("returns a Phase 3 result packet for acrylic high-body height", async () => {
     const result = await runScenario("acrylic-high-body-height")
     expect(result.scenarioId).toBe("acrylic-high-body-height")
-    expect(result.status).toBe("not_implemented")
+    expect(result.status === "pass" || result.status === "warning").toBe(true)
     expect(result.expected.length).toBeGreaterThan(0)
     expect(result.failureSigns.length).toBeGreaterThan(0)
-    expect(result.requiredDebugViews.length).toBeGreaterThan(0)
+    expect(result.requiredDebugViews).toEqual(["height", "normal", "lit-composite"])
+    expect(result.thumbnails?.normal).toBeDefined()
+    expect(result.thumbnails?.debugViews.height).toBeDefined()
+    expect(result.thumbnails?.debugViews.normal).toBeDefined()
+    expect(result.thumbnails?.debugViews["lit-composite"]).toBeDefined()
+    expect(result.metrics?.phase).toBe("3-body-height-lighting")
+    expect(result.metrics?.phase3HeightLightingRendererImplemented).toBe(true)
     expect(result.metrics?.finalMaterialSimulationImplemented).toBe(false)
   })
 
@@ -130,17 +155,39 @@ describe("Live Material QA harness", () => {
     expect(Number(oilHighFlow.metrics?.meanPaintedAlpha)).toBeGreaterThan(Number(oilLowFlow.metrics?.meanPaintedAlpha))
   })
 
-  it("keeps adjacent height and wet-surface regressions unimplemented", async () => {
-    const adjacent = await Promise.all([
+  it("body/height/lighting scenarios expose height, normal, and lit-composite evidence", async () => {
+    const results = await Promise.all([
       runScenario("acrylic-high-body-height"),
-      runScenario("acrylic-over-wet-thin-blend"),
-      runScenario("oil-over-wet-thin-mix"),
       runScenario("oil-high-body-height"),
     ])
-    expect(adjacent.map(r => r.status)).toEqual(["not_implemented", "not_implemented", "not_implemented", "not_implemented"])
-    for (const result of adjacent) {
-      expect(result.metrics?.blankDepositRendererImplemented ?? true).toBe(false)
+    for (const result of results) {
+      expect(result.status === "pass" || result.status === "warning").toBe(true)
+      expect(result.metrics?.phase).toBe("3-body-height-lighting")
+      expect(result.metrics?.paintedPixelsTotal).toBeGreaterThan(7000)
+      expect(result.metrics?.visibleHeightPct).toBeGreaterThan(60)
+      expect(result.metrics?.ridgeDirectionScore).toBeGreaterThan(0.55)
+      expect(result.metrics?.lightingDeltaRange).toBeGreaterThan(30)
+      expect(result.metrics?.heightDebugViewImplemented).toBe(true)
+      expect(result.metrics?.normalDebugViewImplemented).toBe(true)
+      expect(result.metrics?.litCompositeDebugViewImplemented).toBe(true)
+      expect(result.metrics?.pickupEnabled).toBe(false)
+      expect(result.metrics?.smearEnabled).toBe(false)
+      expect(result.metrics?.wetSurfaceInteractionImplemented).toBe(false)
+    }
+
+    const acrylic = results.find(r => r.scenarioId === "acrylic-high-body-height")!
+    const oil = results.find(r => r.scenarioId === "oil-high-body-height")!
+    expect(Number(acrylic.metrics?.acrylicHoldScore)).toBeGreaterThan(0)
+    expect(Number(oil.metrics?.oilCreaminessScore)).toBeGreaterThan(0)
+    expect(Number(acrylic.metrics?.ridgeSharpnessPct)).toBeGreaterThan(Number(oil.metrics?.ridgeSharpnessPct))
+  })
+
+  it("keeps wet/surface interaction and comparison scenarios not_implemented", async () => {
+    const results = await Promise.all(wetSurfaceAndComparisonIds.map(id => runScenario(id)))
+    expect(results.map(r => r.status)).toEqual(wetSurfaceAndComparisonIds.map(() => "not_implemented"))
+    for (const result of results) {
       expect(result.metrics?.finalMaterialSimulationImplemented).toBe(false)
+      expect(result.metrics?.wetSurfaceInteractionImplemented).toBe(false)
     }
   })
 
@@ -150,8 +197,8 @@ describe("Live Material QA harness", () => {
     const passOrWarn = report.scenarios.filter(
       s => s.status === "pass" || s.status === "warning",
     )
-    expect(passOrWarn.length).toBe(TOTAL_BLANK_DEPOSIT)
+    expect(passOrWarn.length).toBe(TOTAL_IMPLEMENTED)
     const notImpl = report.scenarios.filter(s => s.status === "not_implemented")
-    expect(notImpl.length).toBe(expectedIds.length - TOTAL_BLANK_DEPOSIT)
+    expect(notImpl.length).toBe(expectedIds.length - TOTAL_IMPLEMENTED)
   })
 })

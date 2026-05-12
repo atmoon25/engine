@@ -8,6 +8,11 @@ import {
   isOilBlankDepositScenarioId,
   runOilBlankDepositScenario,
 } from './live-material-oil-blank-deposit.js'
+import {
+  PHASE_3_BODY_HEIGHT_IDS,
+  isPhase3BodyHeightScenarioId,
+  runPhase3BodyHeightScenario,
+} from './live-material-phase-3-height-lighting.js'
 import { getLiveMaterialScenario, listLiveMaterialScenarios } from './live-material-scenarios.js'
 import type {
   LiveMaterialQAReport, LiveMaterialScenarioId, LiveMaterialScenarioMeta,
@@ -61,10 +66,14 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
     return runOilBlankDepositScenario(scenario, started)
   }
 
+  if (isPhase3BodyHeightScenarioId(scenario.id)) {
+    return runPhase3BodyHeightScenario(scenario, started)
+  }
+
   return {
     scenarioId: scenario.id,
     status: 'not_implemented',
-    summary: 'Phase 2 Batch 1 acrylic blank-deposit scenarios are implemented; other scenarios remain not_implemented.',
+    summary: 'Phase 2 blank-deposit and Phase 3 body/height/lighting scenarios are implemented; later wet/surface interaction scenarios remain not_implemented.',
     expected: scenario.userExpectation,
     observed: [
       'Scenario metadata is available for deterministic review.',
@@ -79,9 +88,11 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
     metrics: {
       phase: '2-blank-canvas-deposit',
       implementedBlankDepositScenarioCount: ACRYLIC_BLANK_DEPOSIT_IDS.length + OIL_BLANK_DEPOSIT_IDS.length,
+      implementedPhase3ScenarioCount: PHASE_3_BODY_HEIGHT_IDS.length,
       blankDepositRendererImplemented: false,
       debugViewCount: scenario.requiredDebugViews.length,
       finalMaterialSimulationImplemented: false,
+      wetSurfaceInteractionImplemented: false,
     },
     nextAction: 'Implement this scenario next or keep as not_implemented until its own phase.',
     durationMs: now() - started,
