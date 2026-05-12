@@ -3,6 +3,7 @@ import { runAll, runScenario } from "./live-material-harness.js"
 import { ACRYLIC_BLANK_DEPOSIT_IDS } from "./live-material-acrylic-blank-deposit.js"
 import { OIL_BLANK_DEPOSIT_IDS } from "./live-material-oil-blank-deposit.js"
 import { PHASE_3_BODY_HEIGHT_IDS } from "./live-material-phase-3-height-lighting.js"
+import { OIL_SURFACE_INTERACTION_IDS } from "./live-material-oil-surface-interaction.js"
 import { LIVE_MATERIAL_SCENARIOS, listLiveMaterialScenarios } from "./live-material-scenarios.js"
 
 const expectedIds = [
@@ -33,21 +34,18 @@ const expectedIds = [
   "oil-vs-acrylic-dry-brush-over-ridges",
 ]
 
-const TOTAL_IMPLEMENTED = ACRYLIC_BLANK_DEPOSIT_IDS.length + OIL_BLANK_DEPOSIT_IDS.length + PHASE_3_BODY_HEIGHT_IDS.length
+const TOTAL_IMPLEMENTED = ACRYLIC_BLANK_DEPOSIT_IDS.length
+  + OIL_BLANK_DEPOSIT_IDS.length
+  + PHASE_3_BODY_HEIGHT_IDS.length
+  + OIL_SURFACE_INTERACTION_IDS.length
 
-const wetSurfaceAndComparisonIds = [
+const deferredAcrylicAndComparisonIds = [
   "acrylic-over-wet-thin-blend",
   "acrylic-over-wet-thick-partial-smear",
   "acrylic-over-tacky-drag",
   "acrylic-over-dry-thin-layer",
   "acrylic-dry-brush-over-dry-thick",
   "acrylic-wet-tacky-dry-lifecycle",
-  "oil-over-wet-thin-mix",
-  "oil-over-wet-thick-smear",
-  "oil-high-pickup-color-carry",
-  "oil-dry-brush-through-wet-thick",
-  "oil-blender-existing-paint",
-  "oil-remains-workable",
   "oil-vs-acrylic-blank",
   "oil-vs-acrylic-over-wet-thick",
   "oil-vs-acrylic-dry-brush-over-ridges",
@@ -182,9 +180,55 @@ describe("Live Material QA harness", () => {
     expect(Number(acrylic.metrics?.ridgeSharpnessPct)).toBeGreaterThan(Number(oil.metrics?.ridgeSharpnessPct))
   })
 
-  it("keeps wet/surface interaction and comparison scenarios not_implemented", async () => {
-    const results = await Promise.all(wetSurfaceAndComparisonIds.map(id => runScenario(id)))
-    expect(results.map(r => r.status)).toEqual(wetSurfaceAndComparisonIds.map(() => "not_implemented"))
+  it("oil surface-interaction batch returns pass or warning results with scoped metrics", async () => {
+    const results = await Promise.all(OIL_SURFACE_INTERACTION_IDS.map(id => runScenario(id)))
+    for (const result of results) {
+      expect(result.status === "pass" || result.status === "warning").toBe(true)
+      expect(result.metrics?.phase).toBe("4-oil-surface-interaction")
+      expect(result.metrics?.batch).toBe("phase-4-oil-surface-interaction")
+      expect(result.metrics?.oilSurfaceInteractionRendererImplemented).toBe(true)
+      expect(result.metrics?.wetSurfaceInteractionImplemented).toBe(true)
+      expect(result.metrics?.oilWetMixingEnabled).toBe(true)
+      expect(result.metrics?.pickupEnabled).toBe(true)
+      expect(result.metrics?.smearEnabled).toBe(true)
+      expect(result.metrics?.watercolorBloomEnabled).toBe(false)
+      expect(result.metrics?.acrylicLifecycleEnabled).toBe(false)
+      expect(result.metrics?.paintSourceSemanticsChanged).toBe(false)
+      expect(result.metrics?.brushTextureColorSource).toBe(false)
+      expect(result.thumbnails?.normal).toBeDefined()
+      expect(result.thumbnails?.debugViews.color).toBeDefined()
+      expect(result.thumbnails?.debugViews.wetness).toBeDefined()
+      expect(result.thumbnails?.debugViews.workability).toBeDefined()
+      expect(result.thumbnails?.debugViews.pickup).toBeDefined()
+      expect(result.thumbnails?.debugViews.height).toBeDefined()
+      expect(result.thumbnails?.debugViews["surface-state"]).toBeDefined()
+      expect(result.thumbnails?.debugViews["preview-final-diff"]).toBeDefined()
+      expect(Number(result.metrics?.meanPickup)).toBeGreaterThan(0)
+      expect(Number(result.metrics?.directionalCarryScore)).toBeGreaterThan(0.5)
+      expect(Number(result.metrics?.oldColorCarryPct)).toBeGreaterThan(10)
+      expect(Number(result.metrics?.bloomOutsideStrokePixels)).toBe(0)
+      expect(Number(result.metrics?.previewFinalMismatchPixels)).toBe(0)
+    }
+
+    const wetThick = results.find(r => r.scenarioId === "oil-over-wet-thick-smear")!
+    expect(Number(wetThick.metrics?.heightMovementPct)).toBeGreaterThan(10)
+    expect(Number(wetThick.metrics?.heightColorAgreement)).toBeGreaterThan(0.25)
+
+    const dryBrush = results.find(r => r.scenarioId === "oil-dry-brush-through-wet-thick")!
+    expect(Number(dryBrush.metrics?.newColorDepositPct)).toBeLessThan(30)
+
+    const blender = results.find(r => r.scenarioId === "oil-blender-existing-paint")!
+    expect(blender.metrics?.oilBlenderEnabled).toBe(true)
+    expect(Number(blender.metrics?.newColorDepositPct)).toBeLessThan(2.5)
+
+    const workable = results.find(r => r.scenarioId === "oil-remains-workable")!
+    expect(Number(workable.metrics?.workabilityAfterWait)).toBeGreaterThan(0.8)
+    expect(Number(workable.metrics?.drynessAfterWait)).toBeLessThan(0.1)
+  })
+
+  it("keeps acrylic lifecycle/surface interaction and comparison scenarios not_implemented", async () => {
+    const results = await Promise.all(deferredAcrylicAndComparisonIds.map(id => runScenario(id)))
+    expect(results.map(r => r.status)).toEqual(deferredAcrylicAndComparisonIds.map(() => "not_implemented"))
     for (const result of results) {
       expect(result.metrics?.finalMaterialSimulationImplemented).toBe(false)
       expect(result.metrics?.wetSurfaceInteractionImplemented).toBe(false)
