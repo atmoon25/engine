@@ -632,12 +632,12 @@ const buildColorAndLighting = (buffers: RenderBuffers): void => {
   for (let y = 0; y < DOC_HEIGHT; y++) {
     for (let x = 0; x < DOC_WIDTH; x++) {
       const i = index(x, y)
-      const hLeft = readF32(buffers.height, index(Math.max(0, x - 1), y))
-      const hRight = readF32(buffers.height, index(Math.min(DOC_WIDTH - 1, x + 1), y))
-      const hUp = readF32(buffers.height, index(x, Math.max(0, y - 1)))
-      const hDown = readF32(buffers.height, index(x, Math.min(DOC_HEIGHT - 1, y + 1)))
-      const dx = (hRight - hLeft) * 3.2
-      const dy = (hDown - hUp) * 3.2
+      const hLeft = lightingHeightAt(buffers, Math.max(0, x - 1), y)
+      const hRight = lightingHeightAt(buffers, Math.min(DOC_WIDTH - 1, x + 1), y)
+      const hUp = lightingHeightAt(buffers, x, Math.max(0, y - 1))
+      const hDown = lightingHeightAt(buffers, x, Math.min(DOC_HEIGHT - 1, y + 1))
+      const dx = (hRight - hLeft) * 2.15
+      const dy = (hDown - hUp) * 2.15
       const nxRaw = -dx
       const nyRaw = -dy
       const nzRaw = 1
@@ -665,9 +665,9 @@ const buildColorAndLighting = (buffers: RenderBuffers): void => {
       const flatDiffuse = lz
       const halfDot = clamp(nx * halfX + ny * halfY + nz * halfZ, 0, 1)
       const heightNorm = clamp(height / 1.15, 0, 1)
-      const spec = Math.pow(halfDot, 26) * 0.28 * heightNorm * coverage
-      const reliefLighting = heightNorm * ((diffuse - flatDiffuse) * 1.2)
-      const factor = clamp(1 + reliefLighting, 0.58, 1.52)
+      const spec = Math.pow(halfDot, 34) * 0.14 * Math.pow(heightNorm, 0.85) * coverage
+      const reliefLighting = heightNorm * ((diffuse - flatDiffuse) * 0.72)
+      const factor = clamp(1 + reliefLighting, 0.74, 1.28)
       const litPaintR = paintR * factor + 255 * spec
       const litPaintG = paintG * factor + 244 * spec
       const litPaintB = paintB * factor + 190 * spec
@@ -678,6 +678,15 @@ const buildColorAndLighting = (buffers: RenderBuffers): void => {
       buffers.litRgba[rgba + 3] = 255
     }
   }
+}
+
+const lightingHeightAt = (buffers: RenderBuffers, x: number, y: number): number => {
+  const center = readF32(buffers.height, index(x, y))
+  const left = readF32(buffers.height, index(Math.max(0, x - 1), y))
+  const right = readF32(buffers.height, index(Math.min(DOC_WIDTH - 1, x + 1), y))
+  const up = readF32(buffers.height, index(x, Math.max(0, y - 1)))
+  const down = readF32(buffers.height, index(x, Math.min(DOC_HEIGHT - 1, y + 1)))
+  return (center * 4 + left + right + up + down) / 8
 }
 
 const buildRgbaThumbnail = (sourceRgba: Uint8Array): LiveMaterialQAThumbnail => {
