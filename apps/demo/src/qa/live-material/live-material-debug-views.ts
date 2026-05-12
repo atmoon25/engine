@@ -12,6 +12,7 @@ export const LIVE_MATERIAL_DEBUG_VIEWS: readonly LiveMaterialDebugViewDefinition
   { id: 'coverage', label: 'Coverage', description: 'Brush contact/deposit mask independent of PaintSource RGB.', phase1Placeholder: 'Placeholder contact mask. Brush texture remains coverage-only.' },
   { id: 'height', label: 'Height', description: 'Paint buildup/ridges/grooves used for lighting review.', phase1Placeholder: 'Placeholder height buffer. Future phases will show raised oil/acrylic relief.' },
   { id: 'normal', label: 'Normal', description: 'Derived normals from height for highlights and shadows.', phase1Placeholder: 'Placeholder normal map. No height-derived lighting is implemented yet.' },
+  { id: 'lit-composite', label: 'Lit composite', description: 'Color composite with height-derived highlights and shadows applied.', phase1Placeholder: 'Placeholder lit composite. Phase 3 scenarios render this from height and normal maps.' },
   { id: 'wetness', label: 'Wetness', description: 'How wet/moveable material is at the surface.', phase1Placeholder: 'Placeholder wetness map. Acrylic/oil wetness behavior is not implemented yet.' },
   { id: 'workability', label: 'Workability', description: 'How much existing material can still be reworked by a stroke.', phase1Placeholder: 'Placeholder workability map for future oil/acrylic interaction checks.' },
   { id: 'dryness', label: 'Dryness', description: 'Acrylic set state and dry-layer stability.', phase1Placeholder: 'Placeholder dryness map. Acrylic lifecycle is deferred to a later phase.' },
