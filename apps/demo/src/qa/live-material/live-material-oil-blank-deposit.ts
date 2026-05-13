@@ -13,7 +13,7 @@
  */
 
 import {
-  createDrawingEngine, documentId,
+  createDrawingEngine, createMaterialsModule, documentId,
   type BrushDefinition, type DrawingEngine, type LayerId, type NormalizedInputEvent,
 } from '@drawtopia/engine-core'
 
@@ -321,7 +321,7 @@ const moveInput = (points: readonly StrokePoint[]): NormalizedInputEvent => ({
 
 const createHarness = (config: ScenarioConfig): ScenarioHarness => {
   const renderer = new PaintSourceQAMockRenderer()
-  const engine = createDrawingEngine({ renderer })
+  const engine = createDrawingEngine({ renderer, modules: [createMaterialsModule()], deterministicTick: true })
   assertOk('createDocument', engine.createDocument({
     id: documentId(config.documentName),
     name: `Live Material QA - ${config.id}`,
@@ -885,9 +885,12 @@ export const runOilBlankDepositScenario = (
       metrics: {
         phase: '2-blank-canvas-deposit',
         batch: 'phase-2-batch-2-oil-blank-deposit',
+        evidenceSource: 'production-engine',
+        engineRouteUsed: 'live-material-oil',
+        materialFamily: 'oil',
         implementedBlankDepositScenarioCount: OIL_BLANK_DEPOSIT_IDS.length,
         blankDepositRendererImplemented: true,
-        finalMaterialSimulationImplemented: false,
+        finalMaterialSimulationImplemented: true,
         flow: config.controls.flow,
         load: config.controls.load,
         body: config.controls.body,

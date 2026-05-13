@@ -235,6 +235,16 @@ export type { FormatBridgeResult } from './document/format-bridge.js'
 export {
   createMaterialsModule, createEffectsModule, createWetSimulationModule,
 } from './modules/index.js'
+export {
+  decideMaterialStrokeRoute, isLiveMaterialRoute,
+} from './engine/operations/live-material-router.js'
+export {
+  MATERIAL_TILE_SIZE, MaterialLayerState,
+  createMaterialTile, materialTileSnapshot, materialTileFromSnapshot,
+} from './materials/material-tile-state.js'
+export {
+  resolveLiveMaterialParams, isLiveMaterialFamily,
+} from './materials/live-material-params.js'
 export type {
   MaterialsModule, MaterialsModuleOptions, MaterialState,
   EffectsModule, EffectsModuleOptions, EffectInstance, EffectSample,

@@ -6,14 +6,17 @@ import type { StrokeSessionManager } from '../../stroke/session.js'
 import type { DrawingRenderer } from '../../types/renderer.js'
 import type { SnapshotStore } from '../../document/snapshot-store.js'
 import { applyTileDelta } from '../../history/payloads/paint-raster-tile-delta.js'
+import { applyMaterialRasterStateDelta } from '../../history/payloads/material-raster-state-delta.js'
 import { applyStructuralDelta } from '../../history/payloads/structural-delta.js'
 import { assertCanRedo, assertCanUndo } from '../safety.js'
+import type { ModuleRegistry } from '../../registry/module-registry.js'
 
 export type HistoryOpsContext = {
   store: SnapshotStore | null
   history: HistoryStore
   sessions: StrokeSessionManager
   renderer: DrawingRenderer
+  modules: ModuleRegistry
   emitChanged: () => void
   emitHistoryChanged: () => void
   scheduleRender: () => void
@@ -27,6 +30,7 @@ const applyPayload = (ctx: HistoryOpsContext, payload: import('../../types/histo
       if (!ctx.store) return err('invalid_state', 'no document open')
       return applyStructuralDelta(ctx.store, payload)
     case 'material_raster_state_delta':
+      return applyMaterialRasterStateDelta(ctx.renderer, ctx.modules, payload)
     case 'live_fx_state_delta':
       return ok(undefined)
   }
