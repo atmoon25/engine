@@ -18,6 +18,11 @@ import {
   isOilSurfaceInteractionScenarioId,
   runOilSurfaceInteractionScenario,
 } from './live-material-oil-surface-interaction.js'
+import {
+  ACRYLIC_SURFACE_LIFECYCLE_IDS,
+  isAcrylicSurfaceLifecycleScenarioId,
+  runAcrylicSurfaceLifecycleScenario,
+} from './live-material-acrylic-surface-lifecycle.js'
 import { getLiveMaterialScenario, listLiveMaterialScenarios } from './live-material-scenarios.js'
 import type {
   LiveMaterialQAReport, LiveMaterialScenarioId, LiveMaterialScenarioMeta,
@@ -79,10 +84,14 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
     return runOilSurfaceInteractionScenario(scenario, started)
   }
 
+  if (isAcrylicSurfaceLifecycleScenarioId(scenario.id)) {
+    return runAcrylicSurfaceLifecycleScenario(scenario, started)
+  }
+
   return {
     scenarioId: scenario.id,
     status: 'not_implemented',
-    summary: 'Phase 2 blank-deposit, Phase 3 body/height/lighting, and Phase 4 oil surface-interaction scenarios are implemented; acrylic lifecycle and comparison scenarios remain not_implemented.',
+    summary: 'Phase 2 blank-deposit, Phase 3 body/height/lighting, Phase 4 oil surface-interaction, and Phase 5 acrylic surface/lifecycle scenarios are implemented; comparison scenarios remain not_implemented.',
     expected: scenario.userExpectation,
     observed: [
       'Scenario metadata is available for deterministic review.',
@@ -99,6 +108,7 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
       implementedBlankDepositScenarioCount: ACRYLIC_BLANK_DEPOSIT_IDS.length + OIL_BLANK_DEPOSIT_IDS.length,
       implementedPhase3ScenarioCount: PHASE_3_BODY_HEIGHT_IDS.length,
       implementedOilSurfaceInteractionScenarioCount: OIL_SURFACE_INTERACTION_IDS.length,
+      implementedAcrylicSurfaceLifecycleScenarioCount: ACRYLIC_SURFACE_LIFECYCLE_IDS.length,
       blankDepositRendererImplemented: false,
       debugViewCount: scenario.requiredDebugViews.length,
       finalMaterialSimulationImplemented: false,
