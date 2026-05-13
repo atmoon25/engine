@@ -135,7 +135,7 @@ const main = async (): Promise<void> => {
     await writeFile(join(OUTDIR, 'index.json'), JSON.stringify({
       generatedAt: new Date().toISOString(),
       source: ORIGIN,
-      phase: '4-oil-surface-interaction',
+      phase: '5-acrylic-surface-lifecycle',
       total: index.length,
       scenarios: index,
     }, null, 2))
@@ -147,25 +147,123 @@ const main = async (): Promise<void> => {
 }
 
 const captureCardScreenshot = async (page: Page, path: string): Promise<void> => {
+  await page.addStyleTag({
+    content: `
+      html,
+      body {
+        height: auto !important;
+        overflow: visible !important;
+      }
+
+      body {
+        display: block !important;
+      }
+
+      body > nav.tab-bar,
+      body > header.toolbar,
+      body > footer.statusbar,
+      body > main,
+      body > section#visual-tests,
+      body > section#eval,
+      body > section#coloring-page,
+      body > section#paint-source-qa,
+      body > section#tuning-wizard,
+      body > section#live-material-evidence {
+        display: none !important;
+      }
+
+      body.view-live-material-qa > section#live-material-qa {
+        display: block !important;
+        overflow: visible !important;
+      }
+
+      .lm-qa-sidebar,
+      .lm-qa-toolbar {
+        display: none !important;
+      }
+
+      .lm-qa-main,
+      #lm-qa-detail {
+        overflow: visible !important;
+      }
+
+      #lm-qa-detail {
+        width: 1048px !important;
+        padding: 0 !important;
+      }
+    `,
+  })
   const card = page.locator('#live-material-qa-card')
   await card.waitFor({ state: 'visible' })
-  const box = await card.boundingBox()
-  if (!box) throw new Error('live-material-qa-card bounds not found')
-  await page.screenshot({
-    path,
-    clip: {
-      x: Math.max(0, Math.floor(box.x)),
-      y: Math.max(0, Math.floor(box.y)),
-      width: Math.ceil(box.width),
-      height: Math.ceil(box.height),
-    },
-  })
+  await card.scrollIntoViewIfNeeded()
+  await card.screenshot({ path })
 }
 
 type EvidencePaths = {
   evidence: string
   final: string
   debugGrid: string
+}
+
+const captureEvidenceSectionScreenshot = async (
+  page: Page,
+  selector: string,
+  path: string,
+): Promise<void> => {
+  const section = page.locator(selector)
+  if (await section.count() === 0) {
+    await page.screenshot({ path, fullPage: true })
+    return
+  }
+
+  const target = section.first()
+  await target.scrollIntoViewIfNeeded()
+  await target.screenshot({ path })
+}
+
+const prepareEvidenceCaptureLayout = async (page: Page): Promise<void> => {
+  await page.addStyleTag({
+    content: `
+      html,
+      body {
+        height: auto !important;
+        overflow: visible !important;
+      }
+
+      body {
+        display: block !important;
+      }
+
+      body > nav.tab-bar,
+      body > header.toolbar,
+      body > footer.statusbar,
+      body > main,
+      body > section#visual-tests,
+      body > section#eval,
+      body > section#coloring-page,
+      body > section#paint-source-qa,
+      body > section#live-material-qa,
+      body > section#tuning-wizard {
+        display: none !important;
+      }
+
+      body.view-live-material-qa section#live-material-evidence.lm-evidence-active {
+        display: block !important;
+        overflow: visible !important;
+        max-width: 1200px !important;
+        margin: 0 auto !important;
+        padding: 24px 32px 48px !important;
+      }
+
+      #lm-evidence-root {
+        overflow: visible !important;
+      }
+    `,
+  })
+  await page.evaluate(() => {
+    window.scrollTo(0, 0)
+    document.getElementById('live-material-evidence')?.scrollTo(0, 0)
+  })
 }
 
 const captureEvidenceScreenshots = async (
@@ -182,60 +280,21 @@ const captureEvidenceScreenshots = async (
     scenario.id,
     { timeout: 30000 },
   )
+  await prepareEvidenceCaptureLayout(page)
 
   // Full evidence page
   const evidencePath = `${dir}/${scenario.id}-evidence.png`
   const evidenceRoot = page.locator('#lm-evidence-root')
   await evidenceRoot.waitFor({ state: 'visible' })
-  await page.screenshot({
-    path: join(OUTDIR, evidencePath),
-    fullPage: true,
-  })
+  await captureEvidenceSectionScreenshot(page, '#lm-evidence-root', join(OUTDIR, evidencePath))
 
   // Final render section
   const finalPath = `${dir}/${scenario.id}-final.png`
-  const finalSection = page.locator('[data-evidence-section="final"]')
-  if (await finalSection.count() > 0) {
-    const box = await finalSection.boundingBox()
-    if (box) {
-      await page.screenshot({
-        path: join(OUTDIR, finalPath),
-        clip: {
-          x: Math.max(0, Math.floor(box.x)),
-          y: Math.max(0, Math.floor(box.y)),
-          width: Math.ceil(box.width),
-          height: Math.ceil(box.height),
-        },
-      })
-    } else {
-      // Fallback: full page
-      await page.screenshot({ path: join(OUTDIR, finalPath), fullPage: true })
-    }
-  } else {
-    await page.screenshot({ path: join(OUTDIR, finalPath), fullPage: true })
-  }
+  await captureEvidenceSectionScreenshot(page, '[data-evidence-section="final"]', join(OUTDIR, finalPath))
 
   // Debug grid section
   const debugGridPath = `${dir}/${scenario.id}-debug-grid.png`
-  const debugSection = page.locator('[data-evidence-section="debug-grid"]')
-  if (await debugSection.count() > 0) {
-    const box = await debugSection.boundingBox()
-    if (box) {
-      await page.screenshot({
-        path: join(OUTDIR, debugGridPath),
-        clip: {
-          x: Math.max(0, Math.floor(box.x)),
-          y: Math.max(0, Math.floor(box.y)),
-          width: Math.ceil(box.width),
-          height: Math.ceil(box.height),
-        },
-      })
-    } else {
-      await page.screenshot({ path: join(OUTDIR, debugGridPath), fullPage: true })
-    }
-  } else {
-    await page.screenshot({ path: join(OUTDIR, debugGridPath), fullPage: true })
-  }
+  await captureEvidenceSectionScreenshot(page, '[data-evidence-section="debug-grid"]', join(OUTDIR, debugGridPath))
 
   return { evidence: evidencePath, final: finalPath, debugGrid: debugGridPath }
 }
