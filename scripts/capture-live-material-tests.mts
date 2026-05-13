@@ -135,7 +135,7 @@ const main = async (): Promise<void> => {
     await writeFile(join(OUTDIR, 'index.json'), JSON.stringify({
       generatedAt: new Date().toISOString(),
       source: ORIGIN,
-      phase: '5-acrylic-surface-lifecycle',
+      phase: '6-oil-acrylic-comparison',
       total: index.length,
       scenarios: index,
     }, null, 2))
