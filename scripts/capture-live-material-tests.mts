@@ -132,11 +132,24 @@ const main = async (): Promise<void> => {
       }
     }
 
+    const statusCounts = index.reduce<Record<string, number>>((counts, scenario) => {
+      counts[scenario.status] = (counts[scenario.status] ?? 0) + 1
+      return counts
+    }, {})
+    const productionBackedCount = index.filter(scenario =>
+      scenario.metrics?.evidenceSource === 'production-engine'
+      && scenario.metrics?.finalMaterialSimulationImplemented === true,
+    ).length
+
     await writeFile(join(OUTDIR, 'index.json'), JSON.stringify({
       generatedAt: new Date().toISOString(),
       source: ORIGIN,
-      phase: '6-oil-acrylic-comparison',
+      evidenceSource: productionBackedCount === index.length ? 'production-engine' : 'mixed',
+      phase: '7-production-live-materials-all-scenarios',
       total: index.length,
+      statusCounts,
+      productionBackedCount,
+      referenceOnlyCount: index.length - productionBackedCount,
       scenarios: index,
     }, null, 2))
   } finally {

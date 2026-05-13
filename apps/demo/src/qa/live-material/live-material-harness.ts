@@ -28,6 +28,11 @@ import {
   isOilAcrylicComparisonScenarioId,
   runOilAcrylicComparisonScenario,
 } from './live-material-oil-acrylic-comparison.js'
+import {
+  BOSS_FIGHT_IDS,
+  isBossFightScenarioId,
+  runBossFightScenario,
+} from './live-material-boss-fights.js'
 import { getLiveMaterialScenario, listLiveMaterialScenarios } from './live-material-scenarios.js'
 import type {
   LiveMaterialQAReport, LiveMaterialScenarioId, LiveMaterialScenarioMeta,
@@ -97,10 +102,14 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
     return runOilAcrylicComparisonScenario(scenario, started)
   }
 
+  if (isBossFightScenarioId(scenario.id)) {
+    return runBossFightScenario(scenario, started)
+  }
+
   return {
     scenarioId: scenario.id,
     status: 'not_implemented',
-    summary: 'Phase 2 blank-deposit, Phase 3 body/height/lighting, Phase 4 oil surface-interaction, Phase 5 acrylic surface/lifecycle, and Phase 6 comparison scenarios are implemented; Phase 7 boss fights remain not_implemented.',
+    summary: 'Phase 2 blank-deposit, Phase 3 body/height/lighting, Phase 4 oil surface-interaction, Phase 5 acrylic surface/lifecycle, Phase 6 comparison, and Phase 7 boss-fight scenarios are implemented.',
     expected: scenario.userExpectation,
     observed: [
       'Scenario metadata is available for deterministic review.',
@@ -119,6 +128,7 @@ export const runScenario = async (id: LiveMaterialScenarioId): Promise<LiveMater
       implementedOilSurfaceInteractionScenarioCount: OIL_SURFACE_INTERACTION_IDS.length,
       implementedAcrylicSurfaceLifecycleScenarioCount: ACRYLIC_SURFACE_LIFECYCLE_IDS.length,
       implementedOilAcrylicComparisonScenarioCount: OIL_ACRYLIC_COMPARISON_IDS.length,
+      implementedBossFightScenarioCount: BOSS_FIGHT_IDS.length,
       blankDepositRendererImplemented: false,
       debugViewCount: scenario.requiredDebugViews.length,
       finalMaterialSimulationImplemented: false,

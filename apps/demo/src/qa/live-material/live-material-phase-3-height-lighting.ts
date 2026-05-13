@@ -13,6 +13,7 @@ import type {
   LiveMaterialScenarioResult,
   LiveMaterialScenarioThumbnails,
 } from './live-material-types.js'
+import { runProductionLiveMaterialScenario } from './live-material-production-runner.js'
 
 export const PHASE_3_BODY_HEIGHT_IDS = [
   'acrylic-high-body-height',
@@ -558,6 +559,9 @@ export const runPhase3BodyHeightScenario = (
   scenario: LiveMaterialScenario,
   started = now(),
 ): LiveMaterialScenarioResult => {
+  const production = runProductionLiveMaterialScenario(scenario, started)
+  if (production.metrics?.evidenceSource === 'production-engine') return production
+
   const config = configs[scenario.id as Phase3BodyHeightId]
   if (!config) {
     return {

@@ -15,6 +15,7 @@ import type {
   LiveMaterialScenarioResult,
   LiveMaterialScenarioThumbnails,
 } from './live-material-types.js'
+import { runProductionLiveMaterialScenario } from './live-material-production-runner.js'
 
 export const OIL_ACRYLIC_COMPARISON_IDS = [
   'oil-vs-acrylic-blank',
@@ -1279,6 +1280,9 @@ export const runOilAcrylicComparisonScenario = (
   scenario: LiveMaterialScenario,
   started = now(),
 ): LiveMaterialScenarioResult => {
+  const production = runProductionLiveMaterialScenario(scenario, started)
+  if (production.metrics?.evidenceSource === 'production-engine') return production
+
   const config = configs[scenario.id as ComparisonId]
   if (!config) {
     return {

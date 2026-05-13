@@ -15,6 +15,7 @@ import type {
   LiveMaterialScenarioResult,
   LiveMaterialScenarioThumbnails,
 } from './live-material-types.js'
+import { runProductionLiveMaterialScenario } from './live-material-production-runner.js'
 
 export const ACRYLIC_SURFACE_LIFECYCLE_IDS = [
   'acrylic-over-wet-thin-blend',
@@ -1238,6 +1239,9 @@ export const runAcrylicSurfaceLifecycleScenario = (
   scenario: LiveMaterialScenario,
   started = now(),
 ): LiveMaterialScenarioResult => {
+  const production = runProductionLiveMaterialScenario(scenario, started)
+  if (production.metrics?.evidenceSource === 'production-engine') return production
+
   const config = configs[scenario.id as AcrylicSurfaceLifecycleId]
   if (!config) {
     return {

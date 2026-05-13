@@ -14,6 +14,7 @@ import type {
   LiveMaterialScenarioResult,
   LiveMaterialScenarioThumbnails,
 } from './live-material-types.js'
+import { runProductionLiveMaterialScenario } from './live-material-production-runner.js'
 
 export const OIL_SURFACE_INTERACTION_IDS = [
   'oil-over-wet-thin-mix',
@@ -1156,6 +1157,9 @@ export const runOilSurfaceInteractionScenario = (
   scenario: LiveMaterialScenario,
   started = now(),
 ): LiveMaterialScenarioResult => {
+  const production = runProductionLiveMaterialScenario(scenario, started)
+  if (production.metrics?.evidenceSource === 'production-engine') return production
+
   const config = configs[scenario.id as OilSurfaceInteractionId]
   if (!config) {
     return {

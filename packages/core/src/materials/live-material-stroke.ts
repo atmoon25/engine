@@ -250,13 +250,15 @@ const applyStrokePixel = (
     const ridgeCatch = clamp01(old.height * 3.2)
     contact *= 0.22 + ridgeCatch * 0.88
   }
-  const depositContact = clamp01(contact * params.flow * (0.18 + loadFactor * 0.82))
+  const flowResponse = Math.sqrt(params.flow)
+  const depositContact = clamp01(contact * flowResponse * (0.18 + loadFactor * 0.82))
   const depositMass = params.blender ? 0 : depositContact * (family === 'oil' ? 0.92 : 0.78)
 
   const sourceWorkability = family === 'oil'
     ? Math.max(source.workability, source.wetness, 0.62)
     : Math.max(0, source.wetness * (1 - source.dryness) + source.tackiness * 0.18)
-  const pickupStrength = clamp01(contact * params.pickup * sourceWorkability * (family === 'oil' ? 1 : 0.56))
+  const sourcePresence = clamp01(source.mass * 3 + source.coverage * 0.5)
+  const pickupStrength = clamp01(contact * params.pickup * sourceWorkability * sourcePresence * (family === 'oil' ? 1 : 0.56))
   const pickedMass = source.mass * pickupStrength * (params.blender ? 0.54 : 0.28)
 
   if (pickedMass > 0 && sourcePoint.x === docX && sourcePoint.y === docY) {
@@ -311,7 +313,7 @@ const applyStrokePixel = (
     colorG: nextG,
     colorB: nextB,
     mass: nextMass,
-    coverage: clamp01(old.coverage + depositContact * (family === 'oil' ? 0.72 : 0.9) + pickedMass * 0.18),
+    coverage: clamp01(old.coverage + depositContact * (family === 'oil' ? 0.88 : 0.9) + pickedMass * 0.18),
     height: old.height + heightDeposit + movedHeight,
     wetness: nextWetness,
     workability: nextWorkability,
@@ -397,17 +399,20 @@ export const renderMaterialTileVisible = (
       const nz = nzRaw / nLen
       const diffuse = nx * lx + ny * ly + nz * lz
       const flat = lz
-      const relief = (diffuse - flat) * (family === 'oil' ? 0.34 : 0.42)
+      const relief = (diffuse - flat) * (family === 'oil' ? 0.58 : 0.82)
       const wet = tile.wetness[idx] ?? 0
       const gloss = family === 'oil'
-        ? wet * 0.16 + (tile.workability[idx] ?? 0) * 0.08
+        ? wet * 0.28 + (tile.workability[idx] ?? 0) * 0.16
         : wet * 0.06
+      const oilSpec = family === 'oil'
+        ? wet * (tile.workability[idx] ?? 0) * clamp01((tile.height[idx] ?? 0) * 2.4) * 0.24
+        : 0
       const factor = clamp01(0.82 + relief + 0.18)
       const alpha = clamp01(coverage)
       const out4 = idx * 4
-      out[out4] = clampByte((tile.colorR[idx] ?? 0) * (factor + gloss) * alpha * 255)
-      out[out4 + 1] = clampByte((tile.colorG[idx] ?? 0) * (factor + gloss * 0.78) * alpha * 255)
-      out[out4 + 2] = clampByte((tile.colorB[idx] ?? 0) * (factor + gloss * 0.48) * alpha * 255)
+      out[out4] = clampByte((tile.colorR[idx] ?? 0) * (factor + gloss) * alpha * 255 + 255 * oilSpec * alpha)
+      out[out4 + 1] = clampByte((tile.colorG[idx] ?? 0) * (factor + gloss * 0.78) * alpha * 255 + 245 * oilSpec * alpha)
+      out[out4 + 2] = clampByte((tile.colorB[idx] ?? 0) * (factor + gloss * 0.48) * alpha * 255 + 220 * oilSpec * alpha)
       out[out4 + 3] = clampByte(alpha * 255)
     }
   }
@@ -476,6 +481,10 @@ export const commitLiveMaterialStroke = (
   const beforePigmentLoad = layerState.pigmentLoad
   const beforeClockMs = layerState.clockMs
   let anyDifferent = false
+  const changes: Array<{
+    readonly afterSnapshot: MaterialTileSnapshot
+    readonly visibleTile: MaterialRasterTilePayload['visibleTiles'][number]
+  }> = []
 
   for (const colored of runtime.cache.getColoredTiles()) {
     const beforeTile = layerState.getTile(colored.tileX, colored.tileY)
@@ -496,14 +505,25 @@ export const commitLiveMaterialStroke = (
       tileSize: colored.tileSize,
       pixels: beforeVisible,
     })
-    redoVisible.push({
+    const visibleTile = {
       tileX: colored.tileX,
       tileY: colored.tileY,
       tileSize: colored.tileSize,
       pixels: afterVisible,
-    })
-    layerState.setTileFromSnapshot(afterSnapshot)
-    renderer.writeLayerTile(runtime.layerId, colored.tileX, colored.tileY, colored.tileSize, afterVisible)
+    }
+    redoVisible.push(visibleTile)
+    changes.push({ afterSnapshot, visibleTile })
+  }
+
+  for (const change of changes) {
+    layerState.setTileFromSnapshot(change.afterSnapshot)
+    renderer.writeLayerTile(
+      runtime.layerId,
+      change.visibleTile.tileX,
+      change.visibleTile.tileY,
+      change.visibleTile.tileSize,
+      change.visibleTile.pixels,
+    )
   }
 
   if (anyDifferent) {
