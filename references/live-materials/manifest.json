@@ -1,0 +1,794 @@
+{
+  "library": "live-materials-reference-stroke-library",
+  "version": "1.0.0",
+  "description": "Curated reference image library for Live Material brush behaviors: oil, acrylic, watercolor, and comparisons.",
+  "entries": [
+    {
+      "id": "oil_blank_low_flow",
+      "family": "oil",
+      "category": "blank-deposit",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/oil_blank_low_flow.md",
+      "specPath": "specs/oil_blank_low_flow.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-blank-low-flow"],
+      "visualTargets": [
+        "thin soft spread deposit",
+        "visible surface tooth underneath",
+        "subtle internal paint streak structure",
+        "controlled edges without hard digital boundaries"
+      ],
+      "failureSigns": [
+        "stroke looks like transparent marker fill",
+        "no surface texture visible through paint",
+        "edges are too crisp or too blurred",
+        "deposit is fully opaque everywhere"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "burnt sienna #8A3324 or ultramarine blue #1B2A4A, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "oil_blank_high_flow",
+      "family": "oil",
+      "category": "blank-deposit",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/oil_blank_high_flow.md",
+      "specPath": "specs/oil_blank_high_flow.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-blank-high-flow"],
+      "visualTargets": [
+        "rich creamy deposit with sustained paint body",
+        "internal creamy streaks and directional structure",
+        "strong coverage with visible paint mass",
+        "soft buttery edges"
+      ],
+      "failureSigns": [
+        "looks like opaque flat fill with no internal structure",
+        "no difference from low flow except opacity",
+        "edges are hard digital boundaries",
+        "paint looks dry or chalky"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "burnt sienna #8A3324 or ultramarine blue #1B2A4A, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "oil_low_load_runs_dry",
+      "family": "oil",
+      "category": "load",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/oil_low_load_runs_dry.md",
+      "specPath": "specs/oil_low_load_runs_dry.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-low-load-runs-dry"],
+      "visualTargets": [
+        "strong paint presence at stroke start",
+        "visible paint depletion over distance",
+        "dry scumble and broken texture at stroke tail",
+        "surface tooth increasingly visible as paint runs out"
+      ],
+      "failureSigns": [
+        "stroke is uniform from start to end",
+        "paint never appears to run out",
+        "tail looks identical to start",
+        "load reduction only changes opacity without texture change"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "burnt sienna #8A3324 or ultramarine blue #1B2A4A, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "oil_high_load_long_stroke",
+      "family": "oil",
+      "category": "load",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/oil_high_load_long_stroke.md",
+      "specPath": "specs/oil_high_load_long_stroke.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-high-load-long-stroke"],
+      "visualTargets": [
+        "long sustained stroke with consistent paint availability",
+        "creamy body maintained from start to end",
+        "minimal paint depletion over full stroke length",
+        "rich internal paint structure throughout"
+      ],
+      "failureSigns": [
+        "paint runs out before stroke end",
+        "body visibly thins over distance",
+        "stroke looks identical to low-load version",
+        "no creamy/rich feel at stroke midpoint"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "burnt sienna #8A3324 or ultramarine blue #1B2A4A, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "oil_impasto_bristle",
+      "family": "oil",
+      "category": "body-height",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/oil_impasto_bristle.md",
+      "specPath": "specs/oil_impasto_bristle.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-impasto-bristle", "oil-high-body"],
+      "visualTargets": [
+        "visible bristle ridges and grooves along stroke direction",
+        "dimensional relief with highlights on ridge tops",
+        "shadows in valleys between bristle tracks",
+        "buttery thick paint body"
+      ],
+      "failureSigns": [
+        "paint is flat with no visible relief",
+        "ridges look like drawn lines, not 3D paint",
+        "high body only darkens color",
+        "bristle tracks are too uniform like a texture stamp"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "titanium white tinted with cad yellow #F5E6B8 or naples yellow #FADA5E",
+      "needsSurfaceTexture": false,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "oil_wet_thick_smear",
+      "family": "oil",
+      "category": "surface-interaction",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/oil_wet_thick_smear.md",
+      "specPath": "specs/oil_wet_thick_smear.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-over-wet-thick-smear"],
+      "visualTargets": [
+        "existing wet thick paint visibly displaced by new stroke",
+        "color ribbons and smeared directional trails",
+        "height deformation in existing paint",
+        "old and new colors visibly mixing at contact zone"
+      ],
+      "failureSigns": [
+        "existing paint does not move",
+        "new stroke simply paints on top",
+        "smear looks like Gaussian blur",
+        "no height deformation visible"
+      ],
+      "recommendedBackground": "existing wet thick paint field as base surface",
+      "recommendedColors": "base: ultramarine blue #1B2A4A, smear stroke: cad yellow #FADA5E",
+      "needsSurfaceTexture": false,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": false
+    },
+    {
+      "id": "oil_high_pickup_color_carry",
+      "family": "oil",
+      "category": "surface-interaction",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/oil_high_pickup_color_carry.md",
+      "specPath": "specs/oil_high_pickup_color_carry.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-high-pickup", "oil-pickup-color-carry"],
+      "visualTargets": [
+        "old paint color visibly picked up and carried forward",
+        "color contamination in brush trail",
+        "streaks of old color mixed into new color",
+        "brush cleans gradually over distance or remains contaminated"
+      ],
+      "failureSigns": [
+        "new color remains pure throughout stroke",
+        "pickup only affects alpha/opacity",
+        "old color is not visible in brush trail",
+        "no gradient of contamination over distance"
+      ],
+      "recommendedBackground": "existing wet paint field in contrasting color",
+      "recommendedColors": "base: cad red #D92525, pickup stroke: titanium white #FAFAFA",
+      "needsSurfaceTexture": false,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": false
+    },
+    {
+      "id": "oil_blender_soft_blend",
+      "family": "oil",
+      "category": "surface-interaction",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/oil_blender_soft_blend.md",
+      "specPath": "specs/oil_blender_soft_blend.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-blender-soft-blend"],
+      "visualTargets": [
+        "existing paint moved and softened by blender brush",
+        "no new color added by blender",
+        "paint edges softened, colors gently merged",
+        "height smoothed or redistributed"
+      ],
+      "failureSigns": [
+        "blender adds visible new color",
+        "effect is just Gaussian blur",
+        "no paint movement, only edge softening",
+        "blender behaves identically to a paint brush"
+      ],
+      "recommendedBackground": "existing wet paint with adjacent color blocks",
+      "recommendedColors": "color blocks: cad red #D92525 and ultramarine blue #1B2A4A, blender: no new color",
+      "needsSurfaceTexture": false,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": false
+    },
+    {
+      "id": "oil_dry_brush_through_wet",
+      "family": "oil",
+      "category": "surface-interaction",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/oil_dry_brush_through_wet.md",
+      "specPath": "specs/oil_dry_brush_through_wet.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-dry-brush-through-wet"],
+      "visualTargets": [
+        "dry brush breaks through wet paint revealing texture",
+        "skipping/broken contact pattern on wet surface",
+        "wet paint partially displaced by dry bristles",
+        "scratched or dragged texture in existing wet paint"
+      ],
+      "failureSigns": [
+        "wet paint unaffected by dry brush",
+        "dry brush only lowers opacity on top",
+        "no texture interaction between dry bristles and wet paint",
+        "result looks like a simple overlay"
+      ],
+      "recommendedBackground": "existing wet thick oil paint field",
+      "recommendedColors": "base: ultramarine blue #1B2A4A, dry brush: burnt sienna #8A3324 with very low load",
+      "needsSurfaceTexture": false,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": false
+    },
+    {
+      "id": "oil_high_body_height",
+      "family": "oil",
+      "category": "body-height",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/oil_high_body_height.md",
+      "specPath": "specs/oil_high_body_height.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-high-body-height"],
+      "visualTargets": [
+        "pronounced impasto ridges with strong 3D relief",
+        "bright highlights on light-facing ridge tops",
+        "deep shadows in valleys and troughs",
+        "buttery soft paint peaks"
+      ],
+      "failureSigns": [
+        "no visible 3D relief in paint",
+        "highlights and shadows are fake/drawn rather than lighting-derived",
+        "body only increases opacity",
+        "paint peaks look sharp or brittle like dried acrylic"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "titanium white tinted with cad yellow #F5E6B8 or naples yellow #FADA5E",
+      "needsSurfaceTexture": false,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "acrylic_blank_low_flow",
+      "family": "acrylic",
+      "category": "blank-deposit",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/acrylic_blank_low_flow.md",
+      "specPath": "specs/acrylic_blank_low_flow.md",
+      "approvedPath": null,
+      "relatedQA": ["acrylic-blank-low-flow"],
+      "visualTargets": [
+        "dry broken textured marks",
+        "canvas grain clearly visible through paint",
+        "lighter coverage with controlled edges",
+        "scratchy character distinct from oil low flow"
+      ],
+      "failureSigns": [
+        "looks like transparent marker or watercolor wash",
+        "no dry texture visible",
+        "low flow deposits full opaque paint everywhere",
+        "indistinguishable from oil low flow"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "cad red medium #D92525 or phthalo blue #0F4C81, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "acrylic_blank_high_flow",
+      "family": "acrylic",
+      "category": "blank-deposit",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/acrylic_blank_high_flow.md",
+      "specPath": "specs/acrylic_blank_high_flow.md",
+      "approvedPath": null,
+      "relatedQA": ["acrylic-blank-high-flow"],
+      "visualTargets": [
+        "fast opaque confident coverage",
+        "direct controlled stroke with clean edges",
+        "canvas texture visible but less broken than low flow",
+        "cleaner less slippery than oil equivalent"
+      ],
+      "failureSigns": [
+        "no difference from oil high flow",
+        "coverage is too transparent",
+        "flow only changes opacity without material feel",
+        "edges are blurry or uncontrolled"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "cad red medium #D92525 or phthalo blue #0F4C81, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "acrylic_low_load_runs_dry",
+      "family": "acrylic",
+      "category": "load",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/acrylic_low_load_runs_dry.md",
+      "specPath": "specs/acrylic_low_load_runs_dry.md",
+      "approvedPath": null,
+      "relatedQA": ["acrylic-low-load-runs-dry"],
+      "visualTargets": [
+        "scratchy broken stroke that visibly runs out",
+        "strong canvas tooth revealed as paint depletes",
+        "dry brush effect at stroke tail",
+        "paint starts solidly then fragments over distance"
+      ],
+      "failureSigns": [
+        "stroke is uniform from start to end",
+        "runs out instantly at stroke start",
+        "tail texture is identical to oil low load dry tail",
+        "load reduction only reduces opacity"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "cad red medium #D92525 or phthalo blue #0F4C81, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "acrylic_high_load_long_stroke",
+      "family": "acrylic",
+      "category": "load",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/acrylic_high_load_long_stroke.md",
+      "specPath": "specs/acrylic_high_load_long_stroke.md",
+      "approvedPath": null,
+      "relatedQA": ["acrylic-high-load-long-stroke"],
+      "visualTargets": [
+        "sustained opaque coverage from start to end",
+        "maintained body and control through stroke",
+        "canvas texture subtle underneath even coverage",
+        "clean consistent acrylic character"
+      ],
+      "failureSigns": [
+        "paint runs out before stroke end",
+        "coverage becomes patchy over distance",
+        "indistinguishable from oil high load stroke",
+        "body thins visibly over distance"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "cad red medium #D92525 or phthalo blue #0F4C81, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "acrylic_flat_opaque_block",
+      "family": "acrylic",
+      "category": "blank-deposit",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/acrylic_flat_opaque_block.md",
+      "specPath": "specs/acrylic_flat_opaque_block.md",
+      "approvedPath": null,
+      "relatedQA": ["acrylic-flat-opaque-block", "acrylic-medium-body"],
+      "visualTargets": [
+        "flat opaque block-in coverage",
+        "subtle bristle texture within paint",
+        "clean graphic edges",
+        "even consistent paint film"
+      ],
+      "failureSigns": [
+        "looks like a solid digital rectangle",
+        "no bristle texture visible",
+        "edges are too soft or too hard",
+        "coverage is uneven or patchy"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "cad red medium #D92525 or phthalo blue #0F4C81, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "acrylic_over_tacky_drag",
+      "family": "acrylic",
+      "category": "surface-interaction",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/acrylic_over_tacky_drag.md",
+      "specPath": "specs/acrylic_over_tacky_drag.md",
+      "approvedPath": null,
+      "relatedQA": ["acrylic-over-tacky-drag"],
+      "visualTargets": [
+        "brush encountering visible resistance on tacky surface",
+        "stroke breaks and drags irregularly",
+        "rough streaks and torn-looking texture",
+        "partial pickup with uneven deposit"
+      ],
+      "failureSigns": [
+        "tacky behaves same as wet",
+        "tacky behaves same as dry",
+        "no rough drag or breaking visible",
+        "stroke deposits cleanly with no resistance signs"
+      ],
+      "recommendedBackground": "existing tacky acrylic paint field",
+      "recommendedColors": "base: phthalo blue #0F4C81 (tacky state), stroke: titanium white #FAFAFA",
+      "needsSurfaceTexture": false,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": false
+    },
+    {
+      "id": "acrylic_over_dry_thin_layer",
+      "family": "acrylic",
+      "category": "surface-interaction",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/acrylic_over_dry_thin_layer.md",
+      "specPath": "specs/acrylic_over_dry_thin_layer.md",
+      "approvedPath": null,
+      "relatedQA": ["acrylic-over-dry-thin-layer"],
+      "visualTargets": [
+        "clean new layer over dry existing paint",
+        "no physical mixing or color contamination",
+        "underlying color only visible through glaze/opacity",
+        "edges remain controllable and clean"
+      ],
+      "failureSigns": [
+        "dry paint smears under new stroke",
+        "dry layer contaminates brush like wet oil",
+        "new stroke cannot cover cleanly",
+        "old color bleeds through unexpectedly"
+      ],
+      "recommendedBackground": "existing dry thin acrylic paint field",
+      "recommendedColors": "base: cad red medium #D92525 (dry), stroke: titanium white #FAFAFA",
+      "needsSurfaceTexture": false,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": false
+    },
+    {
+      "id": "acrylic_dry_brush_over_dry_thick",
+      "family": "acrylic",
+      "category": "surface-interaction",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/acrylic_dry_brush_over_dry_thick.md",
+      "specPath": "specs/acrylic_dry_brush_over_dry_thick.md",
+      "approvedPath": null,
+      "relatedQA": ["acrylic-dry-brush-over-dry-thick"],
+      "visualTargets": [
+        "new paint catches ridge tops only",
+        "old paint does not smear or move",
+        "valleys remain old color untouched",
+        "broken highlight texture on ridge crests",
+        "hero acrylic behavior"
+      ],
+      "failureSigns": [
+        "old dry paint moves under dry brush",
+        "paint fills valleys uniformly",
+        "no ridge awareness",
+        "dry brush only lowers opacity without topography response"
+      ],
+      "recommendedBackground": "existing dry thick acrylic with impasto ridges",
+      "recommendedColors": "base: phthalo blue #0F4C81 (dry thick), dry brush: titanium white #FAFAFA with very low load",
+      "needsSurfaceTexture": false,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": false
+    },
+    {
+      "id": "acrylic_wet_tacky_dry_lifecycle",
+      "family": "acrylic",
+      "category": "drying-lifecycle",
+      "status": "planned",
+      "canonicalFormat": "png-1024x512",
+      "promptPath": "prompts/acrylic_wet_tacky_dry_lifecycle.md",
+      "specPath": "specs/acrylic_wet_tacky_dry_lifecycle.md",
+      "approvedPath": null,
+      "relatedQA": ["acrylic-wet-tacky-dry-lifecycle"],
+      "visualTargets": [
+        "wet: blendable sheen, slight gloss",
+        "tacky: matte surface, resists disturbance",
+        "dry: fully set, stable matte finish",
+        "three states visibly distinct from each other"
+      ],
+      "failureSigns": [
+        "all three states look identical",
+        "wet and tacky are indistinguishable",
+        "tacky and dry are indistinguishable",
+        "acrylic never shows a dry state"
+      ],
+      "recommendedBackground": "pure white #ffffff, three separate paint patches side by side",
+      "recommendedColors": "cad red medium #D92525 for all three states for direct comparison",
+      "needsSurfaceTexture": false,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": false
+    },
+    {
+      "id": "acrylic_high_body_height",
+      "family": "acrylic",
+      "category": "body-height",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/acrylic_high_body_height.md",
+      "specPath": "specs/acrylic_high_body_height.md",
+      "approvedPath": null,
+      "relatedQA": ["acrylic-high-body-height"],
+      "visualTargets": [
+        "pronounced ridges that hold shape crisply",
+        "visible 3D relief with sharp ridge definition",
+        "highlights and shadows from directional light",
+        "paint peaks are firm and defined, not soft like oil"
+      ],
+      "failureSigns": [
+        "no visible 3D relief",
+        "ridges look soft and buttery like oil impasto",
+        "body only increases opacity",
+        "highlights/shadows are artificial"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "titanium white tinted with cad yellow #F5E6B8 or naples yellow #FADA5E",
+      "needsSurfaceTexture": false,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "watercolor_light_wash",
+      "family": "watercolor",
+      "category": "wash",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/watercolor_light_wash.md",
+      "specPath": "specs/watercolor_light_wash.md",
+      "approvedPath": null,
+      "relatedQA": ["watercolor-light-wash"],
+      "visualTargets": [
+        "translucent even pigment spread",
+        "paper texture clearly visible through wash",
+        "soft feathered edges",
+        "lighter pigment concentration with gentle gradients"
+      ],
+      "failureSigns": [
+        "too opaque like gouache",
+        "no paper texture visible",
+        "hard digital edges",
+        "pigment is blotchy or uneven without intentional bloom"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "cerulean blue #2A52BE or rose madder #C44E6E, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "watercolor_heavy_wash",
+      "family": "watercolor",
+      "category": "wash",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/watercolor_heavy_wash.md",
+      "specPath": "specs/watercolor_heavy_wash.md",
+      "approvedPath": null,
+      "relatedQA": ["watercolor-heavy-wash"],
+      "visualTargets": [
+        "saturated pigment concentration",
+        "visible pooling at edges or low points",
+        "edge darkening characteristic of heavy watercolor",
+        "paper texture partially obscured by heavy pigment"
+      ],
+      "failureSigns": [
+        "looks like opaque paint, not watercolor",
+        "no edge darkening or pooling",
+        "even flat color like a marker",
+        "paper texture completely hidden"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "cerulean blue #2A52BE or rose madder #C44E6E, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "watercolor_bloom",
+      "family": "watercolor",
+      "category": "surface-interaction",
+      "status": "planned",
+      "canonicalFormat": "png-1024x512",
+      "promptPath": "prompts/watercolor_bloom.md",
+      "specPath": "specs/watercolor_bloom.md",
+      "approvedPath": null,
+      "relatedQA": ["watercolor-bloom"],
+      "visualTargets": [
+        "pigment pushed outward creating cauliflower patterns",
+        "darker pigment ring at bloom boundary",
+        "lighter center where water displaced pigment",
+        "irregular organic edge"
+      ],
+      "failureSigns": [
+        "no cauliflower or irregular pattern",
+        "bloom looks like a circular gradient",
+        "too regular or digital-looking",
+        "no pigment concentration at boundaries"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "cerulean blue #2A52BE or rose madder #C44E6E, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "watercolor_wet_into_wet",
+      "family": "watercolor",
+      "category": "surface-interaction",
+      "status": "planned",
+      "canonicalFormat": "png-1024x512",
+      "promptPath": "prompts/watercolor_wet_into_wet.md",
+      "specPath": "specs/watercolor_wet_into_wet.md",
+      "approvedPath": null,
+      "relatedQA": ["watercolor-wet-into-wet"],
+      "visualTargets": [
+        "soft bleeding edges where colors meet",
+        "pigment diffusion through wet paper",
+        "two colors gently intermingling",
+        "no hard boundaries between colors"
+      ],
+      "failureSigns": [
+        "edges are hard and defined",
+        "colors do not bleed into each other",
+        "looks like two separate strokes overlapped",
+        "no diffusion gradient visible"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "two adjacent colors: cerulean blue #2A52BE and rose madder #C44E6E",
+      "needsSurfaceTexture": true,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": false
+    },
+    {
+      "id": "watercolor_dry_brush",
+      "family": "watercolor",
+      "category": "load",
+      "status": "planned",
+      "canonicalFormat": "png-1024x256",
+      "promptPath": "prompts/watercolor_dry_brush.md",
+      "specPath": "specs/watercolor_dry_brush.md",
+      "approvedPath": null,
+      "relatedQA": ["watercolor-dry-brush"],
+      "visualTargets": [
+        "broken skipping mark across paper",
+        "paper tooth prominently visible",
+        "pigment deposited only on paper high points",
+        "scratchy irregular texture"
+      ],
+      "failureSigns": [
+        "continuous unbroken stroke",
+        "paper texture not visible",
+        "looks like a diluted wash instead of dry brush",
+        "pigment fills paper valleys evenly"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "cerulean blue #2A52BE or sepia #704214, single color per reference",
+      "needsSurfaceTexture": true,
+      "strokeType": "single-stroke",
+      "needsSideBySide": false
+    },
+    {
+      "id": "oil_vs_acrylic_blank",
+      "family": "comparison",
+      "category": "comparison",
+      "status": "planned",
+      "canonicalFormat": "png-2048x256",
+      "promptPath": "prompts/oil_vs_acrylic_blank.md",
+      "specPath": "specs/oil_vs_acrylic_blank.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-vs-acrylic-blank"],
+      "visualTargets": [
+        "oil stroke visibly creamier and more blendable",
+        "acrylic stroke visibly more direct and opaque",
+        "same stroke path, size, and color for both",
+        "material family is the only variable"
+      ],
+      "failureSigns": [
+        "oil and acrylic strokes look identical",
+        "different stroke widths or colors",
+        "background or canvas texture differs between sides",
+        "one side is clearly a different brush size"
+      ],
+      "recommendedBackground": "pure white #ffffff",
+      "recommendedColors": "ultramarine blue #1B2A4A for both strokes",
+      "needsSurfaceTexture": true,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": true
+    },
+    {
+      "id": "oil_vs_acrylic_over_wet_thick",
+      "family": "comparison",
+      "category": "comparison",
+      "status": "planned",
+      "canonicalFormat": "png-2048x256",
+      "promptPath": "prompts/oil_vs_acrylic_over_wet_thick.md",
+      "specPath": "specs/oil_vs_acrylic_over_wet_thick.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-vs-acrylic-over-wet-thick"],
+      "visualTargets": [
+        "oil smears and picks up more, creates richer ribbons",
+        "acrylic interacts but remains more controlled",
+        "oil shows deeper color carry and displacement",
+        "acrylic shows less endless workability"
+      ],
+      "failureSigns": [
+        "both sides behave identically",
+        "acrylic smears as much as oil",
+        "oil does not show pickup or smear",
+        "different base paint colors or thickness"
+      ],
+      "recommendedBackground": "existing wet thick paint field (same on both sides)",
+      "recommendedColors": "base: ultramarine blue #1B2A4A (wet thick), stroke: cad yellow #FADA5E for both sides",
+      "needsSurfaceTexture": false,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": true
+    },
+    {
+      "id": "oil_vs_acrylic_dry_brush_over_ridges",
+      "family": "comparison",
+      "category": "comparison",
+      "status": "planned",
+      "canonicalFormat": "png-2048x256",
+      "promptPath": "prompts/oil_vs_acrylic_dry_brush_over_ridges.md",
+      "specPath": "specs/oil_vs_acrylic_dry_brush_over_ridges.md",
+      "approvedPath": null,
+      "relatedQA": ["oil-vs-acrylic-dry-brush-over-ridges"],
+      "visualTargets": [
+        "oil: dry brush may partially rework and smear existing paint",
+        "acrylic: dry paint stays fixed, new paint catches ridge tops only",
+        "oil side shows more disturbance of old paint",
+        "acrylic side shows clean ridge-top catching"
+      ],
+      "failureSigns": [
+        "both sides behave identically",
+        "acrylic ridges smear like oil",
+        "oil ridges stay fixed like acrylic",
+        "dry brush deposits everywhere regardless of topography"
+      ],
+      "recommendedBackground": "existing dry thick ridged paint field (same on both sides)",
+      "recommendedColors": "base: ultramarine blue #1B2A4A (dry thick ridges), dry brush: titanium white #FAFAFA very low load",
+      "needsSurfaceTexture": false,
+      "strokeType": "interaction-scene",
+      "needsSideBySide": true
+    }
+  ],
+  "generatedDate": null,
+  "lastUpdated": "2026-05-13"
+}
