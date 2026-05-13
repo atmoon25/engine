@@ -14,6 +14,18 @@ The purpose is to keep material work grounded in visible behavior instead of bro
 6. [`builder-handoff.md`](./builder-handoff.md) — paste-ready instructions for Hermes/Codex/Claude to start with docs + QA infrastructure before implementation.
 7. [`prompts/01-build-live-material-qa-infrastructure.md`](./prompts/01-build-live-material-qa-infrastructure.md) — the strict first implementation prompt. Use this before asking any AI builder to write code.
 
+## Production engine research
+
+These docs connect the UX/QA North Star to the current production engine and the
+recommended implementation path:
+
+- [`current-engine-reuse-audit.md`](./current-engine-reuse-audit.md) - current production paint pipeline audit and reuse/build-new recommendations.
+- [`production-engine-architecture.md`](./production-engine-architecture.md) - proposed Live Material router/pipeline architecture and module boundaries.
+- [`material-state-model.md`](./material-state-model.md) - material layer state, channel, history, serialization, and memory model.
+- [`production-implementation-roadmap.md`](./production-implementation-roadmap.md) - phased production plan with tests and screenshot gates.
+- [`production-risk-register.md`](./production-risk-register.md) - anti-drift risks, detection rules, and review checklist.
+- [`watercolor-alignment-plan.md`](./watercolor-alignment-plan.md) - how watercolor can stay stable now and align later if safe.
+
 ## Core principle
 
 Do not ask the AI to “build oil and acrylic” in one broad pass.
