@@ -21,7 +21,7 @@ type ScenarioSeed = {
   readonly requiredDebugViews: readonly LiveMaterialDebugViewId[]
 }
 
-const commonBlankViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'surface-state', 'preview-final-diff']
+const commonBlankViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'wetness', 'workability', 'surface-state', 'preview-final-diff']
 const heightViews: readonly LiveMaterialDebugViewId[] = ['height', 'normal', 'lit-composite']
 const wetViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'wetness', 'workability', 'pickup', 'height', 'surface-state', 'preview-final-diff']
 const oilSurfaceViews: readonly LiveMaterialDebugViewId[] = ['color', 'wetness', 'workability', 'pickup', 'height', 'surface-state', 'preview-final-diff']

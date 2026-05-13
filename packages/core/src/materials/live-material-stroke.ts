@@ -48,6 +48,10 @@ const clamp01 = (value: number): number => (
   value < 0 ? 0 : value > 1 ? 1 : value
 )
 
+const clamp = (value: number, min: number, max: number): number => (
+  value < min ? min : value > max ? max : value
+)
+
 const clampByte = (value: number): number => Math.max(0, Math.min(255, Math.round(value)))
 
 const EMPTY_PIXEL: MaterialPixel = {
@@ -181,7 +185,7 @@ const sourcePointFor = (
   family: LiveMaterialFamily,
 ): { readonly x: number; readonly y: number } => {
   if (!stamp) return { x: docX, y: docY }
-  const distance = (family === 'oil' ? 22 : 9) * (0.25 + params.smear * 0.75)
+  const distance = (family === 'oil' ? 30 : 9) * (0.25 + params.smear * 0.75)
   return {
     x: Math.round(docX - stamp.tangent.dx * distance),
     y: Math.round(docY - stamp.tangent.dy * distance),
@@ -238,7 +242,10 @@ const applyStrokePixel = (
   const family = runtime.family
   const old = readPixelFromTile(working, docX, docY)
   const sourcePoint = sourcePointFor(docX, docY, stamp, params, family)
-  const source = readBasePixel(layerState, baseTile, sourcePoint.x, sourcePoint.y, runtime.documentSize)
+  const workingSource = readPixelFromTile(working, sourcePoint.x, sourcePoint.y)
+  const source = family === 'oil' && (workingSource.mass > 0 || workingSource.coverage > 0)
+    ? workingSource
+    : readBasePixel(layerState, baseTile, sourcePoint.x, sourcePoint.y, runtime.documentSize)
   const loadFactor = loadFactorFor(params, progress, family)
   const tooth = surfaceToothAt(docX, docY) * params.surfaceTooth
   const oilyFill = family === 'oil' ? 0.18 : 0
@@ -259,7 +266,10 @@ const applyStrokePixel = (
     : Math.max(0, source.wetness * (1 - source.dryness) + source.tackiness * 0.18)
   const sourcePresence = clamp01(source.mass * 3 + source.coverage * 0.5)
   const pickupStrength = clamp01(contact * params.pickup * sourceWorkability * sourcePresence * (family === 'oil' ? 1 : 0.56))
-  const pickedMass = source.mass * pickupStrength * (params.blender ? 0.54 : 0.28)
+  const pickupMassScale = params.blender
+    ? (family === 'oil' ? 0.68 : 0.48)
+    : (family === 'oil' ? 0.36 : 0.24)
+  const pickedMass = source.mass * pickupStrength * pickupMassScale
 
   if (pickedMass > 0 && sourcePoint.x === docX && sourcePoint.y === docY) {
     const reducedMass = Math.max(0, old.mass - pickedMass * 0.22)
@@ -313,7 +323,7 @@ const applyStrokePixel = (
     colorG: nextG,
     colorB: nextB,
     mass: nextMass,
-    coverage: clamp01(old.coverage + depositContact * (family === 'oil' ? 0.88 : 0.9) + pickedMass * 0.18),
+    coverage: clamp01(old.coverage + depositContact * (family === 'oil' ? 0.86 : 0.94) + pickedMass * 0.18),
     height: old.height + heightDeposit + movedHeight,
     wetness: nextWetness,
     workability: nextWorkability,
@@ -399,15 +409,16 @@ export const renderMaterialTileVisible = (
       const nz = nzRaw / nLen
       const diffuse = nx * lx + ny * ly + nz * lz
       const flat = lz
-      const relief = (diffuse - flat) * (family === 'oil' ? 0.58 : 0.82)
+      const height = tile.height[idx] ?? 0
+      const relief = (diffuse - flat) * (family === 'oil' ? 0.78 : 1.08)
       const wet = tile.wetness[idx] ?? 0
       const gloss = family === 'oil'
-        ? wet * 0.28 + (tile.workability[idx] ?? 0) * 0.16
-        : wet * 0.06
+        ? wet * 0.3 + (tile.workability[idx] ?? 0) * 0.18
+        : wet * 0.04 + clamp01(height * 1.8) * 0.04
       const oilSpec = family === 'oil'
-        ? wet * (tile.workability[idx] ?? 0) * clamp01((tile.height[idx] ?? 0) * 2.4) * 0.24
+        ? wet * (tile.workability[idx] ?? 0) * clamp01(height * 2.6) * 0.32
         : 0
-      const factor = clamp01(0.82 + relief + 0.18)
+      const factor = clamp(1 + relief, family === 'oil' ? 0.66 : 0.6, family === 'oil' ? 1.32 : 1.42)
       const alpha = clamp01(coverage)
       const out4 = idx * 4
       out[out4] = clampByte((tile.colorR[idx] ?? 0) * (factor + gloss) * alpha * 255 + 255 * oilSpec * alpha)

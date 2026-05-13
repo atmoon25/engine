@@ -905,6 +905,30 @@ const baseThick = (family: Family, id: string, color: PaintColor): readonly Stro
   }, straightPath(50, 108, u => 0.58 + Math.sin(u * Math.PI) * 0.16), 48),
 ]
 
+const baseThickPatch = (
+  family: Family,
+  id: string,
+  color: PaintColor,
+  x0 = 96,
+  x1 = 262,
+): readonly StrokePlan[] => [
+  commonStroke(family, `${id}-base-thick-patch-a`, color, {
+    flow: 0.74, load: 0.95, body: 0.96, wetness: family === 'oil' ? 0.98 : 0.82,
+    pickup: family === 'oil' ? 0.62 : 0.22, smear: family === 'oil' ? 0.72 : 0.24,
+  }, straightPath(36, 88, u => 0.68 + Math.sin(u * Math.PI) * 0.14, x0, x1), 54),
+  commonStroke(family, `${id}-base-thick-patch-b`, color, {
+    flow: 0.64, load: 0.9, body: 0.95, wetness: family === 'oil' ? 0.96 : 0.78,
+    pickup: family === 'oil' ? 0.62 : 0.22, smear: family === 'oil' ? 0.72 : 0.24,
+  }, straightPath(36, 106, u => 0.58 + Math.sin(u * Math.PI) * 0.16, x0 + 8, x1 + 20), 52),
+]
+
+const wetAccent = (family: Family, id: string, color: PaintColor, x = 228): StrokePlan =>
+  commonStroke(family, `${id}-wet-accent`, color, {
+    flow: 0.58, load: 0.86, body: 0.72, wetness: family === 'oil' ? 0.98 : 0.76,
+    workability: family === 'oil' ? 0.95 : 0.34,
+    pickup: family === 'oil' ? 0.62 : 0.18, smear: family === 'oil' ? 0.72 : 0.16,
+  }, verticalPath(36, x, u => 0.46 + Math.sin(u * Math.PI) * 0.16, 52, 140), 42)
+
 const planForSingle = (id: LiveMaterialScenarioId): {
   readonly family: Family
   readonly strokes: readonly StrokePlan[]
@@ -951,15 +975,17 @@ const planForSingle = (id: LiveMaterialScenarioId): {
       return {
         family: 'oil',
         strokes: [
-          ...baseThick('oil', id, BLUE),
-          commonStroke('oil', `${id}-dry-brush`, PALE, { flow: 0.14, load: 0.06, body: 0.72, wetness: 0.9, pickup: 0.86, smear: 0.9 }, straightPath(50, 96, u => 0.34 + Math.sin(u * Math.PI) * 0.12), 44),
+          ...baseThickPatch('oil', id, BLUE, 92, 254),
+          wetAccent('oil', `${id}-old`, MAGENTA, 178),
+          commonStroke('oil', `${id}-dry-brush`, PALE, { flow: 0.14, load: 0.06, body: 0.72, wetness: 0.9, pickup: 0.86, smear: 0.9 }, straightPath(58, 96, u => 0.34 + Math.sin(u * Math.PI) * 0.12, 150, 466), 44),
         ],
       }
     case 'oil-blender-existing-paint':
       return {
         family: 'oil',
         strokes: [
-          ...baseThick('oil', id, BLUE),
+          ...baseThickPatch('oil', id, BLUE, 130, 300),
+          wetAccent('oil', `${id}-old`, GREEN, 226),
           commonStroke('oil', `${id}-blender`, MAGENTA, { flow: 0.05, load: 0, body: 0.4, wetness: 0.95, pickup: 0.92, smear: 0.92, blender: true }, scrubPath(70), 50),
         ],
       }
@@ -1020,11 +1046,16 @@ const planForSingle = (id: LiveMaterialScenarioId): {
         family: 'acrylic',
         strokes: [
           baseThin('acrylic', id, BLUE),
-          commonStroke('acrylic', `${id}-wet-probe`, GREEN, { flow: 0.45, load: 0.62, body: 0.35, wetness: 0.72, pickup: 0.28, smear: 0.22 }, verticalPath(32, 188, u => 0.56 + Math.sin(u * Math.PI) * 0.12), 38),
-          commonStroke('acrylic', `${id}-tacky-probe`, ORANGE, { flow: 0.42, load: 0.6, body: 0.42, wetness: 0.58, pickup: 0.18, smear: 0.16, tackiness: 0.72 }, verticalPath(32, 258, u => 0.52 + Math.sin(u * Math.PI) * 0.12), 38),
           commonStroke('acrylic', `${id}-dry-probe`, MAGENTA, { flow: 0.55, load: 0.72, body: 0.32, wetness: 0.46, pickup: 0.03, smear: 0.02 }, verticalPath(32, 328, u => 0.5 + Math.sin(u * Math.PI) * 0.1), 38),
+          {
+            ...commonStroke('acrylic', `${id}-tacky-probe`, ORANGE, { flow: 0.42, load: 0.6, body: 0.42, wetness: 0.58, pickup: 0.18, smear: 0.16, tackiness: 0.72 }, verticalPath(32, 258, u => 0.52 + Math.sin(u * Math.PI) * 0.12), 38),
+            advanceBeforeMs: 7200,
+          },
+          {
+            ...commonStroke('acrylic', `${id}-wet-probe`, GREEN, { flow: 0.45, load: 0.62, body: 0.35, wetness: 0.72, pickup: 0.28, smear: 0.22 }, verticalPath(32, 188, u => 0.56 + Math.sin(u * Math.PI) * 0.12), 38),
+            advanceBeforeMs: 2800,
+          },
         ],
-        advanceBeforeFinalMs: 7200,
       }
     default:
       throw new Error(`No production live material scenario plan for ${id}`)

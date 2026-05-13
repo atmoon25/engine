@@ -14,7 +14,8 @@
 
 import {
   createDrawingEngine, createMaterialsModule, documentId,
-  type BrushDefinition, type DrawingEngine, type LayerId, type NormalizedInputEvent,
+  type BrushDefinition, type DrawingEngine, type LayerId, type MaterialState,
+  type MaterialsModule, type NormalizedInputEvent,
 } from '@drawtopia/engine-core'
 
 import { comparePreviewToFinal } from '../paint-source-assertions.js'
@@ -95,6 +96,7 @@ type ScenarioHarness = {
   readonly engine: DrawingEngine
   readonly renderer: PaintSourceQAMockRenderer
   readonly layerId: LayerId
+  readonly materials: MaterialsModule
   dispose(): void
 }
 
@@ -320,8 +322,9 @@ const moveInput = (points: readonly StrokePoint[]): NormalizedInputEvent => ({
 })
 
 const createHarness = (config: ScenarioConfig): ScenarioHarness => {
+  const materials = createMaterialsModule()
   const renderer = new PaintSourceQAMockRenderer()
-  const engine = createDrawingEngine({ renderer, modules: [createMaterialsModule()], deterministicTick: true })
+  const engine = createDrawingEngine({ renderer, modules: [materials], deterministicTick: true })
   assertOk('createDocument', engine.createDocument({
     id: documentId(config.documentName),
     name: `Live Material QA - ${config.id}`,
@@ -340,6 +343,7 @@ const createHarness = (config: ScenarioConfig): ScenarioHarness => {
     engine,
     renderer,
     layerId: layer.layerId,
+    materials,
     dispose: () => engine.dispose(),
   }
 }
@@ -430,18 +434,51 @@ const buildCoverageThumbnail = (
   return { width: QA_THUMB_W, height: QA_THUMB_H, rgba }
 }
 
-const buildHeightThumbnail = (): LiveMaterialQAThumbnail => {
+const buildScalarThumbnail = (
+  state: MaterialState,
+  channel: 'height' | 'wetness' | 'workability',
+  tint: readonly [number, number, number],
+): LiveMaterialQAThumbnail => {
   const rgba = new Uint8Array(QA_THUMB_W * QA_THUMB_H * 4)
+  let maxValue = channel === 'height' ? 0.05 : 1
+  if (channel === 'height') {
+    for (let y = 0; y < DOC_HEIGHT; y++) {
+      for (let x = 0; x < DOC_WIDTH; x++) maxValue = Math.max(maxValue, state.readPixel(x, y).height)
+    }
+  }
+  const scaleX = DOC_WIDTH / QA_THUMB_W
+  const scaleY = DOC_HEIGHT / QA_THUMB_H
+  for (let py = 0; py < QA_THUMB_H; py++) {
+    for (let px = 0; px < QA_THUMB_W; px++) {
+      const docX = Math.floor(px * scaleX)
+      const docY = Math.floor(py * scaleY)
+      const p = state.readPixel(docX, docY)
+      const value = clamp(p[channel] / maxValue, 0, 1)
+      const pi = (py * QA_THUMB_W + px) * 4
+      rgba[pi] = clampByte(tint[0] * value)
+      rgba[pi + 1] = clampByte(tint[1] * value)
+      rgba[pi + 2] = clampByte(tint[2] * value)
+      rgba[pi + 3] = 255
+    }
+  }
   return { width: QA_THUMB_W, height: QA_THUMB_H, rgba }
 }
 
-const buildSurfaceThumbnail = (): LiveMaterialQAThumbnail => {
+const buildSurfaceThumbnail = (state: MaterialState): LiveMaterialQAThumbnail => {
   const rgba = new Uint8Array(QA_THUMB_W * QA_THUMB_H * 4)
-  for (let i = 0; i < rgba.length; i += 4) {
-    rgba[i] = PAPER[0]
-    rgba[i + 1] = PAPER[1]
-    rgba[i + 2] = PAPER[2]
-    rgba[i + 3] = 255
+  const scaleX = DOC_WIDTH / QA_THUMB_W
+  const scaleY = DOC_HEIGHT / QA_THUMB_H
+  for (let py = 0; py < QA_THUMB_H; py++) {
+    for (let px = 0; px < QA_THUMB_W; px++) {
+      const docX = Math.floor(px * scaleX)
+      const docY = Math.floor(py * scaleY)
+      const p = state.readPixel(docX, docY)
+      const pi = (py * QA_THUMB_W + px) * 4
+      rgba[pi] = clampByte(p.dryness * 210 + p.tackiness * 238 + p.wetness * 42)
+      rgba[pi + 1] = clampByte(p.dryness * 220 + p.tackiness * 166 + p.wetness * 148)
+      rgba[pi + 2] = clampByte(p.dryness * 232 + p.tackiness * 35 + p.wetness * 245)
+      rgba[pi + 3] = 255
+    }
   }
   return { width: QA_THUMB_W, height: QA_THUMB_H, rgba }
 }
@@ -598,6 +635,8 @@ const renderScenario = (config: ScenarioConfig): RenderedScenario => {
     }
 
     const stats = measureStats(harness.renderer, harness.layerId, config)
+    const state = harness.materials.getLayerState(harness.layerId)
+    if (!state) throw new Error('materials module did not expose oil blank material state')
     const normal = buildCompositeThumbnail(harness.renderer, harness.layerId)
     const coverage = buildCoverageThumbnail(harness.renderer, harness.layerId)
 
@@ -610,8 +649,10 @@ const renderScenario = (config: ScenarioConfig): RenderedScenario => {
         debugViews: {
           color: normal,
           coverage,
-          height: buildHeightThumbnail(),
-          'surface-state': buildSurfaceThumbnail(),
+          height: buildScalarThumbnail(state, 'height', [245, 245, 255]),
+          wetness: buildScalarThumbnail(state, 'wetness', [45, 150, 255]),
+          workability: buildScalarThumbnail(state, 'workability', [96, 235, 180]),
+          'surface-state': buildSurfaceThumbnail(state),
           'preview-final-diff': buildPreviewFinalDiffThumbnail(previewFinalMismatchPixels),
         },
       },
@@ -650,7 +691,7 @@ const commonObserved = (stats: PixelStats, rendered: RenderedScenario): readonly
   'Rendered on an oil material_raster layer with a solid PaintSource; the shared canvas-tooth proxy remains coverage-only.',
   `Preview/final parity compared ${rendered.previewComparedPixels} pixels with ${rendered.previewFinalMismatchPixels} mismatches.`,
   `No autonomous spread outside the brush envelope (${stats.bloomOutsideStrokePixels} bloom pixels).`,
-  'Pickup, smear, wet oil mixing, oil blender behavior, and height/lighting are intentionally not active in this batch.',
+  'Pickup, smear, wet oil mixing, oil blender behavior, and final height lighting are intentionally not active in this batch.',
 ]
 
 // Temporary Phase 2 proxy for the future document/layer surface tooth system.
@@ -919,6 +960,10 @@ export const runOilBlankDepositScenario = (
         previewComparedPixels: rendered.previewComparedPixels,
         previewFinalMismatchPixels: rendered.previewFinalMismatchPixels,
         watercolorBloomEnabled: false,
+        heightDebugViewImplemented: true,
+        wetnessDebugViewImplemented: true,
+        workabilityDebugViewImplemented: true,
+        surfaceStateDebugViewImplemented: true,
         pickupEnabled: false,
         smearEnabled: false,
         oilWetMixingEnabled: false,
