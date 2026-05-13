@@ -21,7 +21,7 @@ type ScenarioSeed = {
   readonly requiredDebugViews: readonly LiveMaterialDebugViewId[]
 }
 
-const commonBlankViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'surface-state', 'preview-final-diff']
+const commonBlankViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'wetness', 'workability', 'surface-state', 'preview-final-diff']
 const heightViews: readonly LiveMaterialDebugViewId[] = ['height', 'normal', 'lit-composite']
 const wetViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'wetness', 'workability', 'pickup', 'height', 'surface-state', 'preview-final-diff']
 const oilSurfaceViews: readonly LiveMaterialDebugViewId[] = ['color', 'wetness', 'workability', 'pickup', 'height', 'surface-state', 'preview-final-diff']
@@ -29,6 +29,7 @@ const acrylicLifecycleViews: readonly LiveMaterialDebugViewId[] = ['color', 'cov
 const comparisonBlankViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'normal', 'wetness', 'workability', 'surface-state', 'preview-final-diff']
 const comparisonWetViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'normal', 'wetness', 'workability', 'pickup', 'surface-state', 'preview-final-diff']
 const comparisonRidgeViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'normal', 'wetness', 'workability', 'dryness', 'pickup', 'surface-state', 'preview-final-diff']
+const bossViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'normal', 'wetness', 'workability', 'dryness', 'pickup', 'surface-state', 'preview-final-diff']
 
 const buildScenario = (seed: ScenarioSeed): LiveMaterialScenario => ({
   ...seed,
@@ -244,6 +245,54 @@ const seeds: readonly ScenarioSeed[] = [
     userExpectation: ['Acrylic dry ridges catch new paint on tops without moving old paint.', 'Oil wet/workable ridges are pulled and contaminated more readily.'],
     failureSigns: ['Acrylic dry ridge smears like wet oil.', 'Oil does not carry/pull existing wet material.', 'Height debug does not explain ridge contact.'],
     requiredDebugViews: comparisonRidgeViews,
+  },
+  {
+    id: 'boss-acrylic-gradient-over-dry-thick-textured', title: 'Boss fight — acrylic gradient over dry thick textured ridges', material: 'acrylic', stage: 'combined', surfaceState: 'dry-thick',
+    brush: 'Textured low-load acrylic brush over dried heavy-body ridges', paintSource: 'gradient', paintSourceDescription: 'Shared linear PaintSource gradient; brush texture only gates contact/deposit.', strokePattern: 'straight', strokePatternDescription: 'Dry-brush stroke crosses a dried ridged acrylic base.',
+    controls: { flow: 0.28, load: 0.18, body: 0.48, dryness: 1 },
+    userExpectation: ['Gradient color appears only where dry-brush contact catches ridge tops.', 'Dried acrylic ridges remain stable; texture gates contact without recoloring the gradient.'],
+    failureSigns: ['Dry acrylic ridge smears like oil.', 'Brush texture becomes a color source.', 'Height debug does not explain ridge-top catches.'],
+    requiredDebugViews: bossViews,
+  },
+  {
+    id: 'boss-oil-wet-thick-high-pickup-height', title: 'Boss fight — oil wet thick high pickup and height movement', material: 'oil', stage: 'combined', surfaceState: 'wet-thick',
+    brush: 'High-pickup oil brush through wet thick ridges with image-pattern PaintSource', paintSource: 'image', paintSourceDescription: 'Small registered image-pattern PaintSource enters the oil route while old wet paint remains the pickup source.', strokePattern: 's-curve', strokePatternDescription: 'Loaded S-curve cuts through wet ridges and carries color/height forward.',
+    controls: { flow: 0.5, load: 0.72, body: 0.82, pickup: 0.9, smear: 0.9 },
+    userExpectation: ['Wet thick oil ribbons old color and height forward under the stroke.', 'Incoming image-pattern paint remains canonical source content, then mixes with picked-up material.'],
+    failureSigns: ['Smear is a generic blur rather than directional pickup.', 'Height stays frozen while color moves.', 'Image pattern bypasses PaintSource semantics.'],
+    requiredDebugViews: bossViews,
+  },
+  {
+    id: 'boss-constrained-acrylic-oil-region-lock', title: 'Boss fight — constrained acrylic and oil region lock', material: 'comparison', stage: 'combined', surfaceState: 'blank',
+    brush: 'Matched textured oil/acrylic brushes crossing a left-half mask', paintSource: 'image', paintSourceDescription: 'Registered image-pattern PaintSource is clipped by the same mask in both material families.', strokePattern: 'straight', strokePatternDescription: 'A stroke starts inside the allowed region and crosses into the locked region.',
+    controls: { flow: 0.72, load: 0.78, body: 0.58, constraint: 'left-half-mask' },
+    userExpectation: ['Visible pixels and material channels stop at the region boundary for both oil and acrylic.', 'Brush texture and image content remain visible only inside the allowed mask.'],
+    failureSigns: ['Any material mass, height, or visible color escapes the mask.', 'Oil/acrylic silently fall back to classic RGBA to honor the mask.'],
+    requiredDebugViews: bossViews,
+  },
+  {
+    id: 'boss-oil-vs-acrylic-same-source-same-surface', title: 'Boss fight — oil vs acrylic same source, stroke, and surface', material: 'comparison', stage: 'combined', surfaceState: 'wet-thick',
+    brush: 'Matched brushes over matched wet thick material surfaces', paintSource: 'pattern', paintSourceDescription: 'Same procedural checker PaintSource and stroke path for both families.', strokePattern: 'crossing-stroke', strokePatternDescription: 'Side-by-side crossing strokes through matched wet thick ridges.',
+    controls: { flow: 0.48, load: 0.72, body: 0.76, pickup: 0.62 },
+    userExpectation: ['Oil reads wetter, creamier, and more smearable under identical source and stroke inputs.', 'Acrylic resists more and retains more wet-thick structure.'],
+    failureSigns: ['Family differences come from cheated colors or different strokes.', 'Both sides read as the same material.'],
+    requiredDebugViews: bossViews,
+  },
+  {
+    id: 'boss-undo-redo-material-interaction', title: 'Boss fight — undo/redo preserves material interaction state', material: 'oil', stage: 'combined', surfaceState: 'wet-thick',
+    brush: 'Oil interaction stroke followed by undo, redo, and a future pickup probe', paintSourceDescription: 'Solid contrasting PaintSource verifies redo restores state for future material-aware strokes.', strokePattern: 'two-pass', strokePatternDescription: 'Build wet oil, smear it, undo/redo the smear, then run a future crossing probe.',
+    controls: { pickup: 0.82, smear: 0.86, body: 0.8 },
+    userExpectation: ['Undo removes both visible and material-channel changes.', 'Redo restores material state so future strokes pick up and smear exactly from the restored surface.'],
+    failureSigns: ['Undo only changes RGBA while future pickup still sees stale material.', 'Redo restores pixels but not wetness/height/workability.'],
+    requiredDebugViews: bossViews,
+  },
+  {
+    id: 'boss-save-load-material-interaction', title: 'Boss fight — save/load preserves future material behavior', material: 'oil', stage: 'combined', surfaceState: 'wet-thick',
+    brush: 'Oil wet material is exported, imported, and then reworked', paintSourceDescription: 'Solid contrasting PaintSource verifies imported material state affects the next stroke.', strokePattern: 'two-pass', strokePatternDescription: 'Build wet oil, export/import rich state, then run the same future pickup probe after reload.',
+    controls: { pickup: 0.76, smear: 0.78, body: 0.78 },
+    userExpectation: ['Rich save/load preserves sparse material channels needed for future pickup and smear.', 'Imported state remains production material state, not a baked-only screenshot.'],
+    failureSigns: ['Reloaded document keeps pixels but loses pickup/workability/height.', 'Future stroke after reload behaves like blank canvas.'],
+    requiredDebugViews: bossViews,
   },
 ]
 

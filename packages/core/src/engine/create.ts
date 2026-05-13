@@ -41,6 +41,7 @@ import { PaintImageRegistry } from '../paint/paint-image-registry.js'
 import { getRegionIdAtPointInMap } from '../regions/region-map-evaluator.js'
 import type { OfficialEngineModule, ModuleContext } from '../types/module.js'
 import { getOperationDescriptor } from '../types/operation-catalog.js'
+import { createMaterialsModule } from '../modules/materials-module.js'
 
 const resolvePerformance = (
   opt: PerformanceManagerOptions | PerformanceManager | undefined,
@@ -334,6 +335,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
   const historyCtx = {
     get store() { return store },
     history, sessions, renderer,
+    modules,
     emitChanged, emitHistoryChanged,
     scheduleRender: () => scheduler.request(),
   }
@@ -609,6 +611,10 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       const r = modules.register(m)
       if (r.ok) bus.emit('module_registered', { moduleId: m.id, kind: m.kind })
     }
+  }
+  if (!modules.get('official.materials')) {
+    const r = modules.register(createMaterialsModule())
+    if (r.ok) bus.emit('module_registered', { moduleId: 'official.materials', kind: 'material' })
   }
 
   return engine
