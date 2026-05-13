@@ -26,6 +26,9 @@ const heightViews: readonly LiveMaterialDebugViewId[] = ['height', 'normal', 'li
 const wetViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'wetness', 'workability', 'pickup', 'height', 'surface-state', 'preview-final-diff']
 const oilSurfaceViews: readonly LiveMaterialDebugViewId[] = ['color', 'wetness', 'workability', 'pickup', 'height', 'surface-state', 'preview-final-diff']
 const acrylicLifecycleViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'wetness', 'tackiness', 'dryness', 'pickup', 'height', 'surface-state']
+const comparisonBlankViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'normal', 'wetness', 'workability', 'surface-state', 'preview-final-diff']
+const comparisonWetViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'normal', 'wetness', 'workability', 'pickup', 'surface-state', 'preview-final-diff']
+const comparisonRidgeViews: readonly LiveMaterialDebugViewId[] = ['color', 'coverage', 'height', 'normal', 'wetness', 'workability', 'dryness', 'pickup', 'surface-state', 'preview-final-diff']
 
 const buildScenario = (seed: ScenarioSeed): LiveMaterialScenario => ({
   ...seed,
@@ -224,7 +227,7 @@ const seeds: readonly ScenarioSeed[] = [
     controls: { flow: 0.7, load: 0.8, body: 0.6 },
     userExpectation: ['Oil side reads creamier and more workable.', 'Acrylic side reads more direct, opaque, and controlled.', 'PaintSource color/content remains shared across both sides.'],
     failureSigns: ['Both sides are visually identical.', 'Differences come only from different PaintSources.', 'One side uses watercolor-like spread.'],
-    requiredDebugViews: ['color', 'coverage', 'height', 'wetness', 'workability', 'preview-final-diff'],
+    requiredDebugViews: comparisonBlankViews,
   },
   {
     id: 'oil-vs-acrylic-over-wet-thick', title: 'Oil vs acrylic over wet thick paint', material: 'comparison', stage: 'comparison', surfaceState: 'wet-thick',
@@ -232,7 +235,7 @@ const seeds: readonly ScenarioSeed[] = [
     controls: { blend: 0.7, pickup: 0.55, body: 0.85 },
     userExpectation: ['Oil smears/ribbons more and carries old color farther.', 'Acrylic partially smears while retaining a more resistant direct feel.'],
     failureSigns: ['Acrylic behaves as oil with a weaker knob only.', 'Oil fails to move wet height/color.', 'No side-by-side debug parity.'],
-    requiredDebugViews: ['color', 'height', 'normal', 'wetness', 'workability', 'pickup', 'surface-state'],
+    requiredDebugViews: comparisonWetViews,
   },
   {
     id: 'oil-vs-acrylic-dry-brush-over-ridges', title: 'Oil vs acrylic dry brush over ridges', material: 'comparison', stage: 'comparison', surfaceState: 'ridged',
@@ -240,7 +243,7 @@ const seeds: readonly ScenarioSeed[] = [
     controls: { flow: 0.18, load: 0.12, pressure: 0.16 },
     userExpectation: ['Acrylic dry ridges catch new paint on tops without moving old paint.', 'Oil wet/workable ridges are pulled and contaminated more readily.'],
     failureSigns: ['Acrylic dry ridge smears like wet oil.', 'Oil does not carry/pull existing wet material.', 'Height debug does not explain ridge contact.'],
-    requiredDebugViews: ['color', 'coverage', 'height', 'normal', 'dryness', 'workability', 'pickup', 'surface-state'],
+    requiredDebugViews: comparisonRidgeViews,
   },
 ]
 
