@@ -5,7 +5,10 @@
 //   Terminal B:  pnpm capture:live-material-tests
 //
 // Output: screenshots/live-material/index.json
-//         screenshots/live-material/<material>/<scenarioId>.png
+//         screenshots/live-material/<material>/<scenarioId>-page.png
+//         screenshots/live-material/<material>/<scenarioId>-evidence.png
+//         screenshots/live-material/<material>/<scenarioId>-final.png
+//         screenshots/live-material/<material>/<scenarioId>-debug-grid.png
 //
 // Phase 1 intentionally captures not_implemented diagnostic cards so the
 // screenshot loop exists before final oil/acrylic simulation work begins.
@@ -66,6 +69,7 @@ const main = async (): Promise<void> => {
       }
     })
 
+    // Load the existing QA tab to get scenario list
     await page.goto(`${ORIGIN}?deterministic=1`, { waitUntil: 'domcontentloaded' })
     await page.evaluate(() => {
       const btn = document.getElementById('tab-live-material-qa') as HTMLButtonElement | null
@@ -75,22 +79,57 @@ const main = async (): Promise<void> => {
     await page.waitForFunction(() => !!(window as any).__LIVE_MATERIAL_QA__?.listScenarios)
 
     const scenarios = await page.evaluate<ScenarioMeta[]>(() => (window as any).__LIVE_MATERIAL_QA__.listScenarios())
-    const index: Array<ScenarioMeta & { status: string; screenshot: string; summary?: string; metrics?: Readonly<Record<string, number | boolean | string>> }> = []
+
+    const index: Array<ScenarioMeta & {
+      status: string
+      pageScreenshot: string
+      evidenceScreenshot: string
+      finalScreenshot: string
+      debugGridScreenshot: string
+      summary?: string
+      metrics?: Readonly<Record<string, number | boolean | string>>
+    }> = []
 
     for (const scenario of scenarios) {
       const result = await captureScenario(page, scenario)
       const dir = materialDir(scenario.material)
       await mkdir(join(OUTDIR, dir), { recursive: true })
-      const relativePath = `${dir}/${scenario.id}.png`
-      await captureCardScreenshot(page, join(OUTDIR, relativePath))
-      index.push({
-        ...scenario,
-        status: result.status,
-        screenshot: relativePath,
-        ...(result.summary ? { summary: result.summary } : {}),
-        ...(result.metrics ? { metrics: result.metrics } : {}),
-      })
-      console.log(`${scenario.id}: ${result.status} -> ${relativePath}`)
+
+      // 1. Full card screenshot (existing behavior)
+      const pagePath = `${dir}/${scenario.id}-page.png`
+      await captureCardScreenshot(page, join(OUTDIR, pagePath))
+
+      // 2. Evidence mode screenshots
+      const evidencePage = await context.newPage()
+      evidencePage.on('pageerror', err => console.error(`[evidence page error] ${err.message}`))
+      try {
+        const evidencePaths = await captureEvidenceScreenshots(evidencePage, scenario, dir)
+        console.log(`${scenario.id}: ${result.status} -> ${pagePath} + evidence (${evidencePaths.evidence}, ${evidencePaths.final}, ${evidencePaths.debugGrid})`)
+        index.push({
+          ...scenario,
+          status: result.status,
+          pageScreenshot: pagePath,
+          evidenceScreenshot: evidencePaths.evidence,
+          finalScreenshot: evidencePaths.final,
+          debugGridScreenshot: evidencePaths.debugGrid,
+          ...(result.summary ? { summary: result.summary } : {}),
+          ...(result.metrics ? { metrics: result.metrics } : {}),
+        })
+      } catch (err) {
+        console.error(`${scenario.id}: evidence capture failed — ${String(err)}`)
+        index.push({
+          ...scenario,
+          status: result.status,
+          pageScreenshot: pagePath,
+          evidenceScreenshot: pagePath, // fallback to card screenshot
+          finalScreenshot: pagePath,
+          debugGridScreenshot: pagePath,
+          ...(result.summary ? { summary: result.summary } : {}),
+          ...(result.metrics ? { metrics: result.metrics } : {}),
+        })
+      } finally {
+        await evidencePage.close()
+      }
     }
 
     await writeFile(join(OUTDIR, 'index.json'), JSON.stringify({
@@ -121,6 +160,84 @@ const captureCardScreenshot = async (page: Page, path: string): Promise<void> =>
       height: Math.ceil(box.height),
     },
   })
+}
+
+type EvidencePaths = {
+  evidence: string
+  final: string
+  debugGrid: string
+}
+
+const captureEvidenceScreenshots = async (
+  page: Page,
+  scenario: ScenarioMeta,
+  dir: string,
+): Promise<EvidencePaths> => {
+  const evidenceUrl = `${ORIGIN}?liveMaterialEvidence=1&scenario=${encodeURIComponent(scenario.id)}&deterministic=1`
+  await page.goto(evidenceUrl, { waitUntil: 'domcontentloaded' })
+
+  // Wait for evidence view to render
+  await page.waitForFunction(
+    (id) => document.querySelector('#lm-evidence-root')?.getAttribute('data-evidence-scenario') === id,
+    scenario.id,
+    { timeout: 30000 },
+  )
+
+  // Full evidence page
+  const evidencePath = `${dir}/${scenario.id}-evidence.png`
+  const evidenceRoot = page.locator('#lm-evidence-root')
+  await evidenceRoot.waitFor({ state: 'visible' })
+  await page.screenshot({
+    path: join(OUTDIR, evidencePath),
+    fullPage: true,
+  })
+
+  // Final render section
+  const finalPath = `${dir}/${scenario.id}-final.png`
+  const finalSection = page.locator('[data-evidence-section="final"]')
+  if (await finalSection.count() > 0) {
+    const box = await finalSection.boundingBox()
+    if (box) {
+      await page.screenshot({
+        path: join(OUTDIR, finalPath),
+        clip: {
+          x: Math.max(0, Math.floor(box.x)),
+          y: Math.max(0, Math.floor(box.y)),
+          width: Math.ceil(box.width),
+          height: Math.ceil(box.height),
+        },
+      })
+    } else {
+      // Fallback: full page
+      await page.screenshot({ path: join(OUTDIR, finalPath), fullPage: true })
+    }
+  } else {
+    await page.screenshot({ path: join(OUTDIR, finalPath), fullPage: true })
+  }
+
+  // Debug grid section
+  const debugGridPath = `${dir}/${scenario.id}-debug-grid.png`
+  const debugSection = page.locator('[data-evidence-section="debug-grid"]')
+  if (await debugSection.count() > 0) {
+    const box = await debugSection.boundingBox()
+    if (box) {
+      await page.screenshot({
+        path: join(OUTDIR, debugGridPath),
+        clip: {
+          x: Math.max(0, Math.floor(box.x)),
+          y: Math.max(0, Math.floor(box.y)),
+          width: Math.ceil(box.width),
+          height: Math.ceil(box.height),
+        },
+      })
+    } else {
+      await page.screenshot({ path: join(OUTDIR, debugGridPath), fullPage: true })
+    }
+  } else {
+    await page.screenshot({ path: join(OUTDIR, debugGridPath), fullPage: true })
+  }
+
+  return { evidence: evidencePath, final: finalPath, debugGrid: debugGridPath }
 }
 
 const captureScenario = async (page: Page, scenario: ScenarioMeta): Promise<ScenarioResult> => {

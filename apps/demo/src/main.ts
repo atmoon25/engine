@@ -31,6 +31,7 @@ import { wirePaintSourceQAPanel } from './ui/paint-source-qa-panel.js'
 import { wireLiveMaterialQAPanel } from './ui/live-material-qa-panel.js'
 import { installPaintSourceQAGlobal } from './qa/paint-source-qa-global.js'
 import { installLiveMaterialQAGlobal } from './qa/live-material/live-material-global.js'
+import { mountEvidenceView } from './qa/live-material/live-material-evidence-view.js'
 import { createEngineTuningWizard } from './tuning/EngineTuningWizard.js'
 import './ui/coloring-page-region-test.css'
 import './ui/paint-source-qa.css'
@@ -654,6 +655,22 @@ const setView = (
     tuningWizardHandle?.refresh()
   }
 }
+
+// Evidence mode: when ?liveMaterialEvidence=1 is present, show the focused
+// evidence view instead of the full Live Material QA tab chrome.
+;((): void => {
+  const urlParams = new URLSearchParams(window.location.search)
+  if (urlParams.get('liveMaterialEvidence') !== '1' && urlParams.get('liveMaterialEvidence') !== 'true') return
+  const evidenceRoot = document.getElementById('lm-evidence-root')
+  const evidenceSection = document.getElementById('live-material-evidence')
+  if (!evidenceRoot || !evidenceSection) return
+  // Switch to the live-material-qa body class so the evidence section is visible
+  evidenceSection.classList.add('lm-evidence-active')
+  setView('live-material-qa')
+  // Mount asynchronously after a microtask to let the DOM settle
+  void Promise.resolve().then(() => mountEvidenceView(evidenceRoot))
+})()
+
 tabCanvas?.addEventListener('click', () => setView('canvas'))
 tabTests?.addEventListener('click', () => setView('tests'))
 tabEval?.addEventListener('click', () => setView('eval'))

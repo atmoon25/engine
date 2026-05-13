@@ -966,6 +966,57 @@
       .lm-qa-result-panel { margin: 0 16px 16px; }
       .lm-qa-result-panel pre { margin: 0; white-space: pre-wrap; color: var(--text-soft); font-size: 12px; }
 
+      /* ── Live Material evidence view ── */
+      section#live-material-evidence {
+        display: none;
+        overflow: auto;
+      }
+      body.view-live-material-qa section#live-material-evidence.lm-evidence-active {
+        display: block;
+        padding: 24px 32px 48px;
+        max-width: 1200px;
+        margin: 0 auto;
+      }
+      body.view-live-material-qa section#live-material-evidence.lm-evidence-active ~ section#visual-tests,
+      body.view-live-material-qa section#live-material-evidence.lm-evidence-active ~ section#eval,
+      body.view-live-material-qa section#live-material-evidence.lm-evidence-active ~ section#coloring-page,
+      body.view-live-material-qa section#live-material-evidence.lm-evidence-active ~ section#paint-source-qa,
+      body.view-live-material-qa section#live-material-evidence.lm-evidence-active ~ section#tuning-wizard { display: none; }
+      body.view-live-material-qa section#live-material-evidence.lm-evidence-active + section#live-material-qa { display: none; }
+      .lm-evidence-error { padding: 48px 0; text-align: center; color: var(--text-soft); }
+      .lm-evidence-error h2 { color: var(--danger); margin: 0 0 12px; }
+      .lm-evidence-error code { background: var(--bg-input); padding: 2px 6px; border-radius: 4px; }
+      .lm-evidence-loading { padding: 48px 0; text-align: center; color: var(--text-muted); font-size: 14px; animation: lm-pulse 1.5s ease-in-out infinite; }
+      @keyframes lm-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+      .lm-evidence-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
+      .lm-evidence-title-group h1 { margin: 0 0 4px 0; font-size: 24px; }
+      .lm-evidence-title-group code { color: var(--text-muted); font-size: 13px; }
+      .lm-evidence-status { padding: 5px 10px; border-radius: 999px; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; }
+      .lm-evidence-status.pass { background: #1c4937; color: #4ef3a0; }
+      .lm-evidence-status.warning { background: #49371c; color: #f3c46d; }
+      .lm-evidence-status.fail { background: #491c1c; color: #f35a5a; }
+      .lm-evidence-status.not_implemented { background: #49371c; color: #f3c46d; }
+      .lm-evidence-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; }
+      .lm-evidence-meta-item { font-size: 12px; color: var(--text-soft); }
+      .lm-evidence-meta-item strong { color: var(--text); font-weight: 500; }
+      .lm-evidence-metrics { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 16px; }
+      .lm-evidence-metric { font-size: 11px; background: var(--bg-input); padding: 3px 7px; border-radius: 5px; color: var(--text-soft); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .lm-evidence-metric strong { color: var(--text); font-weight: 500; }
+      .lm-evidence-ux-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+      .lm-evidence-ux, .lm-evidence-failures { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+      .lm-evidence-ux h2, .lm-evidence-failures h2 { margin: 0 0 10px 0; font-size: 14px; }
+      .lm-evidence-ux li, .lm-evidence-failures li { margin-bottom: 5px; font-size: 13px; color: var(--text-soft); }
+      .lm-evidence-summary { color: var(--text-soft); font-size: 13px; margin-bottom: 20px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
+      .lm-evidence-final { margin-bottom: 24px; }
+      .lm-evidence-final h2, .lm-evidence-debug-grid h2 { font-size: 16px; margin: 0 0 12px 0; }
+      .lm-evidence-final canvas { display: block; image-rendering: pixelated; background: #0d1117; border: 1px solid var(--border); border-radius: 6px; max-width: 100%; }
+      .lm-evidence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 12px; }
+      .lm-evidence-debug-panel { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+      .lm-evidence-debug-panel h3 { margin: 0 0 8px 0; font-size: 13px; }
+      .lm-evidence-debug-panel canvas { display: block; image-rendering: pixelated; background: #0d1117; border: 1px solid var(--border); border-radius: 4px; max-width: 100%; }
+      .lm-evidence-debug-panel small { display: block; margin-top: 6px; color: var(--text-muted); font-size: 11px; }
+      .lm-evidence-placeholder { color: var(--text-muted); font-size: 12px; font-style: italic; }
+
       /* Visual tests tab */
       section#visual-tests {
         background: var(--bg-app);
@@ -1529,6 +1580,10 @@
       </div>
     </section>
 
+
+    <section id="live-material-evidence" role="tabpanel" aria-labelledby="tab-live-material-qa">
+      <div id="lm-evidence-root" data-evidence-root></div>
+    </section>
     <section id="paint-source-qa" role="tabpanel" aria-labelledby="tab-paint-source-qa">
       <aside class="ps-qa-sidebar">
         <div class="ps-qa-summary" id="ps-qa-summary"></div>
