@@ -1,5 +1,6 @@
 import {
   type BrushDefinition,
+  crayonPreset,
   eraserPreset,
   markerPreset,
   pencilPreset,
@@ -617,7 +618,7 @@ export const brushFamilies: readonly BrushFamily[] = [
     id: 'sketch',
     label: 'Sketch',
     description: 'Dry-media sketching brushes with grainy edges.',
-    presets: [pencilPreset, markerPreset],
+    presets: [pencilPreset, markerPreset, crayonPreset],
   },
   {
     id: 'acrylic',

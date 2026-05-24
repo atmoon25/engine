@@ -127,6 +127,10 @@ export const ROW_DESCRIPTIONS: ReadonlyMap<string, string> = new Map([
   ['Wet-Reference::parity swatches',
     'Five canonical Fresco signatures (one per tile). See docs/watercolor-parity.md for target appearance.'],
 
+  // ----- Starter Brushes --------------------------------------------------
+  ['Starter Brushes::crayon',
+    'Crayon pressure response and buildup. Light→heavy pressure shows increasing coverage; repeated passes build wax saturation; fast stroke leaves thinner deposit.'],
+
   // ----- Wet-Debug --------------------------------------------------------
   // Diagnostic rows for the watercolor polish pass. Each tile bakes a
   // false-color view of the wet-sim's internal state so regressions
@@ -1844,6 +1848,66 @@ export const ROWS: readonly Row[] = [
       label: `${Math.round((v * 180) / Math.PI)}°`,
       mutate: d => withJitter(d, 'rotation', v),
     })),
+  },
+
+  // ----- Starter Brushes ----------------------------------------------------
+  // Crayon QA board: pressure response, wax buildup, and stroke-speed
+  // behaviour. Each tile tests a specific crayon characteristic.
+  {
+    section: 'Starter Brushes',
+    name: 'crayon',
+    stroke: 'scurve',
+    tiles: [
+      {
+        label: 'light pressure',
+        mutate: (d) => ({
+          ...d,
+          stamp: { ...d.stamp, opacity: 0.4 },
+          dynamics: {
+            ...d.dynamics,
+            pressure: { sizeInfluence: 0.2, opacityInfluence: 0.35 },
+          },
+        }),
+      },
+      {
+        label: 'medium pressure',
+        mutate: (d) => d,
+      },
+      {
+        label: 'heavy pressure',
+        mutate: (d) => ({
+          ...d,
+          stamp: { ...d.stamp, opacity: 0.85 },
+          dynamics: {
+            ...d.dynamics,
+            pressure: { sizeInfluence: 0.4, opacityInfluence: 0.5 },
+          },
+        }),
+      },
+      {
+        label: 'buildup',
+        // 5 overlapping full-cell strokes to show wax buildup
+        strokeColors: [
+          { r: 0.13, g: 0.13, b: 0.13, a: 1 },
+          { r: 0.13, g: 0.13, b: 0.13, a: 1 },
+          { r: 0.13, g: 0.13, b: 0.13, a: 1 },
+          { r: 0.13, g: 0.13, b: 0.13, a: 1 },
+          { r: 0.13, g: 0.13, b: 0.13, a: 1 },
+        ],
+        mutate: (d) => d,
+      },
+      {
+        label: 'fast stroke',
+        mutate: (d) => ({
+          ...d,
+          stamp: { ...d.stamp, size: 18, opacity: 0.35 },
+          path: {
+            ...d.path,
+            spacing: { base: 0.25, minDistance: 1 },
+          },
+        }),
+      },
+    ],
   },
 
   // ----- Composite ----------------------------------------------------------

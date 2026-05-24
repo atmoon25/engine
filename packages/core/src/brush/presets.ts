@@ -65,9 +65,9 @@ export const crayonPreset: BrushDefinition = {
   },
   shape: { kind: 'soft-circle', hardness: 0.45 },
   texture: {
-    kind: 'grain',
-    mapping: 'rolling',
-    scale: 1.6,
+    kind: 'crayon',
+    mapping: 'per-stroke',
+    scale: 1.2,
   },
   dynamics: {
     pressure: { sizeInfluence: 0.2, opacityInfluence: 0.35 },

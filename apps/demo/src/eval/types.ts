@@ -18,6 +18,7 @@ export type EvalFamily =
   | 'texture'
   | 'dynamics'
   | 'composite'
+  | 'starter-brush'
 
 export type MetricAxis =
   | 'meanLuminance'

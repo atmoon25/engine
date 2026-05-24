@@ -22,6 +22,7 @@ import { WET_INTERACTIONS_INTENTS } from './intents/wet-interactions.js'
 import { WET_LAYERING_INTENTS } from './intents/wet-layering.js'
 import { WET_PAPER_INTENTS } from './intents/wet-paper.js'
 import { WET_PIGMENT_INTENTS } from './intents/wet-pigment.js'
+import { STARTER_BRUSH_INTENTS } from '../qa/starter-brushes/crayon.js'
 import type { EvalFamily, EvalIntent } from './types.js'
 
 export const INTENT_REGISTRY: readonly EvalIntent[] = [
@@ -34,6 +35,7 @@ export const INTENT_REGISTRY: readonly EvalIntent[] = [
   ...WET_INTERACTIONS_INTENTS,
   ...WET_EDGE_INTENTS,
   ...OTHER_FAMILY_INTENTS,
+  ...STARTER_BRUSH_INTENTS,
 ]
 
 export const intentKey = (intent: { section: string; setting: string }): string =>
