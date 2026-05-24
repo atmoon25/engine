@@ -461,15 +461,19 @@ export const sampleProceduralTextureAlpha = (
       return smoothstep(0.28, 0.55, mass)
     }
     case 'crayon': {
-      // Directional streaks: dominant variation along U (the stroke's
-      // local x-axis under per-stamp/per-stroke mappings) gives the
-      // wax-streak feel. A faint cross-axis noise component prevents
-      // the streaks from looking like ruled lines.
-      const streaks = 0.5 + 0.5 * Math.cos(u * Math.PI * 6)
-      const grain = valueNoise2(u * 3, v * 18)
-      // Multiply so dark streak troughs visibly drop coverage; add a
-      // small floor so streaks never fully dropout at typical scales.
-      return clamp01(0.3 + 0.7 * streaks * (0.65 + 0.35 * grain))
+      // Directional wax streaks: dominant variation along U (stroke direction).
+      // 3 cos periods per unit — broader, more natural streak spacing than
+      // the prior 6-period version. A wax-crumble component adds fine speckle
+      // on top. The weighted-streaks + grain mixture replaces the old product
+      // structure so grain can add independent paper-tooth variation instead
+      // of only dimming streaks. Lower floor (0.10) lets paper show through
+      // in streak troughs, matching real crayon's broken-coverage character.
+      const streaks = 0.5 + 0.5 * Math.cos(u * Math.PI * 3)
+      const grain = valueNoise2(u * 4, v * 7)
+      const crumble = valueNoise2(u * 12, v * 12)
+      const base = 0.5 + 0.5 * smoothstep(0.15, 0.65, streaks)
+      const mixed = base * 0.70 + grain * 0.30
+      return clamp01(0.10 + 0.90 * mixed * (0.70 + 0.30 * crumble))
     }
     case 'weave': {
       // Woven horizontal + vertical thread structure with an
