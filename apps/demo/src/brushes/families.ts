@@ -618,7 +618,7 @@ export const brushFamilies: readonly BrushFamily[] = [
     id: 'sketch',
     label: 'Sketch',
     description: 'Dry-media sketching brushes with grainy edges.',
-    presets: [pencilPreset, markerPreset, crayonPreset],
+    presets: [crayonPreset, pencilPreset, markerPreset],
   },
   {
     id: 'acrylic',

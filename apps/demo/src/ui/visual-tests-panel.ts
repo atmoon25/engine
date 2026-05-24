@@ -1856,16 +1856,16 @@ export const ROWS: readonly Row[] = [
   {
     section: 'Starter Brushes',
     name: 'crayon',
-    stroke: 'scurve',
+    stroke: 'pressure-ramp',
     tiles: [
       {
         label: 'light pressure',
         mutate: (d) => ({
           ...d,
-          stamp: { ...d.stamp, opacity: 0.4 },
+          stamp: { ...d.stamp, opacity: 0.3 },
           dynamics: {
             ...d.dynamics,
-            pressure: { sizeInfluence: 0.2, opacityInfluence: 0.35 },
+            pressure: { sizeInfluence: 0.15, opacityInfluence: 0.2 },
           },
         }),
       },
@@ -1877,10 +1877,10 @@ export const ROWS: readonly Row[] = [
         label: 'heavy pressure',
         mutate: (d) => ({
           ...d,
-          stamp: { ...d.stamp, opacity: 0.85 },
+          stamp: { ...d.stamp, opacity: 1.0 },
           dynamics: {
             ...d.dynamics,
-            pressure: { sizeInfluence: 0.4, opacityInfluence: 0.5 },
+            pressure: { sizeInfluence: 0.5, opacityInfluence: 0.8 },
           },
         }),
       },
@@ -1900,10 +1900,10 @@ export const ROWS: readonly Row[] = [
         label: 'fast stroke',
         mutate: (d) => ({
           ...d,
-          stamp: { ...d.stamp, size: 18, opacity: 0.35 },
+          stamp: { ...d.stamp, size: 18, opacity: 0.5 },
           path: {
             ...d.path,
-            spacing: { base: 0.25, minDistance: 1 },
+            spacing: { base: 0.35, minDistance: 1.5 },
           },
         }),
       },

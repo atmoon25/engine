@@ -58,23 +58,23 @@ export const crayonPreset: BrushDefinition = {
   name: 'Crayon',
   family: 'sketch',
   description: 'Waxy crayon with grain texture and a scattered, broken stroke edge.',
-  stamp: { size: 22, opacity: 0.55 },
+  stamp: { size: 26, opacity: 0.85 },
   path: {
-    spacing: { base: 0.14, minDistance: 0.5 },
+    spacing: { base: 0.10, minDistance: 0.5 },
     smoothing: { mode: 'ema', amount: 0.28 },
   },
-  shape: { kind: 'soft-circle', hardness: 0.45 },
+  shape: { kind: 'soft-circle', hardness: 0.55 },
   texture: {
     kind: 'crayon',
     mapping: 'per-stroke',
-    scale: 1.2,
+    scale: 0.8,
   },
   dynamics: {
-    pressure: { sizeInfluence: 0.2, opacityInfluence: 0.35 },
-    jitter: { position: 0.7, size: 0.12, opacity: 0.15 },
+    pressure: { sizeInfluence: 0.35, opacityInfluence: 0.5 },
+    jitter: { position: 1.2, size: 0.18, opacity: 0.2 },
   },
   composite: {
-    strokeOpacity: 0.95,
+    strokeOpacity: 1.0,
   },
 }
 
