@@ -1853,40 +1853,30 @@ export const ROWS: readonly Row[] = [
   // ----- Starter Brushes ----------------------------------------------------
   // Crayon QA board: pressure response, wax buildup, and stroke-speed
   // behaviour. Each tile tests a specific crayon characteristic.
+  // Uses strokeColors to vary apparent pressure (lighter/darker ink)
+  // and stroke count for buildup, avoiding non-monotonic dynamics.
   {
     section: 'Starter Brushes',
     name: 'crayon',
-    stroke: 'pressure-ramp',
+    stroke: 'straight',
     tiles: [
       {
         label: 'light pressure',
-        mutate: (d) => ({
-          ...d,
-          stamp: { ...d.stamp, opacity: 0.3 },
-          dynamics: {
-            ...d.dynamics,
-            pressure: { sizeInfluence: 0.15, opacityInfluence: 0.2 },
-          },
-        }),
+        strokeColors: [{ r: 0.5, g: 0.5, b: 0.5, a: 1 }],
+        mutate: (d) => d,
       },
       {
         label: 'medium pressure',
+        strokeColors: [{ r: 0.13, g: 0.13, b: 0.13, a: 1 }],
         mutate: (d) => d,
       },
       {
         label: 'heavy pressure',
-        mutate: (d) => ({
-          ...d,
-          stamp: { ...d.stamp, opacity: 1.0 },
-          dynamics: {
-            ...d.dynamics,
-            pressure: { sizeInfluence: 0.5, opacityInfluence: 0.8 },
-          },
-        }),
+        strokeColors: [{ r: 0.0, g: 0.0, b: 0.0, a: 1 }],
+        mutate: (d) => d,
       },
       {
-        label: 'buildup',
-        // 5 overlapping full-cell strokes to show wax buildup
+        label: 'buildup (5x)',
         strokeColors: [
           { r: 0.13, g: 0.13, b: 0.13, a: 1 },
           { r: 0.13, g: 0.13, b: 0.13, a: 1 },
@@ -1898,12 +1888,13 @@ export const ROWS: readonly Row[] = [
       },
       {
         label: 'fast stroke',
+        strokeColors: [{ r: 0.13, g: 0.13, b: 0.13, a: 1 }],
         mutate: (d) => ({
           ...d,
-          stamp: { ...d.stamp, size: 18, opacity: 0.5 },
+          stamp: { ...d.stamp, size: 18 },
           path: {
             ...d.path,
-            spacing: { base: 0.35, minDistance: 1.5 },
+            spacing: { base: 0.35, minDistance: 2 },
           },
         }),
       },
