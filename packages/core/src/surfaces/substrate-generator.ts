@@ -150,7 +150,7 @@ export const generateSubstrateRgba = (
           definition.channel.weave,
         )
 
-        pixels[idx] = heightVal
+        pixels[idx] = heightWithFiber
         pixels[idx + 1] = absorbencyVal
         pixels[idx + 2] = toothVal
         pixels[idx + 3] = weaveVal
