@@ -243,6 +243,17 @@ export type {
 } from './types/surface.js'
 export { SURFACE_ID_NONE } from './types/surface.js'
 export {
+  SUBSTRATE_PRESET_IDS,
+  SUBSTRATE_SMOOTH_DRAWING,
+  SUBSTRATE_SKETCHBOOK,
+  SUBSTRATE_HOTPRESS_WATERCOLOR,
+  SUBSTRATE_COLDPRESS_WATERCOLOR,
+  SUBSTRATE_ROUGH_WATERCOLOR,
+  SUBSTRATE_FINE_CANVAS,
+  SUBSTRATE_ILLUSTRATION_BOARD,
+} from './types/substrate.js'
+export type { SubstratePresetId, SubstrateDefinition, SubstrateChannelConfig, SubstrateVisualParams } from './types/substrate.js'
+export {
   SurfaceRegistry, detectSurfaceEncoding,
 } from './surfaces/surface-registry.js'
 export type { SurfaceRegistration } from './surfaces/surface-registry.js'
