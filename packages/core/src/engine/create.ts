@@ -480,6 +480,19 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
         return err('missing_target', `surface '${surfaceId}' is not registered`)
       }
       currentSubstrateId = surfaceId
+      // Wire to renderer: lazy upload with visual params.
+      if (renderer.setDocumentSubstrate) {
+        let baseColor: readonly [number, number, number] | undefined
+        let heightStrength: number | undefined
+        if (surfaceId !== null) {
+          const preset = substrateManager.getPresetDefinition(surfaceId)
+          if (preset) {
+            baseColor = preset.visual.baseColor
+            heightStrength = preset.visual.heightStrength
+          }
+        }
+        renderer.setDocumentSubstrate(surfaceId, baseColor, heightStrength)
+      }
       scheduler.request()
       return ok(undefined)
     },

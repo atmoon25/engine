@@ -1,6 +1,6 @@
 import type { AffineMatrix } from '@drawtopia/engine-core'
 import { GLProgram } from '../gl/program.js'
-import { PRESENT_VERT } from '../shaders/sources.js'
+import SUBSTRATE_VERT from '../shaders/substrate.vert.glsl'
 import { createStaticBuffer } from '../gl/buffer.js'
 import type { Texture2D } from '../gl/texture.js'
 import SUBSTRATE_FRAG from '../shaders/substrate.frag.glsl'

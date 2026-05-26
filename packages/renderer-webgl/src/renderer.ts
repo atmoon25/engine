@@ -187,6 +187,8 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
   let surfaceTextures: SurfaceTextureStore | null = null
   let substrate: SubstrateProgram | null = null
   let currentSubstrateId: string | null = null
+  let currentSubstrateBaseColor: readonly [number, number, number] | undefined
+  let currentSubstrateHeightStrength: number | undefined
   let stamp: StampProgram | null = null
   let composite: CompositeProgram | null = null
   let present: PresentProgram | null = null
@@ -452,10 +454,8 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
         scratchSlotCount: scratchStats.slotCount,
         brushTextureBytes: brushStats.totalBytes,
         brushTextureCount: brushStats.count,
-        paperTextureBytes: paperStats.totalBytes,
-        paperTextureCount: paperStats.count,
-        surfaceTextureBytes: surfaceStats.totalBytes,
-        surfaceTextureCount: surfaceStats.count,
+        paperTextureBytes: paperStats.totalBytes + surfaceStats.totalBytes,
+        paperTextureCount: paperStats.count + surfaceStats.count,
         wetSimBytes: wetStats.totalBytes,
         wetSimLayerCount: wetStats.count,
       }
@@ -528,11 +528,10 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
       surfaceTextures?.release(surfaceId)
     },
 
-    setDocumentSubstrate(surfaceId: string | null) {
+    setDocumentSubstrate(surfaceId: string | null, baseColor?: readonly [number, number, number], heightStrength?: number) {
       currentSubstrateId = surfaceId
-    },
-    getDocumentSubstrate(): string | null {
-      return currentSubstrateId
+      currentSubstrateBaseColor = baseColor
+      currentSubstrateHeightStrength = heightStrength
     },
 
     beginActiveStroke(_strokeId: StrokeId, config: LockedStrokeConfig) {

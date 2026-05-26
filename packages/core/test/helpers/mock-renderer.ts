@@ -197,6 +197,20 @@ export class MockRenderer implements DrawingRenderer {
     return this.surfaceRegistrations
   }
   getSurfaceTextureCount(): number { return this.surfaceRegistrations.size }
+
+  /** Surface substrate ID tracking. */
+  private _currentSubstrateId: string | null = null
+  private _substrateBaseColor: readonly [number, number, number] | undefined
+  private _substrateHeightStrength: number | undefined
+  setDocumentSubstrate(surfaceId: string | null, baseColor?: readonly [number, number, number], heightStrength?: number): void {
+    this.calls.push(`setDocumentSubstrate:${surfaceId}`)
+    this._currentSubstrateId = surfaceId
+    this._substrateBaseColor = baseColor
+    this._substrateHeightStrength = heightStrength
+  }
+  getCurrentSubstrateId(): string | null { return this._currentSubstrateId }
+  getSubstrateBaseColor(): readonly [number, number, number] | undefined { return this._substrateBaseColor }
+  getSubstrateHeightStrength(): number | undefined { return this._substrateHeightStrength }
   getMemoryStats(): RendererMemoryStats {
     const layerBytes = this.layerCount * this.docSize.width * this.docSize.height * 4
     return {
