@@ -1,6 +1,7 @@
 import type {
   ResolvedWatercolorParams, WatercolorLayerParams, WatercolorParams,
 } from '../types/wet-sim.js'
+import { getResolver } from './param-resolver.js'
 
 /**
  * Family defaults. Tuned for a Fresco-flavored "round wet" starting point — a
@@ -8,6 +9,7 @@ import type {
  * direction.
  */
 export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
+  family: 'watercolor',
   flow: 0.7,
   wetness: 0.8,
   pigmentLoad: 0.6,
@@ -71,27 +73,12 @@ export const WATERCOLOR_DEFAULTS: ResolvedWatercolorParams = {
   absorbency: 0.5,
   paperId: 'cold-press-140',
   paperScale: 1.0,
+  // Unified surface fields
+  surfaceId: 'cold-press-140',
+  surfaceScale: 1.0,
+  surfaceStrength: 1.0,
+  surfaceRotation: 0,
   initialWetness: 0,
-}
-
-// Phase 3 shipped: paperTooth, surfaceTension, granulation are all wired
-// into the wet-sim shaders. See WATERCOLOR_DEFAULTS above for defaults
-// and the `WatercolorParams` doc comments for what each knob does.
-// `PigmentPreset.granulation` (per-pigment K/S-table property) remains a
-// separate, untouched property — `granulation` here is the per-brush user
-// knob layered on top of that baseline character.
-
-const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  typeof v === 'object' && v !== null
-
-const pickNumber = (bag: Readonly<Record<string, unknown>>, key: string): number | undefined => {
-  const v = bag[key]
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
-}
-
-const pickString = (bag: Readonly<Record<string, unknown>>, key: string): string | undefined => {
-  const v = bag[key]
-  return typeof v === 'string' && v.length > 0 ? v : undefined
 }
 
 /**
@@ -99,51 +86,37 @@ const pickString = (bag: Readonly<Record<string, unknown>>, key: string): string
  * single resolved bag. Brush wins over layer for per-stroke fields. Sheet /
  * compositor fields are layer-exclusive so changing brushes cannot recolor,
  * remask, or otherwise reinterpret existing watercolor pigment on the canvas.
+ *
+ * Thin wrapper around the schema-based resolver for backward compatibility.
+ *
+ * Surface backward compat: when `surfaceId` is not explicitly set but
+ * `paperId` is, `surfaceId` is copied from `paperId`. When both are set,
+ * `surfaceId` wins. This lets existing hosts continue to use `paperId`
+ * without changes while new hosts can adopt `surfaceId` directly.
  */
 export const resolveWatercolorParams = (
   brushParams: WatercolorParams | Readonly<Record<string, unknown>> | undefined,
   layerParams: WatercolorLayerParams | Readonly<Record<string, unknown>> | undefined,
 ): ResolvedWatercolorParams => {
-  const b: Readonly<Record<string, unknown>> = isRecord(brushParams) ? brushParams : {}
-  const l: Readonly<Record<string, unknown>> = isRecord(layerParams) ? layerParams : {}
+  const resolved = getResolver('watercolor').resolve(brushParams, layerParams)
 
-  const numKeys: ReadonlyArray<keyof ResolvedWatercolorParams> = [
-    'flow', 'wetness', 'pigmentLoad', 'dilution', 'bleed',
-    'edgeDarkening', 'dryingRate', 'backrunStrength', 'rewetting',
-    'pickup', 'depositRate', 'pigmentStaining',
-    'capillaryRadius', 'rimIntensity', 'rimWidth',
-    'surfaceTension', 'cellThreshold', 'cellSoftness',
-    'cellScale', 'cellDepth',
-  ]
+  // Backward compat: map paperId -> surfaceId when surfaceId wasn't explicitly set
+  const layerBag = layerParams as Readonly<Record<string, unknown>> | undefined
+  const hasSurfaceId = layerBag != null && typeof layerBag['surfaceId'] === 'string'
+  const hasPaperId = layerBag != null && typeof layerBag['paperId'] === 'string'
 
-  const out: Record<string, unknown> = { ...WATERCOLOR_DEFAULTS }
-
-  // Layer-level exclusives first, then brush overrides for per-brush fields.
-  const absorbency = pickNumber(l, 'absorbency')
-  if (absorbency !== undefined) out.absorbency = absorbency
-  const paperId = pickString(l, 'paperId')
-  if (paperId !== undefined) out.paperId = paperId
-  const paperScale = pickNumber(l, 'paperScale')
-  if (paperScale !== undefined) out.paperScale = paperScale
-  const initialWetness = pickNumber(l, 'initialWetness')
-  if (initialWetness !== undefined) out.initialWetness = initialWetness
-  const paperGrainStrength = pickNumber(l, 'paperGrainStrength')
-  if (paperGrainStrength !== undefined) out.paperGrainStrength = paperGrainStrength
-  const paperTooth = pickNumber(l, 'paperTooth')
-  if (paperTooth !== undefined) out.paperTooth = paperTooth
-  const granulation = pickNumber(l, 'granulation')
-  if (granulation !== undefined) out.granulation = granulation
-  const pigmentDensity = pickNumber(l, 'pigmentDensity')
-  if (pigmentDensity !== undefined) out.pigmentDensity = pigmentDensity
-
-  for (const k of numKeys) {
-    const v = pickNumber(b, k) ?? pickNumber(l, k)
-    if (v !== undefined) out[k] = v
+  if (!hasSurfaceId && hasPaperId) {
+    // Override surfaceId to match the explicitly-set paperId
+    (resolved as Record<string, unknown>).surfaceId = layerBag!['paperId'] as string
   }
-  const ks = pickString(b, 'pigmentKS') ?? pickString(l, 'pigmentKS')
-  if (ks !== undefined) out.pigmentKS = ks
-  const cellMode = pickString(b, 'cellMode') ?? pickString(l, 'cellMode')
-  if (cellMode === 'natural' || cellMode === 'geometric') out.cellMode = cellMode
 
-  return out as unknown as ResolvedWatercolorParams
+  // When paperScale is set but surfaceScale is not, copy paperScale to surfaceScale
+  const hasSurfaceScale = layerBag != null && typeof layerBag['surfaceScale'] === 'number'
+  const hasPaperScale = layerBag != null && typeof layerBag['paperScale'] === 'number'
+
+  if (!hasSurfaceScale && hasPaperScale) {
+    (resolved as Record<string, unknown>).surfaceScale = layerBag!['paperScale'] as number
+  }
+
+  return resolved
 }

@@ -190,6 +190,18 @@ export interface DrawingEngine {
   registerPaperTexture(paperId: string, source: BrushTextureSource): EngineResult<void>
   releasePaperTexture(paperId: string): EngineResult<void>
 
+  // Surface registry (Plan 2) -------------------------------------------------
+
+  /**
+   * Register a surface/substrate texture. The renderer receives the
+   * source for GPU upload; the engine stores metadata and procedural
+   * pixel data for context-loss recovery.
+   */
+  registerSurface(surfaceId: string, source: import('./surface.js').SurfaceSource): EngineResult<void>
+  releaseSurface(surfaceId: string): EngineResult<void>
+  /** Look up engine-side surface registration metadata. */
+  getSurfaceInfo(surfaceId: string): import('../surfaces/surface-registry.js').SurfaceRegistration | null
+
   /**
    * Registers a user-supplied RGBA asset for use as a brush shape mask
    * (referenced via `shape.assetRef` with `shape.kind: 'custom'`) or as a

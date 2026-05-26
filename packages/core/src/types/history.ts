@@ -1,9 +1,11 @@
 import type { HistoryEntryId, LayerId, TransactionId } from './ids.js'
 import type { MaterialRasterTilePayload } from '../materials/material-tile-state.js'
+import type { MaterialStateDelta } from './material-state-delta.js'
 
 export type HistoryPayloadKind =
   | 'paint_raster_tile_delta'
   | 'material_raster_state_delta'
+  | 'material_state_delta'
   | 'live_fx_state_delta'
   | 'structural_delta'
 
@@ -42,6 +44,7 @@ export type StructuralDelta =
 export type HistoryPayload =
   | { readonly kind: 'paint_raster_tile_delta'; readonly data: PaintRasterTileDelta }
   | { readonly kind: 'material_raster_state_delta'; readonly data: MaterialRasterTilePayload }
+  | { readonly kind: 'material_state_delta'; readonly data: MaterialStateDelta }
   | { readonly kind: 'live_fx_state_delta'; readonly data: unknown }
   | { readonly kind: 'structural_delta'; readonly data: StructuralDelta }
 

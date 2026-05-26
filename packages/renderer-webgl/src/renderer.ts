@@ -1,10 +1,13 @@
 import type {
   AffineMatrix, BlendMode, BrushTextureSource, DocumentSnapshot, DrawingRenderer,
   FlatExportOptions, FlatExportResult, GroupLayer, Layer, LayerId, LockedStrokeConfig,
+  MaterialCapabilityKey, MaterialFamily, MaterialRendererExtension,
   RendererCapabilities, RendererMemoryStats, ResolvedWatercolorParams, Size,
   StampCommand, StrokeId, ViewportState, ViewportTransform, WetDebugViewChannel,
   WetSplatCommand,
+  SurfaceSource,
 } from '@drawtopia/engine-core'
+import { WATERCOLOR_CAPABILITIES } from '@drawtopia/engine-core'
 import { acquireContext, attachLossHandlers, type ContextLossHandlers } from './gl/context.js'
 import {
   createMaskTexture2DFromBinary, createTexture2D, disposeTexture, type Texture2D,
@@ -207,6 +210,7 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
   let activeWetBrushTexture: Texture2D | null = null
   let activeWetBrushShapeAsset: Texture2D | null = null
   let capabilities: RendererCapabilities = {}
+const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any>>()
 
   const requireGL = (): WebGL2RenderingContext => {
     if (!gl) throw new Error('WebGL renderer not initialized')
@@ -398,6 +402,23 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
       return capabilities
     },
 
+    get materialCapabilities(): ReadonlyMap<MaterialCapabilityKey, boolean> {
+      const map = new Map<MaterialCapabilityKey, boolean>()
+      map.set(WATERCOLOR_CAPABILITIES.CONSTRAINED_STROKES, true)
+      map.set(WATERCOLOR_CAPABILITIES.TEXTURED_SPLAT_DEPOSIT, true)
+      map.set(WATERCOLOR_CAPABILITIES.PER_PIXEL_PAINT_SOURCE, true)
+      map.set(WATERCOLOR_CAPABILITIES.PAPER_TEXTURE, true)
+      return map
+    },
+
+    registerMaterialExtension(ext: MaterialRendererExtension<any>): void {
+      materialExtensions.set(ext.family, ext)
+    },
+
+    getMaterialExtension<F extends MaterialFamily>(family: F): MaterialRendererExtension<F> | null {
+      return (materialExtensions.get(family) as MaterialRendererExtension<F> | undefined) ?? null
+    },
+
     getMemoryStats(): RendererMemoryStats {
       const layerStats = layers?.stats() ?? { count: 0, totalBytes: 0 }
       const activeStats = active?.stats() ?? { hasTexture: false, bytes: 0 }
@@ -477,6 +498,33 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
     },
     releasePaperTexture(paperId: string) {
       paperTextures?.release(paperId)
+    },
+
+    registerSurfaceTexture(surfaceId: string, source: SurfaceSource) {
+      if (!paperTextures) throw new Error('WebGL renderer not initialized')
+      if (source.kind === 'procedural') {
+        // Generate pixels deterministically so the GPU texture matches
+        // the engine-side SurfaceRegistry cache.
+        const seed = (() => {
+          let hash = 0
+          for (let i = 0; i < surfaceId.length; i++) {
+            const char = surfaceId.charCodeAt(i)
+            hash = ((hash << 5) - hash + char) | 0
+          }
+          return hash >>> 0
+        })()
+        const pixels = source.generator(source.width, source.height, seed)
+        const rgba = new Uint8Array(pixels.length)
+        for (let i = 0; i < pixels.length; i++) {
+          rgba[i] = Math.max(0, Math.min(255, Math.round(pixels[i]! * 255)))
+        }
+        paperTextures.register(surfaceId, { kind: 'rgba', width: source.width, height: source.height, pixels: rgba })
+      } else {
+        paperTextures.register(surfaceId, source as BrushTextureSource)
+      }
+    },
+    releaseSurfaceTexture(surfaceId: string) {
+      paperTextures?.release(surfaceId)
     },
 
     beginActiveStroke(_strokeId: StrokeId, config: LockedStrokeConfig) {

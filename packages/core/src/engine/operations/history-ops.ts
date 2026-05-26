@@ -8,6 +8,7 @@ import type { SnapshotStore } from '../../document/snapshot-store.js'
 import { applyTileDelta } from '../../history/payloads/paint-raster-tile-delta.js'
 import { applyMaterialRasterStateDelta } from '../../history/payloads/material-raster-state-delta.js'
 import { applyStructuralDelta } from '../../history/payloads/structural-delta.js'
+import { applyMaterialStateDelta } from '../../modules/material-state-dispatch.js'
 import { assertCanRedo, assertCanUndo } from '../safety.js'
 import type { ModuleRegistry } from '../../registry/module-registry.js'
 
@@ -31,6 +32,9 @@ const applyPayload = (ctx: HistoryOpsContext, payload: import('../../types/histo
       return applyStructuralDelta(ctx.store, payload)
     case 'material_raster_state_delta':
       return applyMaterialRasterStateDelta(ctx.renderer, ctx.modules, payload)
+    case 'material_state_delta':
+      if (!ctx.modules) return err('invalid_state', 'no module registry')
+      return applyMaterialStateDelta(payload.data, ctx.modules)
     case 'live_fx_state_delta':
       return ok(undefined)
   }

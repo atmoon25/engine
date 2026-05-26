@@ -1,11 +1,15 @@
 import type { DocumentSnapshot } from './document.js'
-import type { Layer } from './layer.js'
+import type { Layer, MaterialFamily } from './layer.js'
 import type { LayerId, StrokeId } from './ids.js'
 import type { LockedStrokeConfig } from './stroke.js'
 import type { ViewportTransform, ViewportState } from './viewport.js'
 import type { Size, ColorRGBA, DocumentPoint } from './primitives.js'
 import type { FlatExportOptions, FlatExportResult } from './export.js'
 import type { ResolvedWatercolorParams, WetDebugViewChannel, WetSplatCommand } from './wet-sim.js'
+import type { MaterialCapabilityKey } from './material-capabilities.js'
+import type { MaterialRendererExtension } from './material-extension.js'
+import type { PerformanceTier } from '../performance/tier.js'
+import type { SurfaceSource } from './surface.js'
 
 export type StampCommand = {
   readonly position: DocumentPoint
@@ -40,6 +44,7 @@ export type RendererCapabilities = {
    * into pigment mass (or otherwise guarantees no pigment lands
    * outside the mask).
    */
+    /** @deprecated Use materialCapabilities with WATERCOLOR_CAPABILITIES.CONSTRAINED_STROKES instead. */
   readonly supportsConstrainedWetStrokes?: boolean
   /**
    * Whether the renderer's wet-deposit pass honours brush
@@ -63,6 +68,7 @@ export type RendererCapabilities = {
    * separate capability ({@link supportsPerPixelWetPaintSourceDeposit}),
    * not implied by this flag.
    */
+    /** @deprecated Use materialCapabilities with WATERCOLOR_CAPABILITIES.TEXTURED_SPLAT_DEPOSIT instead. */
   readonly supportsTexturedWetSplatDeposit?: boolean
   /**
    * Whether the renderer's wet-deposit pass evaluates PaintSource
@@ -87,6 +93,7 @@ export type RendererCapabilities = {
    * tip still affects deposit mass, never RGB. This flag governs
    * only the source pigment evaluation cadence.
    */
+    /** @deprecated Use materialCapabilities with WATERCOLOR_CAPABILITIES.PER_PIXEL_PAINT_SOURCE instead. */
   readonly supportsPerPixelWetPaintSourceDeposit?: boolean
   /**
    * Whether the renderer honours layer-scope paper / surface
@@ -114,6 +121,7 @@ export type RendererCapabilities = {
    * moves that pigment after deposit. See
    * `docs/paint-application-pipeline.md` for the full separation.
    */
+    /** @deprecated Use materialCapabilities with WATERCOLOR_CAPABILITIES.PAPER_TEXTURE instead. */
   readonly supportsWatercolorPaperTexture?: boolean
 }
 
@@ -213,6 +221,16 @@ export interface DrawingRenderer {
   registerPaperTexture?(paperId: string, source: BrushTextureSource): void
   releasePaperTexture?(paperId: string): void
 
+  /**
+   * Plan 2 — register a document-fixed surface/substrate texture.
+   * Mirrors {@link registerPaperTexture} but uses the unified surface
+   * registry. Renderers that support surface textures should implement
+   * this; legacy renderers can continue to implement
+   * {@link registerPaperTexture}.
+   */
+  registerSurfaceTexture?(surfaceId: string, source: SurfaceSource): void
+  releaseSurfaceTexture?(surfaceId: string): void
+
   beginActiveStroke(strokeId: StrokeId, config: LockedStrokeConfig): void
   drawStamps(strokeId: StrokeId, stamps: readonly StampCommand[]): void
   compositeActiveStrokeIntoLayer(strokeId: StrokeId, layerId: LayerId): void
@@ -286,6 +304,16 @@ export interface DrawingRenderer {
    * the document background, so the document itself renders correctly on top.
    */
   setPasteboardClear?(enabled: boolean): void
+
+  /**
+   * Namespaced material capabilities keyed by .
+   * Each family module checks its own keys at stroke begin time.
+   */
+  readonly materialCapabilities?: ReadonlyMap<MaterialCapabilityKey, boolean>
+  /** Register a family-specific renderer extension. */
+  registerMaterialExtension?(ext: MaterialRendererExtension<any>): void
+  /** Look up a registered family extension, or null if none. */
+  getMaterialExtension?(family: string): MaterialRendererExtension<any> | null
 
   exportFlat(options: FlatExportOptions): Promise<FlatExportResult>
 
