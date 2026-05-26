@@ -8,3 +8,4 @@ dist/
 /artifacts/
 .env
 .plans
+docs/*
