@@ -171,6 +171,11 @@ export class SurfaceRegistry {
       height,
     }
 
+    // Clear stale procedural data on overwrite (only for non-procedural sources
+    // to avoid deleting what we just set for procedural sources)
+    if (!procedural) {
+      this._proceduralData.delete(id)
+    }
     this._surfaces.set(id, registration)
     this._ids = new Set(this._surfaces.keys())
     return registration
