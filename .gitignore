@@ -7,3 +7,4 @@ dist/
 /eval-artifacts/
 /artifacts/
 .env
+.plans
