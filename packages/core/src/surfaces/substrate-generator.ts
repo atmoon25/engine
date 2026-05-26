@@ -29,7 +29,7 @@
  */
 
 import type { SubstrateDefinition } from '../types/substrate.js'
-import { generateChannel } from './substrate-noise.js'
+import { generateChannel, gaborFiberNoise } from './substrate-noise.js'
 
 // =============================================================================
 // Rotation angle table for anti-tiling
@@ -119,6 +119,21 @@ export const generateSubstrateRgba = (
           v + CHANNEL_ROT_HEIGHT,
           definition.channel.height,
         )
+
+        // Blend fiber detail into the height channel for visual rendering.
+        // Fiber noise gives the blank substrate its anisotropic, organic
+        // appearance — without this, the visual track would produce plain
+        // multi-octave value noise that reads as "grey noise overlay."
+        const fiberVal = gaborFiberNoise(
+          u + CHANNEL_ROT_HEIGHT,
+          v + CHANNEL_ROT_HEIGHT,
+          definition.visual.fiberScale,
+          definition.visual.fiberDirection,
+          definition.visual.fiberStrength,
+        )
+        const heightWithFiber = heightVal * (1 - definition.visual.fiberStrength * 0.3)
+          + fiberVal * (definition.visual.fiberStrength * 0.3)
+
         const absorbencyVal = generateChannel(
           u + CHANNEL_ROT_ABSORBENCY,
           v + CHANNEL_ROT_ABSORBENCY,

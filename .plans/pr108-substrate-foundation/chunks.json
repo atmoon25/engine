@@ -1,0 +1,295 @@
+{
+  "pr": 108,
+  "title": "Substrate Foundation",
+  "description": "Build the reusable substrate/presets model with multi-scale procedural generation, separate visual+interaction channels, document-stable sampling, and beautiful blank-substrate rendering. 7 presets. No brush or waterlow changes.",
+  "chunks": [
+    {
+      "id": "chunk-1-substrate-types",
+      "dependency_ids": [],
+      "scope": "Define all substrate type interfaces: SubstrateChannelConfig, SubstrateVisualParams, SubstrateDefinition, SubstratePresetId, preset ID string constants, SubstratePresetManifest.",
+      "files": [
+        "packages/core/src/types/substrate.ts"
+      ],
+      "tests": [
+        "packages/core/test/types/substrate.test.ts"
+      ],
+      "complexity": "S",
+      "acceptance": [
+        "SubstrateDefinition has all required fields",
+        "SubstrateChannelConfig has octaves, frequencyBase, persistence, lacunarity, domainRotation, contrast, offset",
+        "SubstrateVisualParams has baseColor (RGB tuple), heightStrength, fiberScale, fiberDirection, fiberStrength, warmth",
+        "Preset ID constants defined for all 7 presets",
+        "SubstratePresetId is a union type of the 7 preset ID strings"
+      ]
+    },
+    {
+      "id": "chunk-2-substrate-presets",
+      "dependency_ids": ["chunk-1-substrate-types"],
+      "scope": "Define all 7 built-in substrate presets as SubstrateDefinition objects. Export individually and as BUILTIN_SUBSTRATE_PRESETS array.",
+      "files": [
+        "packages/core/src/surfaces/substrate-presets.ts"
+      ],
+      "tests": [
+        "packages/core/test/surfaces/substrate-presets.test.ts"
+      ],
+      "complexity": "S",
+      "acceptance": [
+        "All 7 presets defined with unique IDs",
+        "Each preset has distinct visual params (different baseColor, heightStrength, fiberScale)",
+        "Each preset's channel configs are tuned for the material type",
+        "Non-legacy presets have distinct per-channel configs",
+        "Legacy presets (smooth-drawing, rough-watercolor) can have identical channel configs",
+        "BUILTIN_SUBSTRATE_PRESETS array contains exactly 7 entries"
+      ]
+    },
+    {
+      "id": "chunk-3-substrate-noise",
+      "dependency_ids": [],
+      "scope": "Extract and extend noise utilities from brush-coverage-assets.ts into standalone module. Add: multiOctaveNoise (4-6 octaves with domain rotation), gaborFiberNoise (directional elongated features), latticeJitteredNoise. Re-export existing helpers (hash2i, hash01, smoothstep, fade5, wrap01, valueNoise2) for use by substrate generators.",
+      "files": [
+        "packages/core/src/surfaces/substrate-noise.ts"
+      ],
+      "tests": [
+        "packages/core/test/surfaces/substrate-noise.test.ts"
+      ],
+      "complexity": "S",
+      "acceptance": [
+        "multiOctaveNoise accepts config (octaves, freqBase, persistence, lacunarity) + domain rotation angles per octave",
+        "multiOctaveNoise output is in [0, 1]",
+        "gaborFiberNoise produces anisotropic features aligned with fiberDirection",
+        "All functions are deterministic (same seed = same output)",
+        "All functions are allocation-free on the hot sampling path",
+        "No functions use Math.random or platform-dependent state",
+        "Existing hash2i/hash01/smoothstep/fade5/wrap01/valueNoise2 are re-exported unchanged"
+      ]
+    },
+    {
+      "id": "chunk-4-substrate-generator",
+      "dependency_ids": ["chunk-1-substrate-types", "chunk-3-substrate-noise"],
+      "scope": "Implement generateSubstrateRgba(definition, width, height, seed) that produces a Float32Array of RGBA values (4 × width × height). Each channel (height, absorbency, tooth, weave) uses multiOctaveNoise with preset-specific config. Visual fiber layer blends into R channel.",
+      "files": [
+        "packages/core/src/surfaces/substrate-generator.ts"
+      ],
+      "tests": [
+        "packages/core/test/surfaces/substrate-generator.test.ts"
+      ],
+      "complexity": "S",
+      "acceptance": [
+        "Output is Float32Array of length width * height * 4",
+        "All values are in [0, 1]",
+        "Same seed + params produces identical output (byte-for-byte Float32Array equality)",
+        "Different seeds produce different output",
+        "Full-physical presets: R !== G !== B !== A at sampled points (channel independence)",
+        "Legacy presets: R === G === B === A across all pixels",
+        "Generator respects tileSize from SubstrateDefinition"
+      ]
+    },
+    {
+      "id": "chunk-5-substrate-preset-manager",
+      "dependency_ids": ["chunk-1-substrate-types", "chunk-2-substrate-presets", "chunk-4-substrate-generator"],
+      "scope": "SubstratePresetManager class wrapping SurfaceRegistry. Registers all 7 default presets as procedural surfaces on construction. Provides getPresetDefinition, getPresetList, isRegisteredPreset.",
+      "files": [
+        "packages/core/src/surfaces/substrate-preset-manager.ts"
+      ],
+      "tests": [
+        "packages/core/test/surfaces/substrate-preset-manager.test.ts"
+      ],
+      "complexity": "S",
+      "acceptance": [
+        "SubstratePresetManager constructor accepts SurfaceRegistry",
+        "registerDefaultPresets() registers all 7 presets into the registry as procedural surfaces",
+        "getPresetDefinition(id) returns the SubstrateDefinition or null",
+        "getPresetList() returns all 7 preset IDs",
+        "isRegisteredPreset(id) returns boolean",
+        "Re-registering same preset id overwrites (upsert semantics match SurfaceRegistry)"
+      ]
+    },
+    {
+      "id": "chunk-6-parameter-validation",
+      "dependency_ids": ["chunk-1-substrate-types"],
+      "scope": "Validation utilities for SubstrateDefinition: validateSubstrateDefinition returns EngineResult, range-checks all numeric fields, ensures valid ID pattern, requires at least one channel with octaves > 0.",
+      "files": [
+        "packages/core/src/surfaces/substrate-validate.ts"
+      ],
+      "tests": [
+        "packages/core/test/surfaces/substrate-validate.test.ts"
+      ],
+      "complexity": "S",
+      "acceptance": [
+        "Valid SubstrateDefinition passes validation (ok)",
+        "Invalid numeric ranges (e.g., octaves=0, persistence > 1) return invalid_argument",
+        "Invalid preset ID pattern returns invalid_argument",
+        "Definition with all channels zeroed fails",
+        "Validation error messages describe the specific failing field"
+      ]
+    },
+    {
+      "id": "chunk-7-engine-substrate-api",
+      "dependency_ids": ["chunk-5-substrate-preset-manager"],
+      "scope": "Add setDocumentSubstrate/getDocumentSubstrate to DrawingEngine interface and implementation in create.ts. On boot, create SubstratePresetManager with SurfaceRegistry. Auto-register default presets.",
+      "files": [
+        "packages/core/src/types/engine.ts",
+        "packages/core/src/engine/create.ts"
+      ],
+      "tests": [
+        "packages/core/test/integration/substrate-lifecycle.test.ts"
+      ],
+      "complexity": "M",
+      "acceptance": [
+        "DrawingEngine has setDocumentSubstrate(surfaceId | null) method",
+        "DrawingEngine has getDocumentSubstrate(): SurfaceId | null method",
+        "Engine boot auto-registers all 7 default presets (verify via getSurfaceInfo)",
+        "setDocumentSubstrate updates stored substrate id",
+        "setDocumentSubstrate(null) clears substrate",
+        "getDocumentSubstrate returns current id or null",
+        "Creating document sets default substrate (smooth drawing paper)",
+        "All existing engine interface methods unchanged"
+      ]
+    },
+    {
+      "id": "chunk-8-mock-renderer-surface-tracking",
+      "dependency_ids": [],
+      "scope": "Implement registerSurfaceTexture/releaseSurfaceTexture on MockRenderer. Track registrations separate from paper registrations.",
+      "files": [
+        "packages/core/test/helpers/mock-renderer.ts"
+      ],
+      "tests": [
+        "packages/core/test/surfaces/surface-registry.test.ts"
+      ],
+      "complexity": "S",
+      "acceptance": [
+        "MockRenderer implements registerSurfaceTexture(surfaceId, source)",
+        "MockRenderer implements releaseSurfaceTexture(surfaceId)",
+        "getSurfaceRegistrations() returns tracked surface registrations",
+        "getSurfaceTextureCount() returns count",
+        "Existing paper registration tests pass unchanged",
+        "MockRenderer calls registerSurfaceTexture on engine.registerSurface"
+      ]
+    },
+    {
+      "id": "chunk-9-renderer-surface-texture-store",
+      "dependency_ids": [],
+      "scope": "New SurfaceTextureStore class in renderer-webgl. Register/release/get/disposeAll for surface textures. Renderer implements registerSurfaceTexture/releaseSurfaceTexture.",
+      "files": [
+        "packages/renderer-webgl/src/surfaces/surface-texture-store.ts",
+        "packages/renderer-webgl/src/renderer.ts"
+      ],
+      "tests": [
+        "packages/renderer-webgl/test/surfaces/surface-texture-store.test.ts"
+      ],
+      "complexity": "S",
+      "acceptance": [
+        "SurfaceTextureStore.register uploads texture to GPU (via createTexture2D)",
+        "SurfaceTextureStore.release disposes GPU texture",
+        "SurfaceTextureStore.get returns Texture2D or null",
+        "SurfaceTextureStore.disposeAll clears all entries",
+        "SurfaceTextureStore.stats() returns count and byte estimates",
+        "Renderer.registerSurfaceTexture delegates to store",
+        "Renderer.releaseSurfaceTexture delegates to store",
+        "PaperTextureStore continues to work unchanged"
+      ]
+    },
+    {
+      "id": "chunk-10-substrate-visual-shader",
+      "dependency_ids": ["chunk-9-renderer-surface-texture-store"],
+      "scope": "GLSL fragment shader for substrate visual rendering: samples surface texture in document coordinates, applies baseColor * (1 + heightStrength * (heightSample - 0.5)). Program wrapper for compilation and draw.",
+      "files": [
+        "packages/renderer-webgl/src/shaders/substrate.frag.glsl",
+        "packages/renderer-webgl/src/programs/substrate-program.ts"
+      ],
+      "tests": [],
+      "complexity": "S",
+      "acceptance": [
+        "substrate.frag.glsl compiles without errors",
+        "Shader samples u_surfaceTexture at UV derived from docToViewport transform",
+        "Shader applies baseColor uniform as base tint",
+        "Shader modulates luminance by heightSample * heightStrength",
+        "Program draw accepts (surfaceTexture, baseColor, heightStrength, docToViewport, viewportSize)",
+        "Program draw renders full-viewport quad",
+        "Program dispose cleans up GL resources"
+      ]
+    },
+    {
+      "id": "chunk-11-present-scene-substrate-integration",
+      "dependency_ids": ["chunk-10-substrate-visual-shader", "chunk-9-renderer-surface-texture-store"],
+      "scope": "Modify presentScene to draw substrate background before layer compositing. Use substrate texture from SurfaceTextureStore. Sample in document coordinates. Resize on document change.",
+      "files": [
+        "packages/renderer-webgl/src/renderer.ts",
+        "packages/renderer-webgl/src/programs/present-program.ts"
+      ],
+      "tests": [
+        "packages/renderer-webgl/test/renderer/substrate-present.test.ts"
+      ],
+      "complexity": "M",
+      "acceptance": [
+        "presentScene draws substrate quad when substrate texture is registered",
+        "Substrate is drawn BEFORE any layer compositing",
+        "Substrate uses document-coordinate sampling so zoomed-in views show consistent paper grain",
+        "When no substrate is set, behavior is unchanged (transparent background)",
+        "On document resize, substrate texture is re-ensured/re-uploaded if dimensions changed",
+        "Export captures substrate as document background"
+      ]
+    },
+    {
+      "id": "chunk-12-unit-tests",
+      "dependency_ids": ["chunk-1-substrate-types", "chunk-2-substrate-presets", "chunk-3-substrate-noise", "chunk-4-substrate-generator", "chunk-5-substrate-preset-manager", "chunk-6-parameter-validation"],
+      "scope": "Comprehensive unit tests for all new substrate modules.",
+      "files": [
+        "packages/core/test/types/substrate.test.ts",
+        "packages/core/test/surfaces/substrate-presets.test.ts",
+        "packages/core/test/surfaces/substrate-noise.test.ts",
+        "packages/core/test/surfaces/substrate-generator.test.ts",
+        "packages/core/test/surfaces/substrate-preset-manager.test.ts",
+        "packages/core/test/surfaces/substrate-validate.test.ts"
+      ],
+      "tests": [],
+      "complexity": "S",
+      "acceptance": [
+        "Type tests: SubstrateDefinition validation, Preset ID const values",
+        "Presets tests: all 7 presets valid, unique IDs, distinct configs",
+        "Noise tests: determinism, range [0,1], gabor directionality, domain rotation correctness",
+        "Generator tests: correct dimensions, channel independence, determinism, anti-tiling property",
+        "Manager tests: presets register, list, get, isRegistered",
+        "Validation tests: valid passes, invalid rejected with descriptive messages"
+      ]
+    },
+    {
+      "id": "chunk-13-integration-tests",
+      "dependency_ids": ["chunk-7-engine-substrate-api", "chunk-8-mock-renderer-surface-tracking"],
+      "scope": "Full engine lifecycle integration tests for substrate.",
+      "files": [
+        "packages/core/test/integration/substrate-lifecycle.test.ts"
+      ],
+      "tests": [],
+      "complexity": "S",
+      "acceptance": [
+        "Create engine -> all 7 presets auto-registered -> verify via getSurfaceInfo",
+        "setDocumentSubstrate -> createDocument -> verify stored id matches",
+        "Engine.getDocumentSubstrate returns current substrate or null",
+        "registerPaperTexture with preset name redirects to substrate system",
+        "releaseSurface on a preset cleans up correctly",
+        "Existing watercolor-paper-texture integration tests pass unchanged",
+        "Existing surface-registry unit tests pass unchanged"
+      ]
+    },
+    {
+      "id": "chunk-14-visual-qa-scenarios",
+      "dependency_ids": ["chunk-11-present-scene-substrate-integration"],
+      "scope": "QA test scenarios that render each of the 7 presets at multiple zoom levels (25%, 100%, 400%, 800%). Capture for visual comparison.",
+      "files": [
+        "packages/demo/src/qa/substrate-visual-qa.ts"
+      ],
+      "tests": [],
+      "complexity": "S",
+      "acceptance": [
+        "Each preset renders at 25%, 100%, 400%, 800% zoom without visual artifacts",
+        "No visible pixel grid at any zoom level on any preset",
+        "No obvious repeating tile boundaries on any preset",
+        "No 'grey noise overlay' appearance on any preset",
+        "Presets are visually distinct from each other at 100% zoom",
+        "Presets look like real materials (paper/canvas/board)",
+        "Anti-tiling: a 2048x2048 viewport of a single preset shows no tile seams"
+      ]
+    }
+  ]
+}

@@ -9,7 +9,7 @@
  * not a grey noise overlay. Visual and interaction tracks are independently
  * tuned per preset.
  *
- * Legacy presets (smooth-drawing, rough-watercolor) set `legacy: true` so
+ * Legacy presets (smooth-drawing) set `legacy: true` so
  * all 4 channels carry identical height data, matching the SurfaceRegistry's
  * 'legacy-height' encoding for backward compatibility with watercolor
  * paper behavior.

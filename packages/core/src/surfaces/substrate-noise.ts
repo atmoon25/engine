@@ -119,8 +119,17 @@ export const multiOctaveNoise = (
     // derived from the octave index. Breaking alignment between
     // octave lattices prevents tile boundary visibility.
     const [ru, rv] = rotate2d(u, v, domainRotation * (i + 1))
-    const n = valueNoise2(ru * freq, rv * freq)
-    value += n * amplitude
+    // Lattice jitter breaks regular grid alignment — the third
+    // anti-tiling technique (amplitude envelope is applied below).
+    const n = latticeJitteredNoise(ru * freq, rv * freq, 0.3)
+    // Amplitude envelope: a slow-varying modulation prevents the
+    // summed octaves from having a uniform statistical profile
+    // that the eye detects as "noise." The envelope frequency is
+    // 0.1× base frequency so it varies on a scale larger than any
+    // single octave.
+    const envFreq = freqBase * 0.1
+    const envelope = 0.85 + 0.15 * valueNoise2(u * envFreq, v * envFreq)
+    value += n * amplitude * envelope
     totalAmplitude += amplitude
     amplitude *= persistence
     freq *= lacunarity
