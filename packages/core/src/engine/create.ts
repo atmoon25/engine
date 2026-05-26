@@ -42,6 +42,8 @@ import { getRegionIdAtPointInMap } from '../regions/region-map-evaluator.js'
 import type { OfficialEngineModule, ModuleContext } from '../types/module.js'
 import { getOperationDescriptor } from '../types/operation-catalog.js'
 import { createMaterialsModule } from '../modules/materials-module.js'
+import { SurfaceRegistry } from '../surfaces/surface-registry.js'
+
 
 const resolvePerformance = (
   opt: PerformanceManagerOptions | PerformanceManager | undefined,
@@ -280,6 +282,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
    * capability check entirely.
    */
   const paperTextures = new Set<string>()
+  const surfaces = new SurfaceRegistry()
 
   const docCtx = {
     get store() { return store },
@@ -327,6 +330,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     paintImages,
     assets,
     paperTextures,
+    surfaces,
     emitChanged, emitFinalized, emitDebug,
     scheduleRender: () => scheduler.request(),
     stateMachine, modules, buildModuleContext,
@@ -423,6 +427,45 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       paperTextures.delete(paperId)
       return ok(undefined)
     },
+
+    // Plan 2 — Surface Registry ------------------------------------------------
+    registerSurface: (surfaceId, source) => {
+      if (typeof surfaceId !== 'string' || surfaceId.length === 0) {
+        return err('invalid_argument', 'surfaceId must be a non-empty string')
+      }
+      const reg = surfaces.register(surfaceId, source)
+      // Procedural sources are expanded to rgba by the registry;
+      // pass the canonicalised rgba to the renderer so it only needs
+      // to handle bitmap-like uploads.
+      let rendererSource: import('../types/renderer.js').BrushTextureSource
+      if (source.kind === 'procedural') {
+        const pixels = surfaces.getProceduralData(surfaceId)
+        if (pixels) {
+          const rgba = new Uint8Array(pixels.length)
+          for (let i = 0; i < pixels.length; i++) {
+            rgba[i] = Math.max(0, Math.min(255, Math.round(pixels[i]! * 255)))
+          }
+          rendererSource = { kind: 'rgba', width: reg.width, height: reg.height, pixels: rgba }
+        } else {
+          return err('internal', 'procedural surface generation failed')
+        }
+      } else if (source.kind === 'rgba') {
+        rendererSource = cloneBrushTextureSource(source)
+      } else {
+        rendererSource = source
+      }
+      renderer.registerSurfaceTexture?.(surfaceId, rendererSource)
+      return ok(undefined)
+    },
+    releaseSurface: surfaceId => {
+      if (typeof surfaceId !== 'string' || surfaceId.length === 0) {
+        return err('invalid_argument', 'surfaceId must be a non-empty string')
+      }
+      surfaces.release(surfaceId)
+      renderer.releaseSurfaceTexture?.(surfaceId)
+      return ok(undefined)
+    },
+    getSurfaceInfo: surfaceId => surfaces.get(surfaceId),
 
     fillAtPoint: input => fillAtPointOp({
       get store() { return store },
@@ -591,6 +634,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
       maskAssets.clear()
       regionMaps.clear()
       paintImages.clear()
+      surfaces.clear()
       if (store) {
         renderer.detachDocument()
         store = null

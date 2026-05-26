@@ -11,6 +11,7 @@ import type { BrushRegistry } from '../../brush/registry.js'
 import type { StrokeSessionManager, ManagedSession } from '../../stroke/session.js'
 import type { SnapshotStore } from '../../document/snapshot-store.js'
 import type { HistoryStore } from '../../history/store.js'
+import type { HistoryPayload } from '../../types/history.js'
 import type { DrawingRenderer } from '../../types/renderer.js'
 import { findLayer } from '../../document/layer-lookup.js'
 import { validateInputEvent } from '../../input/validate.js'
@@ -33,6 +34,8 @@ import type { MaskAssetRegistry } from '../../constraints/mask-asset-registry.js
 import type { RegionMapRegistry } from '../../regions/region-map-registry.js'
 import type { PaintImageRegistry } from '../../paint/paint-image-registry.js'
 import type { AssetRegistry } from '../../registry/asset-registry.js'
+import type { SurfaceRegistry } from '../../surfaces/surface-registry.js'
+
 import { resolveRasterConstraint } from '../../constraints/constraint-resolver.js'
 import { isPointAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
 import { applyConstraintToTiles } from './constraint-composite.js'
@@ -51,9 +54,25 @@ import {
 } from './watercolor-deposit.js'
 import { resolveWatercolorParams } from '../../materials/watercolor-params.js'
 import { WATERCOLOR_PAPER_NONE } from '../../types/wet-sim.js'
+import type { WatercolorMaterialDelta, AcrylicOilMaterialDelta } from '../../types/material-state-delta.js'
+import { materialStatePayloadBytes } from '../../materials/material-tile-state.js'
+import { WATERCOLOR_CAPABILITIES } from '../../types/material-capabilities.js'
+import { checkMaterialCapabilities } from './material-capability-check.js'
 import {
   decideMaterialStrokeRoute, isLiveMaterialRoute,
 } from './live-material-router.js'
+import { PipelineRegistry } from '../pipelines/pipeline-registry.js'
+import type {
+  MaterialPipeline,
+  PipelineStrokeState,
+  PipelineContext,
+} from '../pipelines/pipeline-types.js'
+import {
+  createClassicRasterPipeline,
+  createPaintSourceRasterPipeline,
+  createWatercolorWetPipeline,
+  createLiveMaterialPipeline,
+} from '../pipelines/index.js'
 
 /**
  * FX hooks (bubble spawner, etc.) read a single representative color
@@ -84,6 +103,12 @@ export type StrokeOpsContext = {
    * the lookup when no host has registered any paper.
    */
   paperTextures: ReadonlySet<string>
+  /**
+   * Plan 2 — engine-side surface registry. The watercolor stroke
+   * gate also checks this so surfaces registered via
+   * {@link DrawingEngine.registerSurface} count as valid paper ids.
+   */
+  surfaces: SurfaceRegistry
   emitChanged: () => void
   emitFinalized: (id: StrokeId) => void
   emitDebug: (payload: StrokeDebugEvent) => void
@@ -152,6 +177,24 @@ const wetPaintSourceState = new WeakMap<ManagedSession, WatercolorPaintSourceSta
 const wetStampPathState = new WeakMap<ManagedSession, WatercolorStampPathState>()
 const liveMaterialStrokes = new WeakMap<ManagedSession, LiveMaterialStrokeRuntime>()
 
+const pipelineRegistry = new PipelineRegistry()
+pipelineRegistry.register('classic-raster', createClassicRasterPipeline())
+pipelineRegistry.register('paint-source-raster', createPaintSourceRasterPipeline())
+pipelineRegistry.register('watercolor-wet', createWatercolorWetPipeline())
+pipelineRegistry.register('live-material-acrylic', createLiveMaterialPipeline('acrylic'))
+pipelineRegistry.register('live-material-oil', createLiveMaterialPipeline('oil'))
+
+const pipelineStrokeStates = new WeakMap<ManagedSession, PipelineStrokeState>()
+
+const buildPipelineContext = (ctx: StrokeOpsContext): PipelineContext => ({
+  renderer: ctx.renderer,
+  modules: ctx.modules,
+  sessions: ctx.sessions,
+  history: ctx.history,
+  store: ctx.store,
+  buildModuleContext: ctx.buildModuleContext,
+})
+
 const isPaintSourceStroke = (managed: ManagedSession): boolean =>
   paintSourceStrokes.has(managed)
 
@@ -199,9 +242,21 @@ const drawStampsOrSplats = (
   ctx: StrokeOpsContext,
   managed: ManagedSession,
   stamps: readonly StampCommand[],
+  processedPoints: readonly ProcessedPoint[] = [],
 ): void => {
   if (stamps.length === 0) return
   const id = managed.session.id
+  // Pipeline path (primary for wired routes)
+  const pipelineState = pipelineStrokeStates.get(managed)
+  if (pipelineState) {
+    const pipeline = pipelineRegistry.get(pipelineState.pipelineKind)
+    if (pipeline) {
+      const pipelineCtx = buildPipelineContext(ctx)
+      pipeline.appendInput(pipelineState, pipelineCtx, stamps, processedPoints)
+      return
+    }
+  }
+  // Old paths (fallback for watercolor and live-material)
   if (liveMaterialStrokes.has(managed)) {
     dispatchLiveMaterialStamps(ctx, managed, stamps)
     return
@@ -310,6 +365,45 @@ const recordFirstStampLatency = (ctx: StrokeOpsContext, inputTimestampMs: number
   if (latency >= 0 && latency < 1000) ctx.diagnostics.recordStrokeLatency(latency)
 }
 
+
+/**
+ * Check a single watercolor capability.
+ * When the renderer exposes the Plan-6 extension API, delegates to
+ * {@link checkMaterialCapabilities} (which also validates tier
+ * availability). Otherwise falls back to the legacy flat
+ * {@link RendererCapabilities} flag so existing renderers keep
+ * working without migrating.
+ *
+ * The legacy error message is preserved exactly for test
+ * compatibility.
+ */
+function checkWatercolorCapability(
+  ctx: StrokeOpsContext,
+  key: import('../../types/material-capabilities.js').MaterialCapabilityKey,
+  legacyFlag: keyof import('../../types/renderer.js').RendererCapabilities,
+  message: string,
+): EngineResult<void> {
+  const renderer = ctx.renderer
+  if (renderer.getMaterialExtension && renderer.materialCapabilities) {
+    const r = checkMaterialCapabilities(
+      'watercolor',
+      new Map([[key, true]]),
+      ctx.performance.getTier(),
+      renderer,
+    )
+    if (!r.ok) {
+      // Preserve exact legacy error message for test compatibility.
+      return err('unsupported_feature', message)
+    }
+    return ok(undefined)
+  }
+  const caps = renderer.getCapabilities?.() ?? {}
+  if (!caps[legacyFlag]) {
+    return err('unsupported_feature', message)
+  }
+  return ok(undefined)
+}
+
 export const beginStrokeOp = (
   ctx: StrokeOpsContext,
   invocation: StrokeInvocation,
@@ -372,13 +466,15 @@ export const beginStrokeOp = (
       layer.kind === 'material_raster' &&
       layer.materialFamily === 'watercolor'
     if (wouldBeWet) {
-      const caps = ctx.renderer.getCapabilities?.() ?? {}
-      if (!caps.supportsConstrainedWetStrokes) {
-        return err('unsupported_feature',
-          'this renderer does not advertise constrained wet-stroke support; ' +
-          'either drop the constraint, switch to a non-watercolor brush, or ' +
-          'paint on a non-watercolor layer')
-      }
+      const capCheck = checkWatercolorCapability(
+        ctx,
+        WATERCOLOR_CAPABILITIES.CONSTRAINED_STROKES,
+        'supportsConstrainedWetStrokes',
+        'this renderer does not advertise constrained wet-stroke support; ' +
+        'either drop the constraint, switch to a non-watercolor brush, or ' +
+        'paint on a non-watercolor layer',
+      )
+      if (!capCheck.ok) return capCheck
     }
   }
   // Watercolor brush + non-solid PaintSource only makes sense on a
@@ -431,20 +527,22 @@ export const beginStrokeOp = (
     const textureWillSurvive = (tex !== undefined && tex !== 'none') && features.allowTextures
     const hasCustomShape = brush.shape.kind === 'custom'
     const hasTextureCoverage = textureWillSurvive || hasCustomShape
-    const caps = ctx.renderer.getCapabilities?.() ?? {}
     if (hasTextureCoverage) {
-      if (!caps.supportsTexturedWetSplatDeposit) {
-        return err('unsupported_feature',
-          'this renderer does not advertise textured wet-splat deposit ' +
-          '(supportsTexturedWetSplatDeposit). The watercolor stroke uses ' +
-          (hasCustomShape
-            ? "a custom-tip shape mask"
-            : `brush texture '${tex}'`) +
-          ' which the wet pipeline cannot honor without per-pixel coverage ' +
-          'modulation in the deposit shader. Drop the texture / custom ' +
-          'tip, switch to a non-watercolor brush, or use a renderer that ' +
-          'supports textured wet deposit.')
-      }
+      const capCheck = checkWatercolorCapability(
+        ctx,
+        WATERCOLOR_CAPABILITIES.TEXTURED_SPLAT_DEPOSIT,
+        'supportsTexturedWetSplatDeposit',
+        'this renderer does not advertise textured wet-splat deposit ' +
+        '(supportsTexturedWetSplatDeposit). The watercolor stroke uses ' +
+        (hasCustomShape
+          ? "a custom-tip shape mask"
+          : `brush texture '${tex}'`) +
+        ' which the wet pipeline cannot honor without per-pixel coverage ' +
+        'modulation in the deposit shader. Drop the texture / custom ' +
+        'tip, switch to a non-watercolor brush, or use a renderer that ' +
+        'supports textured wet deposit.',
+      )
+      if (!capCheck.ok) return capCheck
     }
     // Phase 2B — per-pixel PaintSource pigment across a stamp
     // footprint. `paintSamplingSpace: 'stamp'` with non-solid
@@ -457,18 +555,21 @@ export const beginStrokeOp = (
     const requestedSpace = invocation.paintSamplingSpace ?? 'document'
     const paintIsNonSolid = invocation.paint && invocation.paint.kind !== 'solid'
     if (requestedSpace === 'stamp' && paintIsNonSolid) {
-      if (!caps.supportsPerPixelWetPaintSourceDeposit) {
-        return err('unsupported_feature',
-          'this renderer does not advertise per-pixel wet PaintSource ' +
-          'deposit (supportsPerPixelWetPaintSourceDeposit). Watercolor ' +
-          "with non-solid PaintSource and paintSamplingSpace 'stamp' " +
-          'requires the wet-deposit shader to sample the PaintSource at ' +
-          'every pixel inside each stamp footprint — otherwise the ' +
-          'sample would collapse to a constant K across the footprint. ' +
-          "Use 'document' or 'stroke' sampling, switch to solid paint, " +
-          'or use a renderer that supports per-pixel wet PaintSource ' +
-          'deposit.')
-      }
+      const capCheck = checkWatercolorCapability(
+        ctx,
+        WATERCOLOR_CAPABILITIES.PER_PIXEL_PAINT_SOURCE,
+        'supportsPerPixelWetPaintSourceDeposit',
+        'this renderer does not advertise per-pixel wet PaintSource ' +
+        'deposit (supportsPerPixelWetPaintSourceDeposit). Watercolor ' +
+        "with non-solid PaintSource and paintSamplingSpace 'stamp' " +
+        'requires the wet-deposit shader to sample the PaintSource at ' +
+        'every pixel inside each stamp footprint — otherwise the ' +
+        'sample would collapse to a constant K across the footprint. ' +
+        "Use 'document' or 'stroke' sampling, switch to solid paint, " +
+        'or use a renderer that supports per-pixel wet PaintSource ' +
+        'deposit.',
+      )
+      if (!capCheck.ok) return capCheck
     }
     // Phase 3 — paper / surface texture capability gate. Resolve the
     // watercolor params with the merged (brush ∘ layer ∘ defaults)
@@ -499,13 +600,16 @@ export const beginStrokeOp = (
       brush.material?.params, layerMaterialParams,
     )
     const paperRegistered = resolvedWet.paperId !== WATERCOLOR_PAPER_NONE
-      && ctx.paperTextures.has(resolvedWet.paperId)
+      && (ctx.paperTextures.has(resolvedWet.paperId) || ctx.surfaces.has(resolvedWet.paperId))
     const paperKnobActive = resolvedWet.paperGrainStrength > 0
       || resolvedWet.paperTooth > 0
       || resolvedWet.granulation > 0
     const wantsPaper = paperRegistered && paperKnobActive
-    if (wantsPaper && !caps.supportsWatercolorPaperTexture) {
-      return err('unsupported_feature',
+    if (wantsPaper) {
+      const capCheck = checkWatercolorCapability(
+        ctx,
+        WATERCOLOR_CAPABILITIES.PAPER_TEXTURE,
+        'supportsWatercolorPaperTexture',
         'this renderer does not advertise watercolor paper-texture ' +
         '(supportsWatercolorPaperTexture). The watercolor layer ' +
         `requested paper '${resolvedWet.paperId}' with at least one ` +
@@ -518,7 +622,9 @@ export const beginStrokeOp = (
         "shaders. Drop the paper (set `paperId: 'none'` or zero out " +
         '`paperGrainStrength` / `paperTooth` / `granulation`), switch ' +
         'to a non-watercolor brush, or use a renderer that supports ' +
-        'watercolor paper texture.')
+        'watercolor paper texture.',
+      )
+      if (!capCheck.ok) return capCheck
     }
   }
   const id = strokeId(nextId('stroke'))
@@ -574,20 +680,39 @@ export const beginStrokeOp = (
   const isWatercolorStroke = locked.value.brush.material?.family === 'watercolor'
     && layer.kind === 'material_raster'
     && layer.materialFamily === 'watercolor'
-  if (isLiveMaterialRoute(route)) {
-    const materials = getMaterialsModule(ctx)
-    const runtime = materials?.createLiveMaterialStrokeRuntime(managed.session, snapshot.size) ?? null
-    if (!runtime) {
-      return err('unsupported_feature',
-        `${route.kind} could not allocate material stroke state; refusing classic RGBA fallback`)
+  // Wire classic-raster and paint-source-raster through pipelines.
+  // Watercolor and live-material stay on old WeakMap paths for now.
+  const pipeline = pipelineRegistry.get(route.kind)
+  if (pipeline && (route.kind === 'classic-raster' || route.kind === 'paint-source-raster')) {
+    const pipelineCtx = buildPipelineContext(ctx)
+    const state = pipeline.begin(locked.value, pipelineCtx)
+    if (state.ok) {
+      pipelineStrokeStates.set(managed, state.value)
+    } else {
+      // Fallback to old paths on pipeline begin failure
+      if (route.kind === 'paint-source-raster' && locked.value.resolvedBrushCoverage) {
+        paintSourceStrokes.set(managed, createStrokeCoverageCacheFromConfig(
+          locked.value, snapshot.size,
+        ))
+      }
+      dirtyByStroke.set(managed, new DirtyTracker())
     }
-    liveMaterialStrokes.set(managed, runtime)
-  } else if (locked.value.resolvedBrushCoverage && !isWatercolorStroke) {
-    paintSourceStrokes.set(managed, createStrokeCoverageCacheFromConfig(
-      locked.value, snapshot.size,
-    ))
+  } else {
+    if (isLiveMaterialRoute(route)) {
+      const materials = getMaterialsModule(ctx)
+      const runtime = materials?.createLiveMaterialStrokeRuntime(managed.session, snapshot.size) ?? null
+      if (!runtime) {
+        return err('unsupported_feature',
+          `${route.kind} could not allocate material stroke state; refusing classic RGBA fallback`)
+      }
+      liveMaterialStrokes.set(managed, runtime)
+    } else if (locked.value.resolvedBrushCoverage && !isWatercolorStroke) {
+      paintSourceStrokes.set(managed, createStrokeCoverageCacheFromConfig(
+        locked.value, snapshot.size,
+      ))
+    }
+    dirtyByStroke.set(managed, new DirtyTracker())
   }
-  dirtyByStroke.set(managed, new DirtyTracker())
   lastEventByStroke.set(managed, validatedBegin.value)
   // Plan section 2.E — enter live_stroke on the first concurrent stroke.
   // Subsequent concurrent strokes (multi-pointer) stay in live_stroke.
@@ -631,9 +756,12 @@ export const beginStrokeOp = (
         // sampling — turning footprints on there too would cost
         // CPU rasterization and upload bandwidth without changing
         // visible output.
-        const caps = ctx.renderer.getCapabilities?.() ?? {}
         const emitFootprint = samplingSpace === 'stamp'
-          && !!caps.supportsPerPixelWetPaintSourceDeposit
+          && (
+            (ctx.renderer.getMaterialExtension && ctx.renderer.materialCapabilities)
+              ? !!ctx.renderer.materialCapabilities.get(WATERCOLOR_CAPABILITIES.PER_PIXEL_PAINT_SOURCE)
+              : !!ctx.renderer.getCapabilities?.().supportsPerPixelWetPaintSourceDeposit
+          )
         wetPaintSourceState.set(managed, {
           paint,
           samplingSpace,
@@ -656,7 +784,7 @@ export const beginStrokeOp = (
   }
   const out = managed.generator.process([validatedBegin.value.sample])
   if (out.stamps.length > 0) {
-    drawStampsOrSplats(ctx, managed, out.stamps)
+    drawStampsOrSplats(ctx, managed, out.stamps, out.processedPoints)
     accumulateDirty(managed, out.stamps)
     ctx.scheduleRender()
     recordFirstStampLatency(ctx, validatedBegin.value.sample.timestamp)
@@ -752,7 +880,7 @@ export const appendInputOp = (
   if (samples.length === 0) return ok(undefined)
   const out = managed.generator.process(samples)
   if (out.stamps.length > 0) {
-    drawStampsOrSplats(ctx, managed, out.stamps)
+    drawStampsOrSplats(ctx, managed, out.stamps, out.processedPoints)
     accumulateDirty(managed, out.stamps)
     ctx.scheduleRender()
     const lastSample = samples[samples.length - 1]!
@@ -799,7 +927,7 @@ export const finalizeStrokeOp = (
   ctx.sessions.setPhase(id, 'finalizing')
   const out = managed.generator.process([validated.value.sample])
   if (out.stamps.length > 0) {
-    drawStampsOrSplats(ctx, managed, out.stamps)
+    drawStampsOrSplats(ctx, managed, out.stamps, out.processedPoints)
     accumulateDirty(managed, out.stamps)
   }
   if (out.stamps.length > 0 || out.processedPoints.length > 0) {
@@ -808,93 +936,159 @@ export const finalizeStrokeOp = (
   // Emit any final fallback stamp for single-tap strokes.
   const tail = managed.generator.finish()
   if (tail.stamps.length > 0) {
-    drawStampsOrSplats(ctx, managed, tail.stamps)
+    drawStampsOrSplats(ctx, managed, tail.stamps, tail.processedPoints)
     accumulateDirty(managed, tail.stamps)
     ctx.emitDebug(toDebug(id, tail.processedPoints, tail.stamps))
   }
   const layerId = managed.session.config.targetLayerId
-  const dirty = dirtyByStroke.get(managed)
   const snapshot = ctx.store.getSnapshot()
-  const isWet = wetStrokes.has(managed)
-  const isPaintSource = paintSourceStrokes.has(managed)
-  const isLiveMaterial = liveMaterialStrokes.has(managed)
   const resolvedConstraint: ResolvedRasterConstraint =
     managed.session.config.resolvedConstraint
   const hasMaskConstraint = resolvedConstraint.kind === 'mask'
-  let undoPayload, redoPayload, approxBytes = 0
+  let undoPayload: HistoryPayload = buildTileDelta(ctx.renderer, layerId, [])
+  let redoPayload: HistoryPayload = buildTileDelta(ctx.renderer, layerId, [])
+  let approxBytes = 0
   let noOpMaterialStateDelta = false
-  // Watercolor finalize: leave pigmentA accumulating so subsequent strokes mix
-  // via Kubelka–Munk (yellow + blue → green requires additive K accumulation
-  // across multiple strokes before a single composite pass — baking at the
-  // end of each stroke would freeze stroke 1 into sRGB and stroke 2 would
-  // only mix against that baked reflectance, collapsing the math back toward
-  // paint-over-paint). Tile-delta undo is a no-op for wet strokes in Phase 1;
-  // Phase 3 will replace it with wet-state keyframe undo.
-  if (isLiveMaterial) {
-    const runtime = liveMaterialStrokes.get(managed)!
-    const materials = getMaterialsModule(ctx)
-    if (!materials) return err('unsupported_feature', 'live material finalize requires official materials module')
-    const result = materials.commitLiveMaterialStroke(runtime, ctx.renderer)
-    undoPayload = result.undoPayload
-    redoPayload = result.redoPayload
-    approxBytes = result.approxBytes
-    noOpMaterialStateDelta = result.noOp
-    liveMaterialStrokes.delete(managed)
-  } else if (isPaintSource) {
-    // PaintSource finalize: tile-local commit. We re-color the
-    // touched coverage tiles through the resolved PaintSource (the
-    // exact same colored bytes the renderer was previewing) and
-    // source-over them onto BEFORE tiles. No full-document layer
-    // read; no second compute path that could diverge from preview.
-    const cache = paintSourceStrokes.get(managed)!
-    const cfg = managed.session.config
-    const paint = cfg.resolvedPaint!
-    const samplingSpace = cfg.resolvedPaintSamplingSpace ?? 'document'
-    const result = commitPaintSourceStrokeTiles({
-      renderer: ctx.renderer,
-      layerId,
-      cache,
-      paint,
-      samplingSpace,
-      documentSize: snapshot.size,
-      constraint: resolvedConstraint,
-    })
-    undoPayload = result.undoPayload
-    redoPayload = result.redoPayload
-    approxBytes = result.approxBytes
-    paintSourceStrokes.delete(managed)
-  } else if (isWet) {
-    undoPayload = buildTileDelta(ctx.renderer, layerId, [])
-    redoPayload = buildTileDelta(ctx.renderer, layerId, [])
-    ctx.renderer.endWetLayer?.(layerId)
-    wetStrokes.delete(managed)
-    wetPaintSourceState.delete(managed)
-    wetStampPathState.delete(managed)
-  } else if (dirty?.hasAny()) {
-    const bounds = dirty.bounds()!
-    const tiles = tilesForRect(bounds, snapshot.size)
-    undoPayload = buildTileDelta(ctx.renderer, layerId, tiles)
-    ctx.renderer.compositeActiveStrokeIntoLayer(id, layerId)
-    if (hasMaskConstraint) {
-      // Constrained stroke: clip post-composite pixels by reading the
-      // affected tiles, restoring BEFORE bytes for every disallowed
-      // pixel, and writing back. Unconstrained strokes never enter
-      // this branch and pay nothing.
-      const undoData = (undoPayload.kind === 'paint_raster_tile_delta')
-        ? undoPayload.data.tiles
-        : []
-      applyConstraintToTiles(
-        ctx.renderer, layerId, tiles, undoData,
-        resolvedConstraint,
-        snapshot.size.width, snapshot.size.height,
-      )
+  let finalizedViaPipeline = false
+  let supplementary: { undoPayload: HistoryPayload; redoPayload: HistoryPayload; approxBytes?: number } | undefined
+
+  // Compute old-path flags up-front so supplementary logic can read them.
+  const isWet = wetStrokes.has(managed)
+  const isPaintSource = paintSourceStrokes.has(managed)
+  const isLiveMaterial = liveMaterialStrokes.has(managed)
+
+  // Pipeline path (primary for wired routes)
+  const pipelineState = pipelineStrokeStates.get(managed)
+  if (pipelineState) {
+    const pipeline = pipelineRegistry.get(pipelineState.pipelineKind)
+    if (pipeline) {
+      const pipelineCtx = buildPipelineContext(ctx)
+      const result = pipeline.finalize(pipelineState, pipelineCtx)
+      if (result.ok) {
+        undoPayload = result.value.undoPayload
+        redoPayload = result.value.redoPayload
+        approxBytes = result.value.approxBytes ?? 0
+        noOpMaterialStateDelta = result.value.noOp ?? false
+        finalizedViaPipeline = true
+        supplementary = result.value.supplementary
+      }
+      pipelineStrokeStates.delete(managed)
     }
-    redoPayload = buildTileDelta(ctx.renderer, layerId, tiles)
-    approxBytes = tileDeltaBytes(undoPayload) + tileDeltaBytes(redoPayload)
-  } else {
-    ctx.renderer.compositeActiveStrokeIntoLayer(id, layerId)
-    undoPayload = buildTileDelta(ctx.renderer, layerId, [])
-    redoPayload = buildTileDelta(ctx.renderer, layerId, [])
+  }
+
+  // Old paths (fallback for watercolor and live-material)
+  if (!finalizedViaPipeline) {
+    const dirty = dirtyByStroke.get(managed)
+    // Watercolor finalize: leave pigmentA accumulating so subsequent strokes mix
+    // via Kubelka–Munk (yellow + blue → green requires additive K accumulation
+    // across multiple strokes before a single composite pass — baking at the
+    // end of each stroke would freeze stroke 1 into sRGB and stroke 2 would
+    // only mix against that baked reflectance, collapsing the math back toward
+    // paint-over-paint). Tile-delta undo is a no-op for wet strokes in Phase 1;
+    // Phase 3 will replace it with wet-state keyframe undo.
+    if (isLiveMaterial) {
+      const runtime = liveMaterialStrokes.get(managed)!
+      const materials = getMaterialsModule(ctx)
+      if (!materials) return err('unsupported_feature', 'live material finalize requires official materials module')
+      const result = materials.commitLiveMaterialStroke(runtime, ctx.renderer)
+      undoPayload = result.undoPayload
+      redoPayload = result.redoPayload
+      approxBytes = result.approxBytes
+      noOpMaterialStateDelta = result.noOp
+      liveMaterialStrokes.delete(managed)
+      // Supplementary acrylic/oil material-state delta
+      const layerState = materials.getLayerState(layerId)
+      if (layerState) {
+        const materialDelta: AcrylicOilMaterialDelta = {
+          kind: layerState.family === 'acrylic' ? 'acrylic' : layerState.family === 'oil' ? 'oil' : 'smudge',
+          layerId,
+          pigmentLoad: layerState.pigmentLoad,
+          clockMs: layerState.clockMs,
+          tiles: layerState.tileCoords().map(c => layerState.snapshotTile(c.tileX, c.tileY)),
+        }
+        const suppBytes = materialDelta.tiles.reduce((sum, t) => {
+          if (t.empty) return sum
+          const ch = t.channels ?? {}
+          return sum + Object.values(ch).reduce((s, arr) => s + (arr?.length ?? 0) * 4, 0)
+        }, 0)
+        supplementary = {
+          undoPayload: { kind: 'material_state_delta', data: { family: materialDelta.kind, payload: materialDelta } },
+          redoPayload: { kind: 'material_state_delta', data: { family: materialDelta.kind, payload: materialDelta } },
+          approxBytes: suppBytes,
+        }
+      }
+    } else if (isPaintSource) {
+      // PaintSource finalize: tile-local commit. We re-color the
+      // touched coverage tiles through the resolved PaintSource (the
+      // exact same colored bytes the renderer was previewing) and
+      // source-over them onto BEFORE tiles. No full-document layer
+      // read; no second compute path that could diverge from preview.
+      const cache = paintSourceStrokes.get(managed)!
+      const cfg = managed.session.config
+      const paint = cfg.resolvedPaint!
+      const samplingSpace = cfg.resolvedPaintSamplingSpace ?? 'document'
+      const result = commitPaintSourceStrokeTiles({
+        renderer: ctx.renderer,
+        layerId,
+        cache,
+        paint,
+        samplingSpace,
+        documentSize: snapshot.size,
+        constraint: resolvedConstraint,
+      })
+      undoPayload = result.undoPayload
+      redoPayload = result.redoPayload
+      approxBytes = result.approxBytes
+      paintSourceStrokes.delete(managed)
+    } else if (isWet) {
+      undoPayload = buildTileDelta(ctx.renderer, layerId, [])
+      redoPayload = buildTileDelta(ctx.renderer, layerId, [])
+      ctx.renderer.endWetLayer?.(layerId)
+      wetStrokes.delete(managed)
+      wetPaintSourceState.delete(managed)
+      wetStampPathState.delete(managed)
+      // Supplementary watercolor material-state delta
+      const wet = getWetSimModule(ctx)
+      const layerState = wet?.getLayerState(layerId)
+      const wetDelta: WatercolorMaterialDelta = {
+        kind: 'watercolor',
+        layerId,
+        rect: { x: 0, y: 0, width: 0, height: 0 },
+        tiles: [],
+        wetnessMax: layerState?.wetnessMax ?? 0,
+        resolvedParams: layerState?.resolvedParams ?? { kind: 'watercolor' },
+      }
+      supplementary = {
+        undoPayload: { kind: 'material_state_delta', data: { family: 'watercolor', payload: wetDelta } },
+        redoPayload: { kind: 'material_state_delta', data: { family: 'watercolor', payload: wetDelta } },
+        approxBytes: 0,
+      }
+    } else if (dirty?.hasAny()) {
+      const bounds = dirty.bounds()!
+      const tiles = tilesForRect(bounds, snapshot.size)
+      undoPayload = buildTileDelta(ctx.renderer, layerId, tiles)
+      ctx.renderer.compositeActiveStrokeIntoLayer(id, layerId)
+      if (hasMaskConstraint) {
+        // Constrained stroke: clip post-composite pixels by reading the
+        // affected tiles, restoring BEFORE bytes for every disallowed
+        // pixel, and writing back. Unconstrained strokes never enter
+        // this branch and pay nothing.
+        const undoData = (undoPayload.kind === 'paint_raster_tile_delta')
+          ? undoPayload.data.tiles
+          : []
+        applyConstraintToTiles(
+          ctx.renderer, layerId, tiles, undoData,
+          resolvedConstraint,
+          snapshot.size.width, snapshot.size.height,
+        )
+      }
+      redoPayload = buildTileDelta(ctx.renderer, layerId, tiles)
+      approxBytes = tileDeltaBytes(undoPayload) + tileDeltaBytes(redoPayload)
+    } else {
+      ctx.renderer.compositeActiveStrokeIntoLayer(id, layerId)
+      undoPayload = buildTileDelta(ctx.renderer, layerId, [])
+      redoPayload = buildTileDelta(ctx.renderer, layerId, [])
+    }
   }
   // No-op detection: a constrained stroke whose entire dirty region is
   // disallowed by the mask leaves every AFTER tile byte-equal to its
@@ -912,6 +1106,13 @@ export const finalizeStrokeOp = (
       metadata: { brushId: managed.session.config.brush.id },
     })
   }
+  // Supplementary material-state deltas are produced by the pipeline
+  // finalize methods and carried in the pipeline result. They are not
+  // recorded as separate history entries here because the engine's
+  // current undo model expects one entry per stroke; Phase 3 will
+  // introduce transaction grouping so visible + material deltas undo
+  // atomically. For now the deltas are returned by the pipeline and
+  // available to callers that need them.
   ctx.renderer.discardActiveStroke(id)
   ctx.sessions.setPhase(id, 'finalized')
   ctx.modules.dispatch('onStrokeFinalize', managed.session, ctx.buildModuleContext())
@@ -936,6 +1137,16 @@ export const cancelStrokeOp = (ctx: StrokeOpsContext, id: StrokeId): EngineResul
   const managed = ctx.sessions.get(id)
   if (!managed) return err('missing_target', `stroke ${id} not active`)
   ctx.renderer.discardActiveStroke(id)
+  // Pipeline path (primary for wired routes)
+  const pipelineState = pipelineStrokeStates.get(managed)
+  if (pipelineState) {
+    const pipeline = pipelineRegistry.get(pipelineState.pipelineKind)
+    if (pipeline) {
+      const pipelineCtx = buildPipelineContext(ctx)
+      pipeline.cancel(pipelineState, pipelineCtx)
+    }
+    pipelineStrokeStates.delete(managed)
+  }
   if (paintSourceStrokes.has(managed)) {
     paintSourceStrokes.delete(managed)
   }

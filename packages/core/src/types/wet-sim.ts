@@ -155,12 +155,7 @@ export const WATERCOLOR_PAPER_NONE = 'none' as const
  * params, and brush params. No optional fields — this is what the renderer
  * receives.
  */
-export type ResolvedWatercolorParams = Required<WatercolorParams> & {
-  readonly absorbency: number
-  readonly paperId: string
-  readonly paperScale: number
-  readonly initialWetness: number
-}
+export type { ResolvedWatercolorParams } from './material-params.js'
 
 /**
  * A single wet deposit — the watercolor analogue of a `StampCommand`. Issued

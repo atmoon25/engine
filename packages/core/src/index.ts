@@ -41,6 +41,20 @@ export type {
   StrokeCoverageTile, StrokeStampMetadata,
 } from './engine/operations/stroke-coverage.js'
 export {
+  evalContactAlpha,
+  evalTextureAlphaAndUv,
+  evalPaintSourceUv,
+  evalHardnessFalloff,
+  hardnessFalloff,
+  createContactAccumulator,
+} from './stroke/index.js'
+export type {
+  CoverageSample,
+  ContactAccumulator,
+  ContactTile,
+  ContactStampMeta,
+} from './stroke/index.js'
+export {
   colorCoverageWithPaintSource, commitPaintSourceStrokeTiles,
 } from './engine/operations/paint-source-stroke.js'
 export type {
@@ -63,6 +77,12 @@ export type {
   HistoryEntry, HistoryPayload, HistoryPayloadKind,
   PaintRasterTileDelta, StructuralDelta, HistoryBudget,
 } from './types/history.js'
+export type {
+  MaterialStateDelta, WatercolorMaterialDelta, AcrylicOilMaterialDelta,
+} from './types/material-state-delta.js'
+export {
+  applyMaterialStateDelta, buildMaterialStateDeltaPayload, materialStateDeltaBytes,
+} from './modules/material-state-dispatch.js'
 export type {
   ViewportState, ViewportTransform, ViewportConstraints, CameraIntent, BoundsMode,
 } from './types/viewport.js'
@@ -204,10 +224,28 @@ export type {
   DrawingRenderer, StampCommand, RendererCapabilities, RendererMemoryStats, BrushTextureSource,
 } from './types/renderer.js'
 export type {
+  MaterialCapabilityKey,
+} from './types/material-capabilities.js'
+export {
+  WATERCOLOR_CAPABILITIES, ACRYLIC_CAPABILITIES,
+} from './types/material-capabilities.js'
+export type {
+  MaterialRendererExtension,
+} from './types/material-extension.js'
+export type {
   PigmentPresetId, WatercolorParams, WatercolorLayerParams, ResolvedWatercolorParams,
   WetSplatCommand, WetKeyframe, WetDebugViewChannel,
 } from './types/wet-sim.js'
 export { WATERCOLOR_PAPER_NONE } from './types/wet-sim.js'
+export type {
+  SurfaceId, SurfaceSource, SurfaceChannel, SurfaceChannelEncoding,
+  SurfaceProceduralGenerator, SurfaceLayerParams,
+} from './types/surface.js'
+export { SURFACE_ID_NONE } from './types/surface.js'
+export {
+  SurfaceRegistry, detectSurfaceEncoding,
+} from './surfaces/surface-registry.js'
+export type { SurfaceRegistration } from './surfaces/surface-registry.js'
 export {
   srgbToLinear, linearToSrgb, srgbToLinearTriplet, linearToSrgbTriplet,
   reflectanceInfinite, reflectanceOverSubstrate, ksFromReflectance, mixKS,
@@ -238,6 +276,21 @@ export {
 export {
   decideMaterialStrokeRoute, isLiveMaterialRoute,
 } from './engine/operations/live-material-router.js'
+
+export type {
+  MaterialPipeline,
+  MaterialStrokeRouteKind,
+  PipelineStrokeState,
+  PipelineContext,
+} from './engine/pipelines/pipeline-types.js'
+
+export {
+  PipelineRegistry,
+  createClassicRasterPipeline,
+  createPaintSourceRasterPipeline,
+  createWatercolorWetPipeline,
+  createLiveMaterialPipeline,
+} from './engine/pipelines/index.js'
 export {
   MATERIAL_TILE_SIZE, MaterialLayerState,
   createMaterialTile, materialTileSnapshot, materialTileFromSnapshot,
