@@ -18,10 +18,12 @@ import { ActiveStrokeSurface } from './surfaces/active-stroke-surface.js'
 import { ScratchPool } from './surfaces/scratch-pool.js'
 import { BrushTextureStore } from './surfaces/brush-textures.js'
 import { PaperTextureStore } from './surfaces/paper-textures.js'
+import { SurfaceTextureStore } from './surfaces/surface-textures.js'
 import { WetSimStore } from './surfaces/wet-sim-textures.js'
 import { createStampProgram, type StampProgram } from './programs/stamp-program.js'
 import { createCompositeProgram, type CompositeProgram } from './programs/composite-program.js'
 import { createPresentProgram, type PresentProgram } from './programs/present-program.js'
+import { createSubstrateProgram, type SubstrateProgram } from './programs/substrate-program.js'
 import { createWetDepositProgram, type WetDepositProgram } from './programs/wet-deposit-program.js'
 import { createKmCompositeProgram, type KmCompositeProgram } from './programs/km-composite-program.js'
 import { createWetSeedProgram, type WetSeedProgram } from './programs/wet-seed-program.js'
@@ -177,6 +179,14 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
   // granulation. Separate from `brushTextures` because paper texture
   // is a property of the surface / document, not of the brush.
   let paperTextures: PaperTextureStore | null = null
+  // Phase 3 — host-registered surface / substrate textures. Keyed by
+  // the `surfaceId` material layers reference via `materialParams.surfaceId`.
+  // Sampled in document coordinates by the wet-sim shaders. Separate from
+  // `paperTextures` because surface textures carry full four-channel physical
+  // properties while paper textures are legacy height-maps.
+  let surfaceTextures: SurfaceTextureStore | null = null
+  let substrate: SubstrateProgram | null = null
+  let currentSubstrateId: string | null = null
   let stamp: StampProgram | null = null
   let composite: CompositeProgram | null = null
   let present: PresentProgram | null = null
@@ -290,10 +300,12 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
     scratch = new ScratchPool(gl)
     brushTextures = new BrushTextureStore(gl)
     paperTextures = new PaperTextureStore(gl)
+    surfaceTextures = new SurfaceTextureStore(gl)
     wetSim = new WetSimStore(gl)
     stamp = createStampProgram(gl)
     composite = createCompositeProgram(gl)
     present = createPresentProgram(gl)
+    substrate = createSubstrateProgram(gl)
     wetDeposit = createWetDepositProgram(gl)
     kmComposite = createKmCompositeProgram(gl)
     wetSeed = createWetSeedProgram(gl)
@@ -322,10 +334,12 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
       scratch = new ScratchPool(gl)
       brushTextures = new BrushTextureStore(gl)
       paperTextures = new PaperTextureStore(gl)
+      surfaceTextures = new SurfaceTextureStore(gl)
       wetSim = new WetSimStore(gl)
       stamp = createStampProgram(gl)
       composite = createCompositeProgram(gl)
       present = createPresentProgram(gl)
+      substrate = createSubstrateProgram(gl)
       wetDeposit = createWetDepositProgram(gl)
       kmComposite = createKmCompositeProgram(gl)
       wetSeed = createWetSeedProgram(gl)
@@ -346,12 +360,13 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
         // the lost context silently ignores them and could surface errors on
         // some drivers.
         stamp = null; composite = null; present = null
+        substrate = null
         wetDeposit = null; kmComposite = null
         wetSeed = null; wetDiffuse = null; wetEvaporate = null
         wetCapillary = null; wetAdvect = null; wetDebugView = null
         wetEdgeDeposit = null
         layers = null; active = null; scratch = null; brushTextures = null
-        paperTextures = null
+        paperTextures = null; surfaceTextures = null
         wetSim = null
         // Active-stroke asset snapshots reference textures that just
         // got invalidated; null them out so the next deposit batch
@@ -371,6 +386,7 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
       stamp?.dispose(); stamp = null
       composite?.dispose(); composite = null
       present?.dispose(); present = null
+      substrate?.dispose(); substrate = null
       wetDeposit?.dispose(); wetDeposit = null
       kmComposite?.dispose(); kmComposite = null
       wetSeed?.dispose(); wetSeed = null
@@ -387,6 +403,7 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
       scratch?.dispose(); scratch = null
       brushTextures?.disposeAll(); brushTextures = null
       paperTextures?.disposeAll(); paperTextures = null
+      surfaceTextures?.disposeAll(); surfaceTextures = null
       wetSim?.disposeAll(); wetSim = null
       loss?.dispose(); loss = null
       state?.reset(); state = null
@@ -425,6 +442,7 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
       const scratchStats = scratch?.stats() ?? { slotCount: 0, totalBytes: 0 }
       const brushStats = brushTextures?.stats() ?? { count: 0, totalBytes: 0 }
       const paperStats = paperTextures?.stats() ?? { count: 0, totalBytes: 0 }
+      const surfaceStats = surfaceTextures?.stats() ?? { count: 0, totalBytes: 0 }
       const wetStats = wetSim?.stats() ?? { count: 0, totalBytes: 0 }
       return {
         layerTextureBytes: layerStats.totalBytes,
@@ -436,6 +454,8 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
         brushTextureCount: brushStats.count,
         paperTextureBytes: paperStats.totalBytes,
         paperTextureCount: paperStats.count,
+        surfaceTextureBytes: surfaceStats.totalBytes,
+        surfaceTextureCount: surfaceStats.count,
         wetSimBytes: wetStats.totalBytes,
         wetSimLayerCount: wetStats.count,
       }
@@ -501,30 +521,18 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
     },
 
     registerSurfaceTexture(surfaceId: string, source: SurfaceSource) {
-      if (!paperTextures) throw new Error('WebGL renderer not initialized')
-      if (source.kind === 'procedural') {
-        // Generate pixels deterministically so the GPU texture matches
-        // the engine-side SurfaceRegistry cache.
-        const seed = (() => {
-          let hash = 0
-          for (let i = 0; i < surfaceId.length; i++) {
-            const char = surfaceId.charCodeAt(i)
-            hash = ((hash << 5) - hash + char) | 0
-          }
-          return hash >>> 0
-        })()
-        const pixels = source.generator(source.width, source.height, seed)
-        const rgba = new Uint8Array(pixels.length)
-        for (let i = 0; i < pixels.length; i++) {
-          rgba[i] = Math.max(0, Math.min(255, Math.round(pixels[i]! * 255)))
-        }
-        paperTextures.register(surfaceId, { kind: 'rgba', width: source.width, height: source.height, pixels: rgba })
-      } else {
-        paperTextures.register(surfaceId, source as BrushTextureSource)
-      }
+      if (!surfaceTextures) throw new Error('WebGL renderer not initialized')
+      surfaceTextures.register(surfaceId, source)
     },
     releaseSurfaceTexture(surfaceId: string) {
-      paperTextures?.release(surfaceId)
+      surfaceTextures?.release(surfaceId)
+    },
+
+    setDocumentSubstrate(surfaceId: string | null) {
+      currentSubstrateId = surfaceId
+    },
+    getDocumentSubstrate(): string | null {
+      return currentSubstrateId
     },
 
     beginActiveStroke(_strokeId: StrokeId, config: LockedStrokeConfig) {
@@ -1325,6 +1333,30 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
       if (bg === 'transparent') glRef.clearColor(0, 0, 0, 0)
       else glRef.clearColor(bg.r, bg.g, bg.b, bg.a)
       glRef.clear(glRef.COLOR_BUFFER_BIT)
+      // Phase 3 — substrate backdrop. If the document has a registered
+      // surface texture, draw it as a full-viewport quad before any
+      // layers so it forms a physical backdrop beneath the composited
+      // content. The substrate shader samples the surface texture in
+      // document coordinates using the same doc-to-viewport transform
+      // that present uses for the final blit.
+      const substrateRef = substrate
+      const surfaceTexturesRef = surfaceTextures
+      if (substrateRef && currentSubstrateId && surfaceTexturesRef) {
+        const surfaceTex = surfaceTexturesRef.get(currentSubstrateId)
+        if (surfaceTex) {
+          glRef.enable(glRef.BLEND)
+          glRef.blendFunc(glRef.ONE, glRef.ZERO)
+          substrateRef.draw(
+            surfaceTex,
+            [1, 1, 1],
+            1,
+            snapshotRef.size,
+            presentationViewportSize,
+            viewport.matrix,
+          )
+          glRef.disable(glRef.BLEND)
+        }
+      }
       // Walk top-level layerOrder with the same recursive semantics as a
       // group's subtree. A hidden target at top level still emits its preview
       // so the user keeps live feedback.
