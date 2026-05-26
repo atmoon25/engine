@@ -1347,8 +1347,8 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
           glRef.blendFunc(glRef.ONE, glRef.ZERO)
           substrateRef.draw(
             surfaceTex,
-            [1, 1, 1],
-            1,
+            currentSubstrateBaseColor ?? [1, 1, 1] as [number, number, number],
+            currentSubstrateHeightStrength ?? 1,
             snapshotRef.size,
             presentationViewportSize,
             viewport.matrix,

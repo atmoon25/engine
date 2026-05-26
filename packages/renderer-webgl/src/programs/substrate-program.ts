@@ -1,9 +1,8 @@
 import type { AffineMatrix } from '@drawtopia/engine-core'
 import { GLProgram } from '../gl/program.js'
-import SUBSTRATE_VERT from '../shaders/substrate.vert.glsl'
+import { SUBSTRATE_VERT, SUBSTRATE_FRAG } from '../shaders/sources.js'
 import { createStaticBuffer } from '../gl/buffer.js'
 import type { Texture2D } from '../gl/texture.js'
-import SUBSTRATE_FRAG from '../shaders/substrate.frag.glsl'
 
 const QUAD = new Float32Array([
   -1, -1,  1, -1,  -1, 1,
@@ -23,7 +22,7 @@ export type SubstrateProgram = {
 }
 
 export const createSubstrateProgram = (gl: WebGL2RenderingContext): SubstrateProgram => {
-  const program = new GLProgram(gl, PRESENT_VERT, SUBSTRATE_FRAG)
+  const program = new GLProgram(gl, SUBSTRATE_VERT, SUBSTRATE_FRAG)
   const vao = gl.createVertexArray()
   if (!vao) throw new Error('createVertexArray failed')
   gl.bindVertexArray(vao)

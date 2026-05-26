@@ -201,6 +201,70 @@ describe('engine — getSurfaceInfo for non-substrate surfaces', () => {
   })
 })
 
+describe('engine — setDocumentSubstrate passes visual params to renderer', () => {
+  it('setDocumentSubstrate calls renderer.setDocumentSubstrate with surfaceId', () => {
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({ renderer })
+
+    engine.setDocumentSubstrate('substrate-sketchbook')
+    const calls = renderer.calls.filter(c => c.startsWith('setDocumentSubstrate:'))
+    expect(calls.length).toBe(1)
+    expect(calls[0]).toBe('setDocumentSubstrate:substrate-sketchbook')
+  })
+
+  it('setDocumentSubstrate(null) calls renderer with null', () => {
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({ renderer })
+
+    engine.setDocumentSubstrate(null)
+    const calls = renderer.calls.filter(c => c.startsWith('setDocumentSubstrate:'))
+    expect(calls.length).toBe(1)
+    // The mock logs 'setDocumentSubstrate:null' because string interpolation
+    // converts null to 'null' as a string
+    expect(calls[0]).toBe('setDocumentSubstrate:null')
+  })
+
+  it('different presets produce different baseColor values in renderer', () => {
+    // Sketchbook has baseColor [0.96, 0.94, 0.90], Cold Press has [0.95, 0.93, 0.88]
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({ renderer })
+
+    engine.setDocumentSubstrate('substrate-sketchbook')
+    expect(renderer.getSubstrateBaseColor()).toEqual([0.96, 0.94, 0.90])
+    expect(renderer.getSubstrateHeightStrength()).toBeCloseTo(0.25)
+
+    engine.setDocumentSubstrate('substrate-coldpress-watercolor')
+    expect(renderer.getSubstrateBaseColor()).toEqual([0.95, 0.93, 0.88])
+    expect(renderer.getSubstrateHeightStrength()).toBeCloseTo(0.40)
+
+    engine.setDocumentSubstrate('substrate-illustration-board')
+    expect(renderer.getSubstrateBaseColor()).toEqual([0.98, 0.97, 0.96])
+    expect(renderer.getSubstrateHeightStrength()).toBeCloseTo(0.10)
+  })
+
+  it('setDocumentSubstrate(null) clears visual params in renderer', () => {
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({ renderer })
+
+    engine.setDocumentSubstrate('substrate-sketchbook')
+    expect(renderer.getSubstrateBaseColor()).toBeDefined()
+
+    engine.setDocumentSubstrate(null)
+    expect(renderer.getSubstrateBaseColor()).toBeUndefined()
+    expect(renderer.getSubstrateHeightStrength()).toBeUndefined()
+  })
+
+  it('unregistered surfaceId does NOT call renderer.setDocumentSubstrate', () => {
+    const renderer = new MockRenderer()
+    const engine = createDrawingEngine({ renderer })
+
+    const result = engine.setDocumentSubstrate('does-not-exist')
+    expect(result.ok).toBe(false)
+    const calls = renderer.calls.filter(c => c.startsWith('setDocumentSubstrate:'))
+    expect(calls.length).toBe(0)
+  })
+})
+
 // Verify the existing watercolor-paper-texture tests are importable
 // (they should pass unchanged — we don't re-create them here).
 describe('watercolor-paper-texture tests remain importable', () => {
