@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Substrate QA — PR 108</title>
+    <style>
+      body {
+        margin: 0;
+        background: #111;
+        color: #ccc;
+        font-family: system-ui, -apple-system, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 20px;
+      }
+      h1 { font-size: 18px; margin: 0 0 8px; }
+      p { font-size: 13px; margin: 0 0 16px; color: #888; }
+      canvas { border: 1px solid #333; border-radius: 4px; }
+      #qa-status { font-size: 12px; color: #666; margin-top: 8px; }
+    </style>
+  </head>
+  <body>
+    <h1>Substrate QA — PR 108</h1>
+    <p>All 7 substrate presets + None rendered side-by-side on blank documents.</p>
+    <canvas id="qa-canvas"></canvas>
+    <div id="qa-status">Loading...</div>
+    <script type="module" src="./src/substrate-qa/substrate-qa.ts"></script>
+  </body>
+</html>

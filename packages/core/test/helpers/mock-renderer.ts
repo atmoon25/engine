@@ -178,6 +178,39 @@ export class MockRenderer implements DrawingRenderer {
     return this.paperRegistrations
   }
   getPaperTextureCount(): number { return this.paperTextureCount }
+
+  /** Surface texture tracking — mirrors paper textures but for the unified surface API. */
+  private readonly surfaceRegistrations: Map<string, BrushTextureSource> = new Map()
+  registerSurfaceTexture(surfaceId: string, source: BrushTextureSource): void {
+    this.calls.push(`registerSurfaceTexture:${surfaceId}`)
+    this.surfaceRegistrations.set(surfaceId,
+      source.kind === 'rgba'
+        ? { kind: 'rgba', width: source.width, height: source.height, pixels: new Uint8Array(source.pixels) }
+        : source,
+    )
+  }
+  releaseSurfaceTexture(surfaceId: string): void {
+    this.calls.push(`releaseSurfaceTexture:${surfaceId}`)
+    this.surfaceRegistrations.delete(surfaceId)
+  }
+  getSurfaceRegistrations(): ReadonlyMap<string, BrushTextureSource> {
+    return this.surfaceRegistrations
+  }
+  getSurfaceTextureCount(): number { return this.surfaceRegistrations.size }
+
+  /** Surface substrate ID tracking. */
+  private _currentSubstrateId: string | null = null
+  private _substrateBaseColor: readonly [number, number, number] | undefined
+  private _substrateHeightStrength: number | undefined
+  setDocumentSubstrate(surfaceId: string | null, baseColor?: readonly [number, number, number], heightStrength?: number): void {
+    this.calls.push(`setDocumentSubstrate:${surfaceId}`)
+    this._currentSubstrateId = surfaceId
+    this._substrateBaseColor = baseColor
+    this._substrateHeightStrength = heightStrength
+  }
+  getCurrentSubstrateId(): string | null { return this._currentSubstrateId }
+  getSubstrateBaseColor(): readonly [number, number, number] | undefined { return this._substrateBaseColor }
+  getSubstrateHeightStrength(): number | undefined { return this._substrateHeightStrength }
   getMemoryStats(): RendererMemoryStats {
     const layerBytes = this.layerCount * this.docSize.width * this.docSize.height * 4
     return {

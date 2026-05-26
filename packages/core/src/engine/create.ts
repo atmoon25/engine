@@ -43,6 +43,7 @@ import type { OfficialEngineModule, ModuleContext } from '../types/module.js'
 import { getOperationDescriptor } from '../types/operation-catalog.js'
 import { createMaterialsModule } from '../modules/materials-module.js'
 import { SurfaceRegistry } from '../surfaces/surface-registry.js'
+import { SubstratePresetManager } from '../surfaces/substrate-preset-manager.js'
 
 
 const resolvePerformance = (
@@ -283,6 +284,9 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
    */
   const paperTextures = new Set<string>()
   const surfaces = new SurfaceRegistry()
+  const substrateManager = new SubstratePresetManager(surfaces)
+  /** Current document substrate surfaceId, or null for no substrate rendering. */
+  let currentSubstrateId: string | null = null
 
   const docCtx = {
     get store() { return store },
@@ -467,6 +471,33 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     },
     getSurfaceInfo: surfaceId => surfaces.get(surfaceId),
 
+    // Substrate API ----------------------------------------------------------
+    setDocumentSubstrate: surfaceId => {
+      if (surfaceId !== null && (typeof surfaceId !== 'string' || surfaceId.length === 0)) {
+        return err('invalid_argument', 'surfaceId must be a non-empty string or null')
+      }
+      if (surfaceId !== null && !surfaces.has(surfaceId)) {
+        return err('missing_target', `surface '${surfaceId}' is not registered`)
+      }
+      currentSubstrateId = surfaceId
+      // Wire to renderer: lazy upload with visual params.
+      if (renderer.setDocumentSubstrate) {
+        let baseColor: readonly [number, number, number] | undefined
+        let heightStrength: number | undefined
+        if (surfaceId !== null) {
+          const preset = substrateManager.getPresetDefinition(surfaceId)
+          if (preset) {
+            baseColor = preset.visual.baseColor
+            heightStrength = preset.visual.heightStrength
+          }
+        }
+        renderer.setDocumentSubstrate(surfaceId, baseColor, heightStrength)
+      }
+      scheduler.request()
+      return ok(undefined)
+    },
+    getDocumentSubstrate: () => currentSubstrateId,
+
     fillAtPoint: input => fillAtPointOp({
       get store() { return store },
       renderer, history, sessions, stateMachine, maskAssets, regionMaps,
@@ -650,6 +681,8 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
 
   // Plan section 2.A.3 — register pre-supplied official modules at boot so
   // their hooks fire from the very first document open onward.
+  // Also register default substrate presets so they're available immediately.
+  substrateManager.registerDefaultPresets()
   if (options.modules) {
     for (const m of options.modules) {
       const r = modules.register(m)
