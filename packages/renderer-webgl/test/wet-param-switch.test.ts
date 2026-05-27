@@ -19,4 +19,10 @@ describe('wet parameter switch guard', () => {
     const next = { ...previous, flow: 0.9, pigmentLoad: 0.9 }
     expect(wetParamsNeedFreshSurface(previous, next)).toBe(false)
   })
+
+  it('does not contain surfaceId until Phase 7 explicitly bridges it', () => {
+    expect(WET_PARAM_SWITCH_KEYS).not.toContain('surfaceId')
+    expect(WET_PARAM_SWITCH_KEYS).toContain('paperId')
+    expect(WET_PARAM_SWITCH_KEYS).toContain('paperScale')
+  })
 })
