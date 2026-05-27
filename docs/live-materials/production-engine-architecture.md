@@ -532,3 +532,13 @@ These require human review before implementation:
 - Whether material layer surface texture should generalize from paper textures
   or use a separate registry.
 - When, if ever, watercolor history should be upgraded before oil/acrylic ships.
+
+## Current material-engine branch delta
+
+Phase 0 established baseline guardrails and boundary docs. Phase 1 added:
+- Architecture map (architecture-map.md) with ownership table
+- Extraction plan (extraction-plan.md) with shared vs material-specific classification
+- Route decision tests (live-material-router.test.ts) covering all material families and mismatches
+- Route diagnostics (material-route-diagnostics.ts) for explainable route selection
+
+The live material pipeline, material tile state, and CPU preview path exist but are foundation-stage. Final acrylic/oil behavior depends on Phases 8/9. Watercolor remains protected behind paperId/PaperTextureStore until Phase 7.
