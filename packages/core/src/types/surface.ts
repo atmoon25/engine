@@ -14,8 +14,10 @@
  *
  * 3. SHARED SURFACE PRIMITIVES (plumbing, PR 107): SurfaceRegistry,
  *    SurfaceSource, SurfaceChannelEncoding, SurfaceLayerParams. Metadata
- *    only — no runtime visual effects. surfaceId is inert in Phase 2;
- *    WET_PARAM_SWITCH_KEYS does NOT contain it.
+ *    only — no runtime visual effects in Phase 2. SurfaceLayerParams is a
+ *    planned shared layer-scope shape for future phases; no material family
+ *    is required to store it today, and it remains inert until explicit
+ *    phases wire it. surfaceId is not in WET_PARAM_SWITCH_KEYS.
  *
  * Channel encoding (existing):
  *   R = height field (micro-peak/valley)

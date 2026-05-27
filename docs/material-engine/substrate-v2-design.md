@@ -69,7 +69,40 @@ Three approaches evaluated:
 
 ### Selected: Option C — Hybrid Asset + Procedural Physical Channels
 
-**Justification**: Hybrid gives the best path for both visual quality and physical channel precision without requiring an asset pipeline in Phase 4. Procedural interaction channels can be built now (Phase 4 prototype). Visual assets can be added or replaced later without changing brush behavior. The procedural fallback ensures determinism and no licensing risk. Anti-tiling strategies apply to both paths.
+**Justification**: Hybrid gives the best path for both visual quality and physical channel precision. Procedural interaction channels are built now; the visual substrate has a serious beauty strategy from Phase 4, not deferred.
+
+**Critical — Phase 4 visual beauty requirement**: Phase 4 must produce beautiful blank paper. The visual substrate strategy may use:
+- Asset-backed rendering (scanned/created reference textures, document-scale)
+- Asset-like document-scale procedural generation (multi-octave with jitter, not small repeated tiles)
+- Hybrid: procedural base + asset-driven variation
+
+**Explicitly rejected as a Phase 4 acceptance path**:
+- Small repeated procedural beauty textures tiled across the document (the PR 108/109 approach)
+- "Procedural-only repeated visual tiles" passed off as production substrate
+- Any approach that relies on hiding tile seams or repetition artifacts behind paint strokes
+
+Visual quality is gated on blank-page pass with no paint strokes present. The procedural interaction channels (height, absorbency, tooth, weave) may be purely procedural; the *visual* substrate must look like real paper, not noise.
+
+### Asset Provenance and Licensing
+
+All visual substrate assets must have documented provenance. Acceptable sources:
+
+| Source | Requirements |
+|--------|-------------|
+| **Self-created/generated assets** | Record generation tool, parameters, seed. Artifacts must be reproducible. |
+| **CC0 / public-domain assets** | Record source URL, license deed URL, and asset hash. Append to a project LICENSE-ASSETS.md if redistributed. |
+| **User-owned scans or photos** | Not redistributed in the repo. Referenced by path or inline data URI for the user's own instance only. |
+| **Document-scale generated assets from project tools** | Preferred path. Fully deterministic, no external files, no licensing questions. Source code is the license. |
+
+Unacceptable sources:
+
+| Source | Reason |
+|--------|--------|
+| Random web textures without a recorded license | Cannot prove redistribution rights. |
+| Opaque / unredistributable vendor assets | Blocks open-source distribution and CI reproducibility. |
+| Assets where the license permits personal use only | Prevents the project from being built by other contributors. |
+
+Rule: if a visual asset is checked into the repo, it must have a CC0, public-domain, or project-originated license recorded in LICENSE-ASSETS.md. Procedural generators do not need this — their source code is their license.
 
 ## 5. Anti-Grid Design Rules
 
@@ -240,15 +273,26 @@ Subjective criteria documented for reviewers:
 - Phase 6 (crayon) will be the **first consumer** of the interaction API — proving substrate matters without wet simulation.
 - Phase 7 will **bridge watercolor** with parity tests only after crayon proves the system.
 
-## 11. Review Checklist
+## 11. Phase-Gated Review Checklists
 
-Before Phase 3 (QA harness) begins, this checklist must pass:
+### Before Phase 3 (QA Harness) Begins
 
-- [ ] Blank paper looks beautiful without any paint strokes
 - [ ] Interaction channels can be debug-rendered independently from beauty
 - [ ] A brush can disable substrate response without hiding visual substrate rendering
+- [ ] All 7 anti-grid rules are verifiable via QA metrics
+- [ ] Seam-energy metric design is actionable (pass/fail thresholds defined)
+- [ ] Autocorrelation grid detection metric design is actionable
+- [ ] Channel histogram validation metric design is actionable
+- [ ] Substrate sampling is document-space stable (same coordinate = same sample)
+
+### Before Phase 4 (Substrate Prototype) Is Approved
+
+- [ ] Blank paper looks beautiful without any paint strokes across a 2000px viewport
+- [ ] No visible tile seams or grid/repetition artifacts
+- [ ] Smooth paper looks smooth but not flat white; subtle texture present
+- [ ] Cold press has believable irregular formation and fiber character
+- [ ] Canvas has believable woven character, not a checkerboard grid
+- [ ] Channel ranges match target profiles for all 3 surfaces
 - [ ] Watercolor still works with its legacy `paperId` path (unchanged, zero regressions)
 - [ ] Crayon (Phase 6) can query tooth/height without wet simulation
 - [ ] Channel ranges are backward-compatible with `legacy-height` encoding
-- [ ] All 7 anti-grid rules are verifiable via QA metrics
-- [ ] Substrate sampling is document-space stable (same coordinate = same sample)
