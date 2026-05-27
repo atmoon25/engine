@@ -372,21 +372,6 @@ if (autoTierToggle) {
   })
 }
 
-// Substrate selector — changes the document material surface visible
-// on the blank canvas. Defaults to Sketchbook paper for an immediate
-// visual of the substrate system.
-const substrateSelect = document.getElementById('substrate-select') as HTMLSelectElement | null
-if (substrateSelect) {
-  const applySubstrate = (value: string): void => {
-    const id = value === 'none' ? null : value
-    const r = engine.setDocumentSubstrate(id)
-    if (!r.ok) console.warn(`[substrate] ${r.error.message}`)
-  }
-  // Apply default (Sketchbook Paper — 'selected' in HTML)
-  applySubstrate(substrateSelect.value)
-  substrateSelect.addEventListener('change', () => applySubstrate(substrateSelect.value))
-}
-
 // Visual tests tab — isolated engine on its own canvas renders a grid of
 // variant strokes so every brush property can be eyeballed at once.
 const vtCanvas = document.getElementById('visual-tests-canvas') as HTMLCanvasElement | null

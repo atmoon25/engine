@@ -231,18 +231,6 @@ export interface DrawingRenderer {
   registerSurfaceTexture?(surfaceId: string, source: SurfaceSource): void
   releaseSurfaceTexture?(surfaceId: string): void
 
-  /**
-   * Set the current document substrate for visual background rendering.
-   * When called with a surfaceId, the renderer should draw the substrate
-   * as the document background before layer compositing.
-   * When called with null, no substrate is rendered.
-   * @param surfaceId - The registered surface ID, or null to clear
-   * @param baseColor - Optional RGB tint from the substrate preset's
-   *   visual params, used by the substrate rendering shader
-   * @param heightStrength - Optional height bump strength from the preset
-   */
-  setDocumentSubstrate?(surfaceId: string | null, baseColor?: readonly [number, number, number], heightStrength?: number): void
-
   beginActiveStroke(strokeId: StrokeId, config: LockedStrokeConfig): void
   drawStamps(strokeId: StrokeId, stamps: readonly StampCommand[]): void
   compositeActiveStrokeIntoLayer(strokeId: StrokeId, layerId: LayerId): void

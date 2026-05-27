@@ -203,29 +203,6 @@ export interface DrawingEngine {
   getSurfaceInfo(surfaceId: string): import('../surfaces/surface-registry.js').SurfaceRegistration | null
 
   /**
-   * Substrate management API. The substrate is the document's material
-   * surface — what the blank document looks like and what brushes react to.
-   * Set via `setDocumentSubstrate()` with a registered surfaceId.
-   *
-   * When a substrate is set, the renderer draws it as the document
-   * background before layer compositing, giving the blank document
-   * a beautiful material appearance without requiring any strokes.
-   *
-   * The substrate's RGBA texture provides both visual rendering data
-   * (height channel + base color) and brush interaction data
-   * (height/absorbency/tooth/weave channels for future dry-media,
-   * watercolor, oil, acrylic brush behavior).
-   *
-   * Backward compatibility: the legacy `paperId` / `registerPaperTexture`
-   * API continues to work alongside the substrate system. When a layer
-   * references a paperId that matches a registered substrate preset,
-   * the surface data is used for watercolor paper interaction.
-   */
-  setDocumentSubstrate(surfaceId: string | null): EngineResult<void>
-  /** Returns the current document substrate surfaceId, or null if none. */
-  getDocumentSubstrate(): string | null
-
-  /**
    * Registers a user-supplied RGBA asset for use as a brush shape mask
    * (referenced via `shape.assetRef` with `shape.kind: 'custom'`) or as a
    * tiling texture (referenced via `texture.assetRef` with `texture.kind:
