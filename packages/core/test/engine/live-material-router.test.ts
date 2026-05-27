@@ -1,45 +1,103 @@
 import { describe, expect, it } from 'vitest'
 import { decideMaterialStrokeRoute } from '../../src/engine/operations/live-material-router.js'
-import { emptyBrushCoverage } from '../../src/engine/operations/brush-coverage-assets.js'
 import type { BrushDefinition } from '../../src/types/brush.js'
 import type { Layer } from '../../src/types/layer.js'
-import type { LockedStrokeConfig } from '../../src/types/stroke.js'
+import type { PerformanceTier } from '../../src/performance/tier.js'
 
-const baseBrush: BrushDefinition = {
-  id: 'b',
-  name: 'Brush',
-  stamp: { size: 8, opacity: 1 },
-  path: { spacing: { base: 0.4, minDistance: 0 }, smoothing: { mode: 'none' } },
-  shape: { kind: 'circle' },
-}
-
-const paintLayer: Layer = {
-  kind: 'paint_raster',
-  id: 'paint' as never,
-  name: 'Paint',
-  visible: true,
-  locked: false,
-  opacity: 1,
-  blendMode: 'normal',
-}
-
+// Fixtures
+const paintLayer: Layer = { id: 'l1' as never, kind: 'paint_raster', name: 'Paint', opacity: 1 }
 const materialLayer = (family: 'watercolor' | 'acrylic' | 'oil'): Layer => ({
-  kind: 'material_raster',
-  id: family as never,
-  name: family,
-  visible: true,
-  locked: false,
-  opacity: 1,
-  blendMode: 'normal',
+  id: 'l2' as never, kind: 'material_raster' as const,
+  name: family, opacity: 1,
   materialFamily: family,
 })
 
-const lockedWithCoverage = {
-  resolvedBrushCoverage: emptyBrushCoverage(),
-} as LockedStrokeConfig
+const baseBrush: BrushDefinition = {
+  id: 'test-brush', name: 'Test Brush',
+  stamp: { size: 4, opacity: 1 },
+  path: { spacing: { base: 0.5, minDistance: 0 }, smoothing: { mode: 'none' } },
+  shape: { kind: 'circle' },
+}
 
-describe('LiveMaterialRouter route boundary', () => {
-  it('preserves plain classic raster routing', () => {
+const lockedWithCoverage = {
+  resolvedBrushCoverage: { kind: 'empty' as const, size: { width: 1, height: 1 } },
+  resolvedPaintSource: undefined,
+  resolvedToolMode: 'draw' as const,
+  brush: baseBrush,
+} as any
+
+describe('live material route decision', () => {
+  it('watercolor brush + watercolor material layer routes to watercolor-wet on high tier', () => {
+    const route = decideMaterialStrokeRoute({
+      brush: { ...baseBrush, material: { family: 'watercolor' as const } },
+      layer: materialLayer('watercolor'),
+      toolMode: 'draw',
+      performanceTier: 'high' as PerformanceTier,
+    })
+    expect(route.kind).toBe('watercolor-wet')
+  })
+
+  it('watercolor brush + watercolor material layer routes to classic-raster on low tier', () => {
+    const route = decideMaterialStrokeRoute({
+      brush: { ...baseBrush, material: { family: 'watercolor' as const } },
+      layer: materialLayer('watercolor'),
+      toolMode: 'draw',
+      performanceTier: 'low' as PerformanceTier,
+    })
+    expect(route.kind).toBe('classic-raster')
+  })
+
+  it('acrylic brush + acrylic material layer routes to live-material-acrylic', () => {
+    const route = decideMaterialStrokeRoute({
+      brush: { ...baseBrush, material: { family: 'acrylic' as const } },
+      layer: materialLayer('acrylic'),
+      toolMode: 'draw',
+      performanceTier: 'high' as PerformanceTier,
+    })
+    expect(route.kind).toBe('live-material-acrylic')
+  })
+
+  it('oil brush + oil material layer routes to live-material-oil', () => {
+    const route = decideMaterialStrokeRoute({
+      brush: { ...baseBrush, material: { family: 'oil' as const } },
+      layer: materialLayer('oil'),
+      toolMode: 'draw',
+      performanceTier: 'high' as PerformanceTier,
+    })
+    expect(route.kind).toBe('live-material-oil')
+  })
+
+  it('acrylic brush on paint_raster layer routes to classic-raster', () => {
+    const route = decideMaterialStrokeRoute({
+      brush: { ...baseBrush, material: { family: 'acrylic' as const } },
+      layer: paintLayer,
+      toolMode: 'draw',
+      performanceTier: 'high' as PerformanceTier,
+    })
+    expect(route.kind).toBe('classic-raster')
+  })
+
+  it('oil brush on non-matching material_raster layer returns unsupported-material', () => {
+    const route = decideMaterialStrokeRoute({
+      brush: { ...baseBrush, material: { family: 'oil' as const } },
+      layer: materialLayer('watercolor'),
+      toolMode: 'draw',
+      performanceTier: 'high' as PerformanceTier,
+    })
+    expect(route.kind).toBe('unsupported-material')
+  })
+
+  it('default brush on material_raster falls to classic-raster', () => {
+    const route = decideMaterialStrokeRoute({
+      brush: baseBrush,
+      layer: materialLayer('watercolor'),
+      toolMode: 'draw',
+      performanceTier: 'high' as PerformanceTier,
+    })
+    expect(route.kind).toBe('classic-raster')
+  })
+
+  it('preserves plain classic raster routing for no-material brush + paint layer', () => {
     const route = decideMaterialStrokeRoute({
       brush: baseBrush,
       layer: paintLayer,
@@ -58,54 +116,5 @@ describe('LiveMaterialRouter route boundary', () => {
       lockedConfig: lockedWithCoverage,
     })
     expect(route.kind).toBe('paint-source-raster')
-  })
-
-  it('preserves watercolor wet routing only for watercolor brush on watercolor material layer at non-low tier', () => {
-    const watercolor = { ...baseBrush, material: { family: 'watercolor' as const } }
-    expect(decideMaterialStrokeRoute({
-      brush: watercolor,
-      layer: materialLayer('watercolor'),
-      toolMode: 'draw',
-      performanceTier: 'high',
-    }).kind).toBe('watercolor-wet')
-    expect(decideMaterialStrokeRoute({
-      brush: watercolor,
-      layer: materialLayer('watercolor'),
-      toolMode: 'draw',
-      performanceTier: 'low',
-    }).kind).toBe('classic-raster')
-  })
-
-  it('routes matching acrylic and oil material brushes to live material paths', () => {
-    expect(decideMaterialStrokeRoute({
-      brush: { ...baseBrush, material: { family: 'acrylic' as const } },
-      layer: materialLayer('acrylic'),
-      toolMode: 'draw',
-      performanceTier: 'high',
-    }).kind).toBe('live-material-acrylic')
-    expect(decideMaterialStrokeRoute({
-      brush: { ...baseBrush, material: { family: 'oil' as const } },
-      layer: materialLayer('oil'),
-      toolMode: 'draw',
-      performanceTier: 'high',
-    }).kind).toBe('live-material-oil')
-  })
-
-  it('rejects oil/acrylic brushes on mismatched material_raster layers', () => {
-    expect(decideMaterialStrokeRoute({
-      brush: { ...baseBrush, material: { family: 'oil' as const } },
-      layer: materialLayer('acrylic'),
-      toolMode: 'draw',
-      performanceTier: 'high',
-    }).kind).toBe('unsupported-material')
-  })
-
-  it('preserves legacy oil/acrylic author-label behavior on paint_raster layers', () => {
-    expect(decideMaterialStrokeRoute({
-      brush: { ...baseBrush, material: { family: 'acrylic' as const } },
-      layer: paintLayer,
-      toolMode: 'draw',
-      performanceTier: 'high',
-    }).kind).toBe('classic-raster')
   })
 })
