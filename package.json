@@ -16,6 +16,7 @@
     "capture:visual-tests": "node --experimental-strip-types scripts/capture-visual-tests.mts",
     "eval:brushes": "node --experimental-strip-types scripts/eval-brushes.mts",
     "eval:brushes:fast": "EVAL_FAST=1 node --experimental-strip-types scripts/eval-brushes.mts",
+    "capture:substrate-tests": "node --experimental-strip-types scripts/capture-substrate-tests.mts",
     "capture:live-material-tests": "pnpm exec tsup scripts/capture-live-material-tests.mts --format esm --out-dir .tmp/capture-live-material --external playwright --silent && node .tmp/capture-live-material/capture-live-material-tests.mjs"
   },
   "devDependencies": {

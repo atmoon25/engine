@@ -32,6 +32,7 @@ import { wireLiveMaterialQAPanel } from './ui/live-material-qa-panel.js'
 import { installPaintSourceQAGlobal } from './qa/paint-source-qa-global.js'
 import { installLiveMaterialQAGlobal } from './qa/live-material/live-material-global.js'
 import { mountEvidenceView } from './qa/live-material/live-material-evidence-view.js'
+import { installSubstrateQAGlobal } from './qa/substrate/substrate-global.js'
 import { createEngineTuningWizard } from './tuning/EngineTuningWizard.js'
 import './ui/coloring-page-region-test.css'
 import './ui/paint-source-qa.css'
@@ -588,6 +589,7 @@ const liveMaterialQAPanel = (
     })
   : null
 installLiveMaterialQAGlobal()
+installSubstrateQAGlobal()
 
 let testsRenderedOnce = false
 let evalRenderedOnce = false
