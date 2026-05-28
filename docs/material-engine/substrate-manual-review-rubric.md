@@ -8,9 +8,9 @@
 
 ## Where Screenshots Are Saved
 
-`screenshots/substrate/<timestamp>/`
+`screenshots/substrate/`
 - `overview.png` — full substrate QA board
-- `substrate-<scenarioId>.png` — individual scenario card
+- `<scenarioId>.png` — individual scenario card (e.g. `substrate-smooth-paper-blank.png`)
 
 ## What Is Automatic vs Human-Reviewed
 

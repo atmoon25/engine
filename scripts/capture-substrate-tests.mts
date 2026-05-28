@@ -109,34 +109,19 @@ const main = async (): Promise<void> => {
 
       await page.waitForTimeout(200)
 
-      // Find the card element and screenshot it
+      // Use locator.screenshot() to capture only the card element.
+      // This avoids mutating global page CSS, which would corrupt the overview capture.
       const card = page.locator('.sq-qa-card')
       if (await card.count() > 0) {
-        await page.addStyleTag({
-          content: `
-            html, body { height: auto !important; overflow: visible !important; }
-            body { display: block !important; }
-            body > nav.tab-bar, body > header.toolbar, body > footer.statusbar,
-            body > main, body > section#visual-tests, body > section#eval,
-            body > section#coloring-page, body > section#paint-source-qa,
-            body > section#live-material-qa, body > section#tuning-wizard {
-              display: none !important;
-            }
-            body.view-substrate-qa > section#substrate-qa {
-              display: block !important; overflow: visible !important;
-            }
-            .sq-qa-sidebar, .sq-qa-toolbar { display: none !important; }
-            .sq-qa-main, #substrate-qa-detail { overflow: visible !important; }
-            #substrate-qa-detail { width: 1048px !important; padding: 16px !important; }
-          `,
-        })
         await card.waitFor({ state: 'visible' })
         await card.scrollIntoViewIfNeeded()
+        await card.screenshot({ path: join(OUTDIR, `${scenario.id}.png`) })
+        console.log(`${scenario.id}: captured -> ${scenario.id}.png`)
+      } else {
+        // Fallback: full-page screenshot if card locator not found
+        await page.screenshot({ path: join(OUTDIR, `${scenario.id}.png`), fullPage: true })
+        console.log(`${scenario.id}: (fallback) captured -> ${scenario.id}.png`)
       }
-
-      const screenshotPath = `${scenario.id}.png`
-      await page.screenshot({ path: join(OUTDIR, screenshotPath), fullPage: true })
-      console.log(`${scenario.id}: captured -> ${screenshotPath}`)
     }
 
     // Take overview screenshot of the whole board
