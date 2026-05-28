@@ -1,8 +1,25 @@
 /**
  * Material Surface/Substrate types — cross-medium surface registry types.
  *
- * A surface is a document-fixed RGBA8 texture sampled in document coordinates
- * (REPEAT wrap) that encodes physical properties of the substrate:
+ * This file defines three related but distinct concepts (see
+ * docs/material-engine/substrate-v2-design.md for full design):
+ *
+ * 1. LEGACY WATERCOLOR PAPER (active): paperId / registerPaperTexture /
+ *    PaperTextureStore. Height-only encoding ("legacy-height"). Drives wet
+ *    shader sampling. Protected from changes until Phase 7.
+ *
+ * 2. FUTURE DOCUMENT SUBSTRATE (design): surfaceId / SubstrateDefinition /
+ *    SubstrateSampler. Four independent channels (height, absorbency,
+ *    tooth, weave). Hybrid asset+procedural strategy. Not yet implemented.
+ *
+ * 3. SHARED SURFACE PRIMITIVES (plumbing, PR 107): SurfaceRegistry,
+ *    SurfaceSource, SurfaceChannelEncoding, SurfaceLayerParams. Metadata
+ *    only — no runtime visual effects in Phase 2. SurfaceLayerParams is a
+ *    planned shared layer-scope shape for future phases; no material family
+ *    is required to store it today, and it remains inert until explicit
+ *    phases wire it. surfaceId is not in WET_PARAM_SWITCH_KEYS.
+ *
+ * Channel encoding (existing):
  *   R = height field (micro-peak/valley)
  *   G = absorbency (0=sealed, 1=blotter)
  *   B = tooth (mechanical grip/friction)
@@ -11,8 +28,8 @@
  * Legacy watercolor paper textures pack height identically into all four
  * channels and are detected as "legacy height-maps" at register time.
  *
- * Every material family stores a `SurfaceLayerParams` in its layer-scope
- * `materialParams` to reference the surface.
+ * Every material family stores a SurfaceLayerParams in its layer-scope
+ * materialParams to reference the surface.
  */
 
 import type { BrushTextureSource } from './renderer.js'
