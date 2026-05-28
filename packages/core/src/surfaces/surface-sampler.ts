@@ -58,7 +58,10 @@ class SurfaceSamplerImpl implements SurfaceSampler {
     ux = ((ux % width) + width) % width
     uy = ((uy % height) + height) % height
 
-    // Nearest-pixel sampling
+    // Nearest-pixel sampling (intentional for Phase 5 — predictable, zero-cost per sample).
+    // TODO(phase-6-crayon): Pixel-step artifacts at coarse surfaceScale may motivate
+    // upgrading to bilinear filtered sampling. The crayon proof will be the first
+    // consumer sensitive to per-pixel discontinuities.
     const cx = Math.floor(ux) % width
     const cy = Math.floor(uy) % height
     const idx = (cy * width + cx) * 4

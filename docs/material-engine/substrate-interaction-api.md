@@ -60,6 +60,21 @@ The sampler maps R → height, sets absorbency to 0.5, and tooth/weave to 0.
 Coordinates are in **document space**. The sampler applies `surfaceScale`,
 `surfaceRotation`, and periodic wrapping internally.
 
+## Sampling Filter
+
+Phase 5 uses **nearest-neighbor** (point) sampling — zero-cost per sample
+and fully predictable across repeated calls with the same inputs.
+
+**Rationale**: No Phase-5 consumer depends on sub-pixel continuity. The
+SurfaceSampler API is new and unused until Phase 7; nearest-neighbor avoids
+premature optimization and keeps the implementation trivially testable.
+
+**TODO(phase-6-crayon)**: The crayon proof will be the first consumer
+sensitive to per-pixel discontinuities (tooth modulates per-stamp coverage).
+If stepping artifacts appear at coarse `surfaceScale`, upgrade to bilinear
+filtered sampling. The switch should live entirely inside
+`createSurfaceSampler` — the interface and all callers are unaffected.
+
 ## Relationship to Other Systems
 
 - **Brush texture** is coverage only — distinct from substrate sampling.
