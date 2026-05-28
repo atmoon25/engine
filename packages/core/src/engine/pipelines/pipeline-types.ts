@@ -18,6 +18,7 @@ export type MaterialStrokeRouteKind =
   | 'watercolor-wet'
   | 'live-material-acrylic'
   | 'live-material-oil'
+  | 'crayon-raster'
 
 export type PipelineStrokeState = {
   readonly strokeId: StrokeId

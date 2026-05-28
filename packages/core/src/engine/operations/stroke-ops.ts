@@ -73,6 +73,7 @@ import {
   createPaintSourceRasterPipeline,
   createWatercolorWetPipeline,
   createLiveMaterialPipeline,
+  createCrayonRasterPipeline,
 } from '../pipelines/index.js'
 
 /**
@@ -185,6 +186,7 @@ pipelineRegistry.register('paint-source-raster', createPaintSourceRasterPipeline
 pipelineRegistry.register('watercolor-wet', createWatercolorWetPipeline())
 pipelineRegistry.register('live-material-acrylic', createLiveMaterialPipeline('acrylic'))
 pipelineRegistry.register('live-material-oil', createLiveMaterialPipeline('oil'))
+pipelineRegistry.register('crayon-raster', createCrayonRasterPipeline())
 
 const pipelineStrokeStates = new WeakMap<ManagedSession, PipelineStrokeState>()
 

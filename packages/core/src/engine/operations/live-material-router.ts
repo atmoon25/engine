@@ -9,6 +9,7 @@ export type MaterialStrokeRoute =
   | { readonly kind: 'watercolor-wet'; readonly reason: string }
   | { readonly kind: 'live-material-acrylic'; readonly reason: string }
   | { readonly kind: 'live-material-oil'; readonly reason: string }
+  | { readonly kind: 'crayon-raster'; readonly reason: string }
   | { readonly kind: 'unsupported-material'; readonly reason: string }
 
 export type DecideMaterialStrokeRouteInput = {
@@ -69,6 +70,14 @@ export const decideMaterialStrokeRoute = (
       kind: brushFamily === 'acrylic' ? 'live-material-acrylic' : 'live-material-oil',
       reason: `${brushFamily} brush on matching ${brushFamily} material_raster layer`,
     }
+  }
+
+  // Crayon substrate-reactive route
+  if (input.brush.id === 'preset-crayon') {
+    if (hasPaintSourceRasterCoverage(input.lockedConfig)) {
+      return { kind: 'crayon-raster', reason: 'crayon brush on paint_raster layer' }
+    }
+    return { kind: 'classic-raster', reason: 'crayon without PaintSource coverage' }
   }
 
   if (hasPaintSourceRasterCoverage(input.lockedConfig)) {
