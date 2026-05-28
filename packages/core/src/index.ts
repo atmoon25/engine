@@ -246,6 +246,20 @@ export {
   SurfaceRegistry, detectSurfaceEncoding,
 } from './surfaces/surface-registry.js'
 export type { SurfaceRegistration } from './surfaces/surface-registry.js'
+
+export type { SurfaceProfileId, SurfaceProfileMeta } from './types/surface.js'
+export { BUILT_IN_SURFACE_PROFILES } from './types/surface.js'
+export {
+  generateSmoothPaperSurface,
+  generateColdPressSurface,
+  generateFineCanvasSurface,
+  createBuiltInSurfaceSource,
+  getSurfaceProfileMeta,
+  createSeededRng,
+  valueNoise2D,
+  fbm2D,
+  domainWarped2D,
+} from './surfaces/surface-generators.js'
 export {
   srgbToLinear, linearToSrgb, srgbToLinearTriplet, linearToSrgbTriplet,
   reflectanceInfinite, reflectanceOverSubstrate, ksFromReflectance, mixKS,

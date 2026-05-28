@@ -2,6 +2,11 @@ import type {
   SubstrateQAScenario,
   SubstrateQAScenarioId,
 } from './substrate-qa-types.js'
+import {
+  generateSmoothPaperSurface,
+  generateColdPressSurface,
+  generateFineCanvasSurface,
+} from '@drawtopia/engine-core'
 
 type ScenarioSeed = {
   readonly id: SubstrateQAScenarioId
