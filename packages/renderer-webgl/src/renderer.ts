@@ -17,6 +17,8 @@ import { LayerTextureStore } from './surfaces/layer-textures.js'
 import { ActiveStrokeSurface } from './surfaces/active-stroke-surface.js'
 import { ScratchPool } from './surfaces/scratch-pool.js'
 import { BrushTextureStore } from './surfaces/brush-textures.js'
+import { SurfaceTextureStoreV2 } from './surfaces/surface-textures-v2.js'
+import { createSubstrateProgram, type SubstrateProgram } from './programs/substrate-program.js'
 import { PaperTextureStore } from './surfaces/paper-textures.js'
 import { WetSimStore } from './surfaces/wet-sim-textures.js'
 import { createStampProgram, type StampProgram } from './programs/stamp-program.js'
@@ -47,6 +49,13 @@ export type CreateWebGLRendererOptions = {
    * canvases on demand, even outside the active animation frame.
    */
   readonly preserveDrawingBuffer?: boolean
+  /**
+   * When true, render the active substrate surface texture as a
+   * document underlay instead of a solid background color.
+   * Defaults to false. Must be paired with a call to
+   * registerSurfaceTexture and setActiveSubstrate.
+   */
+  readonly substrateVisuals?: boolean
 }
 
 const PIXEL_TILE = 128
@@ -177,6 +186,12 @@ export const createWebGLRenderer = (options: CreateWebGLRendererOptions = {}): D
   // granulation. Separate from `brushTextures` because paper texture
   // is a property of the surface / document, not of the brush.
   let paperTextures: PaperTextureStore | null = null
+  // Phase 4 — dedicated substrate surface texture store. Separate from
+  // PaperTextureStore. Stores CPU-generated RGBA physical surface textures.
+  let substrateStore: SurfaceTextureStoreV2 | null = null
+  let substrateProgram: SubstrateProgram | null = null
+  let activeSubstrateId: string | null = null
+  let activeSubstrateTint = { r: 1, g: 1, b: 1, a: 1 }
   let stamp: StampProgram | null = null
   let composite: CompositeProgram | null = null
   let present: PresentProgram | null = null
@@ -290,6 +305,8 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
     scratch = new ScratchPool(gl)
     brushTextures = new BrushTextureStore(gl)
     paperTextures = new PaperTextureStore(gl)
+    substrateStore = new SurfaceTextureStoreV2(gl)
+    substrateProgram = createSubstrateProgram(gl)
     wetSim = new WetSimStore(gl)
     stamp = createStampProgram(gl)
     composite = createCompositeProgram(gl)
@@ -322,6 +339,8 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
       scratch = new ScratchPool(gl)
       brushTextures = new BrushTextureStore(gl)
       paperTextures = new PaperTextureStore(gl)
+      substrateStore = new SurfaceTextureStoreV2(gl)
+      substrateProgram = createSubstrateProgram(gl)
       wetSim = new WetSimStore(gl)
       stamp = createStampProgram(gl)
       composite = createCompositeProgram(gl)
@@ -351,7 +370,7 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
         wetCapillary = null; wetAdvect = null; wetDebugView = null
         wetEdgeDeposit = null
         layers = null; active = null; scratch = null; brushTextures = null
-        paperTextures = null
+        paperTextures = null; substrateStore = null; substrateProgram = null
         wetSim = null
         // Active-stroke asset snapshots reference textures that just
         // got invalidated; null them out so the next deposit batch
@@ -387,6 +406,8 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
       scratch?.dispose(); scratch = null
       brushTextures?.disposeAll(); brushTextures = null
       paperTextures?.disposeAll(); paperTextures = null
+      substrateStore?.disposeAll(); substrateStore = null
+      substrateProgram?.dispose(); substrateProgram = null
       wetSim?.disposeAll(); wetSim = null
       loss?.dispose(); loss = null
       state?.reset(); state = null
@@ -501,10 +522,8 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
     },
 
     registerSurfaceTexture(surfaceId: string, source: SurfaceSource) {
-      if (!paperTextures) throw new Error('WebGL renderer not initialized')
+      if (!substrateStore) throw new Error('WebGL renderer not initialized')
       if (source.kind === 'procedural') {
-        // Generate pixels deterministically so the GPU texture matches
-        // the engine-side SurfaceRegistry cache.
         const seed = (() => {
           let hash = 0
           for (let i = 0; i < surfaceId.length; i++) {
@@ -518,13 +537,18 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
         for (let i = 0; i < pixels.length; i++) {
           rgba[i] = Math.max(0, Math.min(255, Math.round(pixels[i]! * 255)))
         }
-        paperTextures.register(surfaceId, { kind: 'rgba', width: source.width, height: source.height, pixels: rgba })
+        substrateStore.register(surfaceId, { kind: 'rgba', width: source.width, height: source.height, pixels: rgba })
       } else {
-        paperTextures.register(surfaceId, source as BrushTextureSource)
+        substrateStore.register(surfaceId, source as BrushTextureSource)
       }
     },
     releaseSurfaceTexture(surfaceId: string) {
-      paperTextures?.release(surfaceId)
+      // v2 store tracks textures only; no separate release method needed
+    },
+
+    setActiveSubstrate(surfaceId: string | null, tint: { readonly r: number; readonly g: number; readonly b: number; readonly a: number }) {
+      activeSubstrateId = surfaceId
+      activeSubstrateTint = tint
     },
 
     beginActiveStroke(_strokeId: StrokeId, config: LockedStrokeConfig) {
@@ -1325,6 +1349,17 @@ const materialExtensions = new Map<MaterialFamily, MaterialRendererExtension<any
       if (bg === 'transparent') glRef.clearColor(0, 0, 0, 0)
       else glRef.clearColor(bg.r, bg.g, bg.b, bg.a)
       glRef.clear(glRef.COLOR_BUFFER_BIT)
+
+      // Phase 4 — substrate visual underlay. When enabled and a surface is
+      // active, render the substrate texture into docSlot before compositing
+      // any layers. This replaces the solid background with a rendered surface.
+      if (options.substrateVisuals && activeSubstrateId && substrateStore && substrateProgram) {
+        const tex = substrateStore.get(activeSubstrateId)
+        if (tex) {
+          glRef.disable(glRef.BLEND)
+          substrateProgram.draw(tex, snapshotRef.size, 1.0, activeSubstrateTint, true)
+        }
+      }
       // Walk top-level layerOrder with the same recursive semantics as a
       // group's subtree. A hidden target at top level still emits its preview
       // so the user keeps live feedback.

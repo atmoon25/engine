@@ -335,3 +335,45 @@ void main() {
   fragColor = vec4(src.rgb, src.a * u_layerOpacity);
 }
 `
+
+// =============================================================================
+// Substrate visual underlay (Phase 4)
+// =============================================================================
+
+export const SUBSTRATE_VERT = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 a_corner;
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_corner * 0.5 + 0.5;
+  gl_Position = vec4(a_corner, 0.0, 1.0);
+}
+`
+
+export const SUBSTRATE_FRAG = /* glsl */`#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+uniform sampler2D u_surfaceTexture;
+uniform vec2 u_documentSize;
+uniform float u_surfaceScale;
+uniform vec4 u_paperColor;
+uniform float u_beautyMode;
+
+out vec4 fragColor;
+
+void main() {
+  vec2 docUV = v_uv * u_documentSize / u_surfaceScale;
+  vec4 surface = texture(u_surfaceTexture, docUV);
+
+  if (u_beautyMode > 0.5) {
+    float height = surface.r;
+    float lighting = 0.85 + height * 0.30;
+    fragColor = vec4(u_paperColor.rgb * lighting, u_paperColor.a);
+  } else {
+    fragColor = vec4(surface.rrr, 1.0);
+  }
+}
+`
