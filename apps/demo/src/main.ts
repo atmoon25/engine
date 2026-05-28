@@ -4,6 +4,8 @@ import {
   createWetSimulationModule,
   documentId,
   buildDocumentPresentation,
+  BUILT_IN_SURFACE_PROFILES,
+  createBuiltInSurfaceSource,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { createWebInputAdapter, standardPolicy, noneRejection, fromEngineViewport, screenToDocumentPoint } from '@drawtopia/engine-web'
@@ -48,17 +50,17 @@ if (!overlay) throw new Error('missing #overlay canvas')
 if (!fxOverlay) throw new Error('missing #fx-overlay canvas')
 if (!cursor) throw new Error('missing #brush-cursor element')
 
-const renderer = createWebGLRenderer()
-renderer.initialize(stage)
-renderer.setPasteboardClear?.(true)
-// `?deterministic=1` or `?deterministic=true` on the demo URL switches
-// the engine's tick loop to a fixed 16 ms delta, making wet-sim output
-// byte-identical across runs. Visual-test capture scripts enable it for
-// stable screenshot diffs; normal interactive use leaves it off so
-// drying speed tracks the user's actual frame cadence.
 const urlParams = new URLSearchParams(window.location.search)
 const deterministicTick =
   urlParams.get('deterministic') === '1' || urlParams.get('deterministic') === 'true'
+const substrateSurfaceParam = urlParams.get('substrateSurface')
+const substrateCaptureMode = typeof substrateSurfaceParam === 'string' && substrateSurfaceParam.length > 0
+
+const renderer = createWebGLRenderer({
+  ...(substrateCaptureMode ? { substrateVisuals: true } : {}),
+})
+renderer.initialize(stage)
+renderer.setPasteboardClear?.(true)
 
 const engine = createDrawingEngine({
   renderer,
@@ -118,6 +120,24 @@ const layerRes = engine.addLayer({
 })
 if (!layerRes.ok) throw new Error(layerRes.error.message)
 engine.setActiveLayer(layerRes.value.layerId)
+
+// Substrate capture mode: register the requested surface and set it active
+if (substrateCaptureMode) {
+  const profile = BUILT_IN_SURFACE_PROFILES.find(p => p.id === substrateSurfaceParam)
+  if (profile) {
+    const source = createBuiltInSurfaceSource(profile.id, 2048, 2048)
+    const regResult = engine.registerSurface(profile.id, source)
+    if (regResult.ok) {
+      const tints: Record<string, { readonly r: number; readonly g: number; readonly b: number; readonly a: number }> = {
+        'smooth-paper': { r: 0.97, g: 0.96, b: 0.92, a: 1 },
+        'cold-press-paper': { r: 0.94, g: 0.90, b: 0.83, a: 1 },
+        'fine-canvas': { r: 0.91, g: 0.88, b: 0.82, a: 1 },
+      }
+      const tint = tints[profile.id] ?? { r: 0.94, g: 0.90, b: 0.83, a: 1 }
+      renderer.setActiveSubstrate?.(profile.id, tint)
+    }
+  }
+}
 
 const palette = wireColorPalette()
 const toolbar = wireBrushToolbar({ engine, workbench })
