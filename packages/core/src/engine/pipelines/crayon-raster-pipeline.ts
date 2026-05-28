@@ -7,7 +7,7 @@ import {
   StrokeCoverageCache, createStrokeCoverageCacheFromConfig,
 } from '../operations/stroke-coverage.js'
 import {
-  colorCoverageWithPaintSource, commitPaintSourceStrokeTiles,
+  colorCoverageWithPaintSource,
 } from '../operations/paint-source-stroke.js'
 import type { MaterialPipeline, PipelineContext, PipelineStrokeState } from './pipeline-types.js'
 import {
@@ -19,12 +19,20 @@ import { resolveSurfaceLayerParams } from '../../materials/surface-params.js'
 import type { SurfaceSamplingParams } from '../../types/surface-sampling.js'
 import type { SurfaceSampler } from '../../types/surface-sampling.js'
 import { SURFACE_ID_NONE } from '../../types/surface.js'
+import type { ColoredStrokeTile } from '../operations/paint-source-stroke.js'
+import { isPixelAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
+import { buildTileDelta, tileDeltaBytes, tilesForRect } from '../../history/payloads/paint-raster-tile-delta.js'
+import { DirtyTracker } from '../../history/dirty-tracker.js'
 
 export type CrayonRasterPipelineState = PipelineStrokeState & {
   cache: StrokeCoverageCache
   contactAccumulator: ContactAccumulator
   surfaceSampler: SurfaceSampler | null
   surfaceParams: SurfaceSamplingParams
+  /** Modulated tile pixels keyed by `${tileX}:${tileY}`, stored so
+   *  finalize writes the same substrate-modulated result preview showed. */
+  modulatedTiles: Map<string, ColoredStrokeTile>
+  dirty: DirtyTracker
 }
 
 export const createCrayonRasterPipeline = (): MaterialPipeline => ({
@@ -40,6 +48,9 @@ export const createCrayonRasterPipeline = (): MaterialPipeline => ({
       config.brush.texture?.mapping as 'document' | 'per-stroke' | 'per-stamp' | undefined,
       config.resolvedPaintSamplingSpace ?? 'document',
     )
+    // Use host-provided surface sampling params if available (tests, future Phase 7),
+    // otherwise default to SURFACE_ID_NONE (no substrate modulation).
+    const surfaceParams = ctx.surfaceSamplingParams ?? resolveSurfaceLayerParams()
     return ok({
       strokeId: config.strokeId,
       session: ctx.sessions.get(config.strokeId)!,
@@ -47,7 +58,9 @@ export const createCrayonRasterPipeline = (): MaterialPipeline => ({
       cache,
       contactAccumulator,
       surfaceSampler: ctx.surfaceSampler ?? null,
-      surfaceParams: resolveSurfaceLayerParams(),
+      surfaceParams,
+      modulatedTiles: new Map(),
+      dirty: new DirtyTracker(),
     } as CrayonRasterPipelineState)
   },
 
@@ -74,13 +87,13 @@ export const createCrayonRasterPipeline = (): MaterialPipeline => ({
     })
     if (colored.length === 0) return ok(undefined)
 
+    const tileSize = s.cache.getTileSize()
+
     // Apply crayon substrate modulation if sampler is available
     if (s.surfaceSampler && s.surfaceParams.surfaceId !== SURFACE_ID_NONE) {
       const sampler = s.surfaceSampler
       const params = s.surfaceParams
-      const cacheSize = s.cache.getTileSize()
       const stampsMeta = s.cache.getStampMetadata()
-      const tileSize = cacheSize
 
       for (const tile of colored) {
         const tileX = tile.tileX
@@ -130,10 +143,21 @@ export const createCrayonRasterPipeline = (): MaterialPipeline => ({
             }
           }
         }
+        // Track dirty region for finalize and store modulated tiles
+        s.modulatedTiles.set(`${tileX}:${tileY}`, tile)
+        s.dirty.add(tileX * tileSize, tileY * tileSize, tileSize)
+      }
+    } else {
+      // No substrate modulation — store tiles as-is for preview/final parity
+      for (const tile of colored) {
+        s.modulatedTiles.set(`${tile.tileX}:${tile.tileY}`, tile)
+        s.dirty.add(tile.tileX * tileSize, tile.tileY * tileSize, tileSize)
       }
     }
 
-    ctx.renderer.previewPaintSourceStrokeTiles?.(state.strokeId, colored)
+    // Send modulated tiles for preview
+    const previewTiles = Array.from(s.modulatedTiles.values())
+    ctx.renderer.previewPaintSourceStrokeTiles?.(state.strokeId, previewTiles)
     return ok(undefined)
   },
 
@@ -141,23 +165,63 @@ export const createCrayonRasterPipeline = (): MaterialPipeline => ({
     const s = state as CrayonRasterPipelineState
     const layerId = state.session.session.config.targetLayerId
     const cfg = state.session.session.config
-    const paint = cfg.resolvedPaint!
-    const samplingSpace = cfg.resolvedPaintSamplingSpace ?? 'document'
     const snapshot = ctx.store!.getSnapshot()
-    const result = commitPaintSourceStrokeTiles({
-      renderer: ctx.renderer,
-      layerId,
-      cache: s.cache,
-      paint,
-      samplingSpace,
-      documentSize: snapshot.size,
-      constraint: cfg.resolvedConstraint,
-    })
-    return ok({
-      undoPayload: result.undoPayload,
-      redoPayload: result.redoPayload,
-      approxBytes: result.approxBytes,
-    })
+
+    if (s.dirty.hasAny()) {
+      const bounds = s.dirty.bounds()!
+      const tiles = tilesForRect(bounds, snapshot.size)
+      const undoPayload = buildTileDelta(ctx.renderer, layerId, tiles)
+      // Write modulated tiles to layer with premultiplied source-over
+      // compositing, matching what commitPaintSourceStrokeTiles does.
+      const constraint = cfg.resolvedConstraint
+      const documentSize = snapshot.size
+      for (const ct of Array.from(s.modulatedTiles.values())) {
+        const before = ctx.renderer.readLayerTile(layerId, ct.tileX, ct.tileY, ct.tileSize)
+        const after = new Uint8Array(before.length)
+        after.set(before)
+        const tileSize = ct.tileSize
+        for (let r = 0; r < tileSize; r++) {
+          const docY = ct.tileY * tileSize + (tileSize - 1 - r)
+          if (docY < 0 || docY >= documentSize.height) continue
+          for (let lx = 0; lx < tileSize; lx++) {
+            const docX = ct.tileX * tileSize + lx
+            if (docX < 0 || docX >= documentSize.width) continue
+            const idx = (r * tileSize + lx) * 4
+            const sa = ct.pixels[idx + 3] ?? 0
+            if (sa === 0) continue
+            if (constraint.kind === 'mask') {
+              if (!isPixelAllowedByConstraint(constraint,
+                docY * constraint.width + docX)) continue
+            }
+            const sr = ct.pixels[idx]     ?? 0
+            const sg = ct.pixels[idx + 1] ?? 0
+            const sb = ct.pixels[idx + 2] ?? 0
+            const dr = after[idx]     ?? 0
+            const dg = after[idx + 1] ?? 0
+            const db = after[idx + 2] ?? 0
+            const da = after[idx + 3] ?? 0
+            const inv = (255 - sa) / 255
+            const outR = sr + dr * inv
+            const outG = sg + dg * inv
+            const outB = sb + db * inv
+            const outA = sa + da * inv
+            after[idx]     = outR < 0 ? 0 : outR > 255 ? 255 : Math.round(outR)
+            after[idx + 1] = outG < 0 ? 0 : outG > 255 ? 255 : Math.round(outG)
+            after[idx + 2] = outB < 0 ? 0 : outB > 255 ? 255 : Math.round(outB)
+            after[idx + 3] = outA < 0 ? 0 : outA > 255 ? 255 : Math.round(outA)
+          }
+        }
+        ctx.renderer.writeLayerTile(layerId, ct.tileX, ct.tileY, ct.tileSize, after)
+      }
+      const redoPayload = buildTileDelta(ctx.renderer, layerId, tiles)
+      const approxBytes = tileDeltaBytes(undoPayload) + tileDeltaBytes(redoPayload)
+      return ok({ undoPayload, redoPayload, approxBytes })
+    }
+
+    // Empty stroke — record empty undo/redo
+    const undoPayload = buildTileDelta(ctx.renderer, layerId, [])
+    const redoPayload = buildTileDelta(ctx.renderer, layerId, [])
+    return ok({ undoPayload, redoPayload, approxBytes: 0 })
   },
 
   cancel(_state, _ctx): void {
