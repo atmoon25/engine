@@ -114,8 +114,8 @@ export function fbm2D(
   let frequency = 1.0
 
   for (let i = 0; i < octaves; i++) {
-    const offsetX = seed * (i + 1) * 374761393
-    const offsetY = seed * (i + 1) * 668265263
+    const offsetX = (i + 1) * 37.1
+    const offsetY = (i + 1) * 73.3
     value +=
       valueNoise2D(x * frequency + offsetX, y * frequency + offsetY, seed + i) *
       amplitude
