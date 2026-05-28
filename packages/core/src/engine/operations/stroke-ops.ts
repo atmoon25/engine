@@ -35,6 +35,7 @@ import type { RegionMapRegistry } from '../../regions/region-map-registry.js'
 import type { PaintImageRegistry } from '../../paint/paint-image-registry.js'
 import type { AssetRegistry } from '../../registry/asset-registry.js'
 import type { SurfaceRegistry } from '../../surfaces/surface-registry.js'
+import type { SurfaceSampler } from '../../types/surface-sampling.js'
 
 import { resolveRasterConstraint } from '../../constraints/constraint-resolver.js'
 import { isPointAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
@@ -109,6 +110,7 @@ export type StrokeOpsContext = {
    * {@link DrawingEngine.registerSurface} count as valid paper ids.
    */
   surfaces: SurfaceRegistry
+  surfaceSampler: SurfaceSampler
   emitChanged: () => void
   emitFinalized: (id: StrokeId) => void
   emitDebug: (payload: StrokeDebugEvent) => void
@@ -193,6 +195,7 @@ const buildPipelineContext = (ctx: StrokeOpsContext): PipelineContext => ({
   history: ctx.history,
   store: ctx.store,
   buildModuleContext: ctx.buildModuleContext,
+  surfaceSampler: ctx.surfaceSampler,
 })
 
 const isPaintSourceStroke = (managed: ManagedSession): boolean =>

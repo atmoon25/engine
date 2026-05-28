@@ -245,7 +245,10 @@ export { SURFACE_ID_NONE } from './types/surface.js'
 export {
   SurfaceRegistry, detectSurfaceEncoding,
 } from './surfaces/surface-registry.js'
+export { createSurfaceSampler } from './surfaces/surface-sampler.js'
+export { resolveSurfaceLayerParams } from './materials/surface-params.js'
 export type { SurfaceRegistration } from './surfaces/surface-registry.js'
+export type { SurfaceSample, SurfaceSamplingParams, SurfaceSampler } from './types/surface-sampling.js'
 
 export type { SurfaceProfileId, SurfaceProfileMeta } from './types/surface.js'
 export { BUILT_IN_SURFACE_PROFILES } from './types/surface.js'

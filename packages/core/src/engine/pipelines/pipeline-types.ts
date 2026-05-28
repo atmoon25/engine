@@ -10,6 +10,7 @@ import type { ModuleRegistry } from '../../registry/module-registry.js'
 import type { ModuleContext } from '../../types/module.js'
 import type { StampCommand } from '../../types/renderer.js'
 import type { ProcessedPoint } from '../../stroke/point-history.js'
+import type { SurfaceSampler } from '../../types/surface-sampling.js'
 
 export type MaterialStrokeRouteKind =
   | 'classic-raster'
@@ -31,6 +32,7 @@ export type PipelineContext = {
   history: HistoryStore
   store: SnapshotStore | null
   buildModuleContext: () => ModuleContext
+  surfaceSampler?: SurfaceSampler
 }
 
 export interface MaterialPipeline {
