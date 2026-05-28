@@ -48,6 +48,58 @@ export type SurfaceId = string
 export const SURFACE_ID_NONE = 'none' as const
 
 // =============================================================================
+// Built-in surface profiles (Phase 4 generators)
+// =============================================================================
+
+/** Built-in substrate surface profile identifiers for Phase 4 generators. */
+export type SurfaceProfileId = 'smooth-paper' | 'cold-press-paper' | 'fine-canvas'
+
+/** Metadata for a built-in surface profile. */
+export type SurfaceProfileMeta = {
+  readonly id: SurfaceProfileId
+  readonly name: string
+  readonly description: string
+  readonly physicalPeriodPx: number
+  readonly expectedHeightRange: { readonly min: number; readonly max: number }
+  readonly expectedAbsorbencyRange: { readonly min: number; readonly max: number }
+  readonly expectedToothRange: { readonly min: number; readonly max: number }
+  readonly expectedWeaveRange: { readonly min: number; readonly max: number }
+}
+
+export const BUILT_IN_SURFACE_PROFILES: readonly SurfaceProfileMeta[] = [
+  {
+    id: 'smooth-paper',
+    name: 'Smooth Drawing Paper',
+    description: 'Fine, uniform paper formation with subtle texture',
+    physicalPeriodPx: 50,
+    expectedHeightRange: { min: 0.05, max: 0.20 },
+    expectedAbsorbencyRange: { min: 0.40, max: 0.55 },
+    expectedToothRange: { min: 0.05, max: 0.20 },
+    expectedWeaveRange: { min: 0.00, max: 0.15 },
+  },
+  {
+    id: 'cold-press-paper',
+    name: 'Cold Press Watercolor Paper',
+    description: 'Irregular paper formation with visible fiber clumps and valleys',
+    physicalPeriodPx: 100,
+    expectedHeightRange: { min: 0.30, max: 0.65 },
+    expectedAbsorbencyRange: { min: 0.50, max: 0.75 },
+    expectedToothRange: { min: 0.30, max: 0.60 },
+    expectedWeaveRange: { min: 0.05, max: 0.30 },
+  },
+  {
+    id: 'fine-canvas',
+    name: 'Fine Canvas',
+    description: 'Clear woven thread pattern with directional weave character',
+    physicalPeriodPx: 150,
+    expectedHeightRange: { min: 0.20, max: 0.45 },
+    expectedAbsorbencyRange: { min: 0.20, max: 0.40 },
+    expectedToothRange: { min: 0.45, max: 0.75 },
+    expectedWeaveRange: { min: 0.45, max: 0.85 },
+  },
+]
+
+// =============================================================================
 // Source types
 // =============================================================================
 

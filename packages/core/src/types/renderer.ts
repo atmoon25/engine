@@ -231,6 +231,14 @@ export interface DrawingRenderer {
   registerSurfaceTexture?(surfaceId: string, source: SurfaceSource): void
   releaseSurfaceTexture?(surfaceId: string): void
 
+  /**
+   * Set the active substrate surface for visual document underlay.
+   * When `surfaceId` is null, no substrate is rendered.
+   * `tint` is the base paper colour applied in beauty mode.
+   * Requires `substrateVisuals: true` on the renderer options.
+   */
+  setActiveSubstrate?(surfaceId: string | null, tint: { readonly r: number; readonly g: number; readonly b: number; readonly a: number }): void
+
   beginActiveStroke(strokeId: StrokeId, config: LockedStrokeConfig): void
   drawStamps(strokeId: StrokeId, stamps: readonly StampCommand[]): void
   compositeActiveStrokeIntoLayer(strokeId: StrokeId, layerId: LayerId): void
