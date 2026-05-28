@@ -106,7 +106,7 @@ export function fbm2D(
   x: number,
   y: number,
   seed: number,
-  octaves: number = 4,
+  octaves: number = 5,
 ): number {
   let value = 0
   let maxValue = 0
@@ -116,8 +116,14 @@ export function fbm2D(
   for (let i = 0; i < octaves; i++) {
     const offsetX = (i + 1) * 37.1
     const offsetY = (i + 1) * 73.3
+    // Rotate every other octave by ~30 degrees to break lattice alignment
+    const angle = (i & 1) * 0.52
+    const c = Math.cos(angle)
+    const s = Math.sin(angle)
+    const rx = x * frequency * c - y * frequency * s
+    const ry = x * frequency * s + y * frequency * c
     value +=
-      valueNoise2D(x * frequency + offsetX, y * frequency + offsetY, seed + i) *
+      valueNoise2D(rx + offsetX, ry + offsetY, seed + i) *
       amplitude
     maxValue += amplitude
     amplitude *= 0.5
@@ -136,9 +142,9 @@ export function fbm2D(
  * Each warp axis uses a different seed offset, scaled by 0.5.
  */
 export function domainWarped2D(x: number, y: number, seed: number): number {
-  const dx = fbm2D(x, y, seed) * 0.5
-  const dy = fbm2D(x, y, seed + 1) * 0.5
-  return fbm2D(x + dx, y + dy, seed + 2)
+  const dx = fbm2D(x, y, seed) - 0.5
+  const dy = fbm2D(x, y, seed + 1) - 0.5
+  return fbm2D(x + dx * 2.0, y + dy * 2.0, seed + 2)
 }
 
 // =============================================================================
@@ -176,16 +182,16 @@ export function generateSmoothPaperSurface(
       const ny = y / scale
 
       data[idx] = clamp01(
-        0.05 + domainWarped2D(nx * 3.7, ny * 3.7, seed) * 0.15,
+        0.05 + domainWarped2D(nx * 29.6, ny * 29.6, seed) * 0.15,
       )
       data[idx + 1] = clamp01(
-        0.42 + fbm2D(nx * 7.3, ny * 7.3, seed + 100) * 0.13,
+        0.42 + fbm2D(nx * 58.4, ny * 58.4, seed + 100) * 0.13,
       )
       data[idx + 2] = clamp01(
-        0.08 + valueNoise2D(nx * 13.1, ny * 13.1, seed + 200) * 0.12,
+        0.08 + fbm2D(nx * 104.8, ny * 104.8, seed + 200) * 0.12,
       )
       data[idx + 3] = clamp01(
-        0.075 + valueNoise2D(nx * 5.3, ny * 5.3, seed + 300) * 0.075,
+        0.075 + fbm2D(nx * 42.4, ny * 42.4, seed + 300) * 0.075,
       )
     }
   }
@@ -220,16 +226,16 @@ export function generateColdPressSurface(
       const ny = y / scale
 
       data[idx] = clamp01(
-        0.3 + domainWarped2D(nx * 3.7, ny * 3.7, seed) * 0.35,
+        0.3 + domainWarped2D(nx * 29.6, ny * 29.6, seed) * 0.35,
       )
       data[idx + 1] = clamp01(
-        0.5 + domainWarped2D(nx * 5.1, ny * 5.1, seed + 100) * 0.25,
+        0.5 + domainWarped2D(nx * 40.8, ny * 40.8, seed + 100) * 0.25,
       )
       data[idx + 2] = clamp01(
-        0.3 + domainWarped2D(nx * 4.3, ny * 4.3, seed + 200) * 0.3,
+        0.3 + fbm2D(nx * 34.4, ny * 34.4, seed + 200) * 0.3,
       )
       data[idx + 3] = clamp01(
-        0.1 + valueNoise2D(nx * 5.0, ny * 5.0, seed + 300) * 0.2,
+        0.1 + fbm2D(nx * 40.0, ny * 40.0, seed + 300) * 0.2,
       )
     }
   }
