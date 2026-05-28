@@ -5,6 +5,7 @@
 //   Terminal B:  pnpm capture:substrate-tests
 //
 // Output: screenshots/substrate/report.json
+//         screenshots/substrate/overview.png
 //         screenshots/substrate/<scenarioId>.png
 //
 // Phase 3 intentionally captures not_implemented diagnostic cards so the
@@ -35,10 +36,22 @@ type ScenarioMeta = {
   readonly debugChannel: string
 }
 
-type ScenarioResult = {
+type ReportEntry = {
   readonly scenarioId: string
+  readonly title: string
+  readonly surface: string
+  readonly debugChannel: string
   readonly status: string
-  readonly metrics?: Record<string, unknown> | null
+  readonly screenshotPath: string
+  readonly expected: readonly string[]
+  readonly failureSigns: readonly string[]
+  readonly thresholds: Record<string, number | undefined>
+  readonly metrics: unknown | null
+  readonly humanReviewNotes: string
+  readonly llmReviewPrompt: string
+  readonly humanReviewStatus: string
+  readonly llmReviewStatus: string
+  readonly reviewerVerdict: string
 }
 
 const main = async (): Promise<void> => {
@@ -53,7 +66,7 @@ const main = async (): Promise<void> => {
   })
 
   try {
-    const context = await browser.newContext({ viewport: { width: 1400, height: 1200 } })
+    const context = await browser.newContext({ viewport: { width: 1600, height: 1200 } })
     const page = await context.newPage()
     page.on('pageerror', err => console.error(`[page error] ${err.message}`))
     page.on('console', msg => {
@@ -62,52 +75,96 @@ const main = async (): Promise<void> => {
       }
     })
 
+    // Navigate and switch to substrate QA tab
     await page.goto(`${ORIGIN}?deterministic=1`, { waitUntil: 'domcontentloaded' })
+    await page.evaluate(() => {
+      const btn = document.getElementById('tab-substrate-qa') as HTMLButtonElement | null
+      if (!btn) throw new Error('tab-substrate-qa not found')
+      btn.click()
+    })
     await page.waitForFunction(() => !!(window as any).__SUBSTRATE_QA__?.listScenarios)
 
     const scenarios = await page.evaluate<ScenarioMeta[]>(() =>
       (window as any).__SUBSTRATE_QA__.listScenarios(),
     )
 
-    const index: Array<ScenarioMeta & {
-      status: string
-      screenshot: string
-    }> = []
+    // Run all scenarios via the global API
+    const runResult = await page.evaluate(() =>
+      (window as any).__SUBSTRATE_QA__.runAll(),
+    )
 
-    for (const scenario of scenarios) {
-      const result = await captureScenario(page, scenario)
+    const reportEntries: ReportEntry[] = runResult.report ?? []
+
+    // Take individual scenario card screenshots
+    for (let i = 0; i < scenarios.length; i++) {
+      const scenario = scenarios[i]!
+      const entry = reportEntries[i]
+
+      // Click the scenario row to select it
+      await page.evaluate((id) => {
+        const row = document.querySelector(`[data-scenario-id="${CSS.escape(id)}"]`) as HTMLElement | null
+        if (!row) throw new Error(`Substrate QA row not found: ${id}`)
+        row.click()
+      }, scenario.id)
+
+      await page.waitForTimeout(200)
+
+      // Find the card element and screenshot it
+      const card = page.locator('.sq-qa-card')
+      if (await card.count() > 0) {
+        await page.addStyleTag({
+          content: `
+            html, body { height: auto !important; overflow: visible !important; }
+            body { display: block !important; }
+            body > nav.tab-bar, body > header.toolbar, body > footer.statusbar,
+            body > main, body > section#visual-tests, body > section#eval,
+            body > section#coloring-page, body > section#paint-source-qa,
+            body > section#live-material-qa, body > section#tuning-wizard {
+              display: none !important;
+            }
+            body.view-substrate-qa > section#substrate-qa {
+              display: block !important; overflow: visible !important;
+            }
+            .sq-qa-sidebar, .sq-qa-toolbar { display: none !important; }
+            .sq-qa-main, #substrate-qa-detail { overflow: visible !important; }
+            #substrate-qa-detail { width: 1048px !important; padding: 16px !important; }
+          `,
+        })
+        await card.waitFor({ state: 'visible' })
+        await card.scrollIntoViewIfNeeded()
+      }
+
       const screenshotPath = `${scenario.id}.png`
       await page.screenshot({ path: join(OUTDIR, screenshotPath), fullPage: true })
-      console.log(`${scenario.id}: ${result.status} -> ${screenshotPath}`)
-      index.push({
-        ...scenario,
-        status: result.status,
-        screenshot: screenshotPath,
-      })
+      console.log(`${scenario.id}: captured -> ${screenshotPath}`)
     }
+
+    // Take overview screenshot of the whole board
+    await page.evaluate(() => {
+      const btn = document.getElementById('tab-substrate-qa') as HTMLButtonElement | null
+      if (btn) btn.click()
+    })
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: join(OUTDIR, 'overview.png'), fullPage: true })
+    console.log('overview captured -> overview.png')
+
+    // Build report with screenshot paths filled in
+    const finalReport = reportEntries.map((entry, i) => ({
+      ...entry,
+      screenshotPath: `${scenarios[i]?.id ?? entry.scenarioId}.png`,
+    }))
 
     const report = {
       generatedAt: new Date().toISOString(),
       status: 'not_implemented',
       total: scenarios.length,
-      scenarios: index,
+      scenarios: finalReport,
     }
     await writeFile(join(OUTDIR, 'report.json'), JSON.stringify(report, null, 2))
     console.log(`\nSubstrate QA capture complete: ${scenarios.length} scenarios written to ${OUTDIR}/`)
   } finally {
     await browser.close()
   }
-}
-
-const captureScenario = async (page: Page, scenario: ScenarioMeta): Promise<ScenarioResult> => {
-  // Run the scenario through the global API
-  const result = await page.evaluate<ScenarioResult>((id) => {
-    const api = (window as any).__SUBSTRATE_QA__
-    if (!api) throw new Error('__SUBSTRATE_QA__ not found')
-    return api.runScenario(id)
-  }, scenario.id)
-
-  return result
 }
 
 main().catch(err => {

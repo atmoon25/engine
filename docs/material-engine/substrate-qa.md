@@ -114,3 +114,26 @@ summarising each scenario's status.
   diagnostic cards, since no dedicated substrate QA UI exists yet.
 - Metric functions are unit-tested with synthetic patterns but have not
   been validated against production-renderer output.
+
+## Phase 3 Review Readiness
+
+Phase 3 prepares the review infrastructure for Phase 4. Current state:
+- All scenarios return status 'not_implemented' — no substrate rendering exists yet
+- The QA review board is functional but shows placeholders
+- Metrics utilities are tested and working (8/8 tests pass)
+- Capture script is ready but captures placeholder cards
+- Manual review rubric: docs/material-engine/substrate-manual-review-rubric.md
+- LLM review rubric: docs/material-engine/substrate-llm-review-rubric.md
+
+Phase 4 will populate scenarios with real rendered substrate visuals.
+
+## Phase 4 Gate
+
+Phase 4 may NOT be approved unless:
+- [ ] capture:substrate-tests produces real rendered substrate screenshots
+- [ ] metrics are populated (not null)
+- [ ] Austin can manually review screenshots using the rubric
+- [ ] GPT-5.5/vision reviewer can inspect artifacts using the rubric
+- [ ] Beauty screenshots pass subjective review
+- [ ] Anti-grid metrics pass objective thresholds
+- [ ] No "not_implemented" status in final review

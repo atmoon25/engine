@@ -1,12 +1,12 @@
 import { listScenarios, runAll, runScenario } from './substrate-harness.js'
-import type { SubstrateQAScenario, SubstrateQAScenarioId, SubstrateMetricPacket } from './substrate-qa-types.js'
+import type { SubstrateQAScenario, SubstrateQAScenarioId, SubstrateMetricPacket, SubstrateQAReportEntry } from './substrate-qa-types.js'
 
 export const SUBSTRATE_QA_GLOBAL_KEY = '__SUBSTRATE_QA__'
 
 type SubstrateQAGlobal = {
   listScenarios(): readonly SubstrateQAScenario[]
-  runScenario(id: SubstrateQAScenarioId): Promise<{ scenario: SubstrateQAScenario; metrics: SubstrateMetricPacket | null }>
-  runAll(): Promise<{ scenarios: readonly SubstrateQAScenario[]; metrics: readonly SubstrateMetricPacket[] }>
+  runScenario(id: SubstrateQAScenarioId): Promise<{ scenario: SubstrateQAScenario; metrics: SubstrateMetricPacket | null; reportEntry?: SubstrateQAReportEntry }>
+  runAll(): Promise<{ scenarios: readonly SubstrateQAScenario[]; metrics: readonly SubstrateMetricPacket[]; report: SubstrateQAReportEntry[] }>
 }
 
 export const installSubstrateQAGlobal = (): void => {
