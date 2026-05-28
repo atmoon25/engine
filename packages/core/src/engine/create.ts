@@ -43,6 +43,7 @@ import type { OfficialEngineModule, ModuleContext } from '../types/module.js'
 import { getOperationDescriptor } from '../types/operation-catalog.js'
 import { createMaterialsModule } from '../modules/materials-module.js'
 import { SurfaceRegistry } from '../surfaces/surface-registry.js'
+import { createSurfaceSampler } from '../surfaces/surface-sampler.js'
 
 
 const resolvePerformance = (
@@ -283,6 +284,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
    */
   const paperTextures = new Set<string>()
   const surfaces = new SurfaceRegistry()
+  const surfaceSampler = createSurfaceSampler(surfaces)
 
   const docCtx = {
     get store() { return store },
@@ -331,6 +333,7 @@ export const createDrawingEngine = (options: CreateEngineOptions): DrawingEngine
     assets,
     paperTextures,
     surfaces,
+    surfaceSampler,
     emitChanged, emitFinalized, emitDebug,
     scheduleRender: () => scheduler.request(),
     stateMachine, modules, buildModuleContext,
