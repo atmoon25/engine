@@ -44,6 +44,7 @@
       body > section#coloring-page,
       body > section#paint-source-qa,
       body > section#live-material-qa,
+      body > section#substrate-qa,
       body > section#tuning-wizard { grid-area: content; overflow: hidden; }
       body > section#tuning-wizard > #tuning-wizard-root { width: 100%; height: 100%; }
       body > footer.statusbar { grid-area: footer; }
@@ -55,12 +56,14 @@
       body.view-tests > section#coloring-page { display: none; }
       body.view-tests > section#paint-source-qa { display: none; }
       body.view-tests > section#live-material-qa { display: none; }
+      body.view-tests > section#substrate-qa { display: none; }
       body.view-tests > section#tuning-wizard { display: none; }
       body.view-canvas > section#visual-tests { display: none; }
       body.view-canvas > section#eval { display: none; }
       body.view-canvas > section#coloring-page { display: none; }
       body.view-canvas > section#paint-source-qa { display: none; }
       body.view-canvas > section#live-material-qa { display: none; }
+      body.view-canvas > section#substrate-qa { display: none; }
       body.view-canvas > section#tuning-wizard { display: none; }
       body.view-eval > header.toolbar { display: none; }
       body.view-eval > main { display: none; }
@@ -68,6 +71,7 @@
       body.view-eval > section#coloring-page { display: none; }
       body.view-eval > section#paint-source-qa { display: none; }
       body.view-eval > section#live-material-qa { display: none; }
+      body.view-eval > section#substrate-qa { display: none; }
       body.view-eval > section#tuning-wizard { display: none; }
       body.view-coloring-page > header.toolbar { display: none; }
       body.view-coloring-page > main { display: none; }
@@ -75,6 +79,7 @@
       body.view-coloring-page > section#eval { display: none; }
       body.view-coloring-page > section#paint-source-qa { display: none; }
       body.view-coloring-page > section#live-material-qa { display: none; }
+      body.view-coloring-page > section#substrate-qa { display: none; }
       body.view-coloring-page > section#tuning-wizard { display: none; }
       body.view-paint-source-qa > header.toolbar { display: none; }
       body.view-paint-source-qa > main { display: none; }
@@ -82,6 +87,7 @@
       body.view-paint-source-qa > section#eval { display: none; }
       body.view-paint-source-qa > section#coloring-page { display: none; }
       body.view-paint-source-qa > section#live-material-qa { display: none; }
+      body.view-paint-source-qa > section#substrate-qa { display: none; }
       body.view-paint-source-qa > section#tuning-wizard { display: none; }
       body.view-tuning-wizard > header.toolbar { display: none; }
       body.view-tuning-wizard > main { display: none; }
@@ -96,7 +102,16 @@
       body.view-live-material-qa > section#eval { display: none; }
       body.view-live-material-qa > section#coloring-page { display: none; }
       body.view-live-material-qa > section#paint-source-qa { display: none; }
+      body.view-live-material-qa > section#substrate-qa { display: none; }
       body.view-live-material-qa > section#tuning-wizard { display: none; }
+      body.view-substrate-qa > header.toolbar { display: none; }
+      body.view-substrate-qa > main { display: none; }
+      body.view-substrate-qa > section#visual-tests { display: none; }
+      body.view-substrate-qa > section#eval { display: none; }
+      body.view-substrate-qa > section#coloring-page { display: none; }
+      body.view-substrate-qa > section#paint-source-qa { display: none; }
+      body.view-substrate-qa > section#live-material-qa { display: none; }
+      body.view-substrate-qa > section#tuning-wizard { display: none; }
 
       /* Brush Eval panel layout */
       section#eval {
@@ -876,7 +891,87 @@
         min-height: 0;
         background: var(--bg-app);
       }
-      .lm-qa-sidebar {
+      /* Substrate QA */
+      .sq-qa-sidebar {
+        width: 280px;
+        border-right: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-panel);
+        min-height: 0;
+      }
+      .sq-qa-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        padding: 8px 16px;
+        background: var(--bg-panel);
+        border-bottom: 1px solid var(--border);
+      }
+      .sq-qa-list { overflow-y: auto; padding: 6px; }
+      .sq-qa-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        cursor: pointer;
+        color: var(--text-muted);
+        font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+        margin-bottom: 3px;
+      }
+      .sq-qa-row:hover { background: var(--bg-input); color: var(--text); }
+      .sq-qa-row.selected { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+      .sq-qa-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sq-qa-badge {
+        flex-shrink: 0;
+        padding: 4px 8px;
+        border-radius: 999px;
+        font: 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+        text-transform: uppercase;
+      }
+      .sq-qa-badge.not_implemented { background: #49371c; color: #f3c46d; }
+      .sq-qa-badge.pass { background: #1c4937; color: #4ef3a0; }
+      .sq-qa-badge.warning { background: #49371c; color: #f3c46d; }
+      .sq-qa-badge.fail { background: #491c1c; color: #f35a5a; }
+      .sq-qa-status-pill.not_implemented { background: #49371c; color: #f3c46d; }
+      .sq-qa-status-pill.pass { background: #1c4937; color: #4ef3a0; }
+      .sq-qa-status-pill.warning { background: #49371c; color: #f3c46d; }
+      .sq-qa-status-pill.fail { background: #491c1c; color: #f35a5a; }
+      .sq-qa-main { min-width: 0; overflow: auto; }
+      .sq-qa-status { color: var(--text-muted); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      #substrate-qa-detail { padding: 16px; }
+      .sq-qa-card { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+      .sq-qa-card-header { display: flex; justify-content: space-between; gap: 16px; padding: 16px; border-bottom: 1px solid var(--border); }
+      .sq-qa-card-header h2 { margin: 0 0 4px 0; font-size: 20px; }
+      .sq-qa-card-header code { color: var(--text-muted); }
+      .sq-qa-status-pill { align-self: flex-start; padding: 5px 9px; border-radius: 999px; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; }
+      .sq-qa-status-pill.not_implemented { background: #49371c; color: #f3c46d; }
+      .sq-qa-meta-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--border); }
+      .sq-qa-meta-grid > div { background: var(--bg-elevated); padding: 10px; display: flex; flex-direction: column; gap: 4px; }
+      .sq-qa-meta-grid span { color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+      .sq-qa-meta-grid strong { color: var(--text); font-weight: 500; }
+      .sq-qa-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 16px; }
+      .sq-qa-columns section, .sq-qa-section, .sq-qa-result-panel { background: var(--bg-app); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin: 0 16px 12px; }
+      .sq-qa-columns section { margin: 0; }
+      .sq-qa-columns h3, .sq-qa-section h3, .sq-qa-preview h3 { margin: 0 0 8px 0; font-size: 13px; }
+      .sq-qa-columns li { margin-bottom: 6px; }
+      .sq-qa-muted { color: var(--text-muted); font-style: italic; }
+      .sq-qa-section pre { background: var(--bg-input); padding: 10px; border-radius: 6px; overflow-x: auto; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 200px; overflow-y: auto; }
+      .sq-qa-notes { width: 100%; background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; padding: 8px; color: var(--text); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
+      .sq-qa-review-row { display: flex; gap: 24px; }
+      .sq-qa-review-group { display: flex; align-items: center; gap: 8px; }
+      .sq-qa-review-label { color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+      .sq-qa-review-select { background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; color: var(--text); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .sq-qa-result-panel { margin-bottom: 16px; }
+      .sq-qa-result-panel pre { max-height: 300px; overflow: auto; background: var(--bg-input); padding: 10px; border-radius: 6px; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      #substrate-qa { display: flex; height: 100%; }
+      body:not(.view-substrate-qa) > section#substrate-qa { display: none; }
+
+            .lm-qa-sidebar {
         border-right: 1px solid var(--border);
         overflow: hidden;
         display: flex;
@@ -1119,6 +1214,7 @@
       <button class="tab" id="tab-coloring-page" role="tab" aria-selected="false" data-view="coloring-page">Coloring Page</button>
       <button class="tab" id="tab-paint-source-qa" role="tab" aria-selected="false" data-view="paint-source-qa">PaintSource QA</button>
       <button class="tab" id="tab-live-material-qa" role="tab" aria-selected="false" data-view="live-material-qa">Live Material QA</button>
+      <button class="tab" id="tab-substrate-qa" role="tab" aria-selected="false" data-view="substrate-qa">Substrate QA</button>
       <button class="tab" id="tab-tuning-wizard" role="tab" aria-selected="false" data-view="tuning-wizard">Engine Tuning Wizard</button>
     </nav>
 
@@ -1583,6 +1679,20 @@
 
     <section id="live-material-evidence" role="tabpanel" aria-labelledby="tab-live-material-qa">
       <div id="lm-evidence-root" data-evidence-root></div>
+    </section>
+    <section id="substrate-qa" role="tabpanel" aria-labelledby="tab-substrate-qa">
+      <aside class="sq-qa-sidebar">
+        <div class="sq-qa-list" id="substrate-qa-scenario-list" role="listbox" aria-label="Substrate QA scenarios"></div>
+      </aside>
+      <div class="sq-qa-main">
+        <div class="sq-qa-toolbar">
+          <button class="btn" id="substrate-qa-run-one" type="button">Run Selected</button>
+          <button class="btn" id="substrate-qa-run-all" type="button">Run All</button>
+          <button class="btn" id="substrate-qa-copy-json" type="button">Copy Report</button>
+          <span id="substrate-qa-status" class="sq-qa-status"></span>
+        </div>
+        <div id="substrate-qa-detail"></div>
+      </div>
     </section>
     <section id="paint-source-qa" role="tabpanel" aria-labelledby="tab-paint-source-qa">
       <aside class="ps-qa-sidebar">
