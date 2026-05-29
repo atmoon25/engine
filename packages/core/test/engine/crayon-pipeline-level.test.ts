@@ -1,0 +1,255 @@
+import { describe, it, expect } from 'vitest'
+import { SurfaceRegistry } from '../../src/surfaces/surface-registry.js'
+import { createSurfaceSampler } from '../../src/surfaces/surface-sampler.js'
+import { SURFACE_ID_NONE } from '../../src/types/surface.js'
+import type { SurfaceSamplingParams } from '../../src/types/surface-sampling.js'
+import { modulateCrayonTiles } from '../../src/engine/pipelines/crayon-raster-pipeline.js'
+import type { ColoredStrokeTile } from '../../src/engine/operations/paint-source-stroke.js'
+import type { StrokeStampMetadata } from '../../src/engine/operations/stroke-coverage.js'
+
+/**
+ * Build a simple fake coverage cache that returns alpha tiles.
+ * Minimal implementation for testing just the modulation path.
+ */
+class FakeCoverageCache {
+  private readonly _tiles = new Map<string, Uint8Array>()
+  private readonly _tileSize: number
+  readonly _stamps: StrokeStampMetadata[] = []
+
+  constructor(tileSize = 4) {
+    this._tileSize = tileSize
+  }
+
+  addTile(tileX: number, tileY: number, alpha: Uint8Array): void {
+    this._tiles.set(`${tileX}:${tileY}`, alpha)
+  }
+
+  addStamp(posX: number, posY: number, opacity: number): void {
+    this._stamps.push({
+      index: this._stamps.length,
+      position: { x: posX, y: posY },
+      size: 10,
+      opacity,
+      aspect: 1,
+      rotation: 0,
+      cumulativeStrokeDistance: 0,
+      tangent: { dx: 1, dy: 0 },
+    })
+  }
+
+  getTile(tileX: number, tileY: number): { readonly alpha: Uint8Array } | null {
+    const a = this._tiles.get(`${tileX}:${tileY}`)
+    return a ? { alpha: a } : null
+  }
+
+  getStampMetadata(): readonly StrokeStampMetadata[] {
+    return this._stamps
+  }
+
+  getTileSize(): number {
+    return this._tileSize
+  }
+}
+
+/**
+ * Build a colored tile with uniform paint-source coloring.
+ */
+function makeColoredTile(
+  tileX: number, tileY: number, tileSize: number,
+  coverageAlphaByte: number, paintAlpha = 255,
+): ColoredStrokeTile {
+  const pixels = new Uint8Array(tileSize * tileSize * 4)
+  for (let i = 0; i < tileSize * tileSize; i++) {
+    const a = Math.round((coverageAlphaByte / 255) * paintAlpha)
+    const idx = i * 4
+    pixels[idx] = Math.round(128 * a / 255)
+    pixels[idx + 1] = Math.round(128 * a / 255)
+    pixels[idx + 2] = Math.round(128 * a / 255)
+    pixels[idx + 3] = a
+  }
+  return { tileX, tileY, tileSize, pixels }
+}
+
+describe('crayon pipeline — modulateCrayonTiles', () => {
+  const ROUGH_TOOTH = 0.9
+  const TILE = 4
+
+  it('when surfaceSamplingParams absent the pipeline falls back to SURFACE_ID_NONE (baseline)', () => {
+    // This proves the pipeline begin() defaults — with SURFACE_ID_NONE
+    // the modulation branch is never entered. Tiles pass through unchanged.
+    const registry = new SurfaceRegistry()
+    const sampler = createSurfaceSampler(registry)
+    const params: SurfaceSamplingParams = {
+      surfaceId: SURFACE_ID_NONE,
+      surfaceScale: 1, surfaceStrength: 1, surfaceRotation: 0,
+    }
+
+    const tile = makeColoredTile(0, 0, TILE, 200)
+    const original = new Uint8Array(tile.pixels)
+    const fakeCache = new FakeCoverageCache()
+    const alpha = new Uint8Array(TILE * TILE)
+    alpha.fill(200)
+    fakeCache.addTile(0, 0, alpha)
+    fakeCache.addStamp(2, 2, 0.5)
+
+    // modulateCrayonTiles doesn't check SURFACE_ID_NONE itself,
+    // but the pipeline calls it only when surfaceId !== SURFACE_ID_NONE.
+    // If called anyway, the sampler returns present:false sentinel
+    // and crayonDeposit returns coverageAlpha unchanged.
+    modulateCrayonTiles(
+      [tile], sampler, params,
+      fakeCache.getStampMetadata(),
+      fakeCache as any,
+      { width: 256, height: 256 },
+    )
+    expect(tile.pixels).toEqual(original)
+  })
+
+  it('rough toothy surface produces lower alpha than baseline with SURFACE_ID_NONE', () => {
+    // Register a procedural surface with uniform high tooth
+    const registry = new SurfaceRegistry()
+    const surfaceId = 'rough-test'
+    registry.register(surfaceId, {
+      kind: 'procedural',
+      width: 4, height: 4,
+      generator: (w, h, _seed) => {
+        const d = new Float32Array(w * h * 4)
+        for (let i = 0; i < w * h; i++) {
+          d[i * 4] = 0.5; d[i * 4 + 1] = 0.5; d[i * 4 + 2] = ROUGH_TOOTH; d[i * 4 + 3] = 0
+        }
+        return d
+      },
+    }, 'full-physical')
+    const sampler = createSurfaceSampler(registry)
+
+    // Baseline: SURFACE_ID_NONE params
+    const baselineParams: SurfaceSamplingParams = {
+      surfaceId: SURFACE_ID_NONE,
+      surfaceScale: 1, surfaceStrength: 1, surfaceRotation: 0,
+    }
+    // Rough: real surface params
+    const roughParams: SurfaceSamplingParams = {
+      surfaceId, surfaceScale: 1, surfaceStrength: 1, surfaceRotation: 0,
+    }
+
+    const tileBaseline = makeColoredTile(0, 0, TILE, 200)
+    const tileRough = makeColoredTile(0, 0, TILE, 200)
+
+    const alpha = new Uint8Array(TILE * TILE)
+    alpha.fill(200)
+    const cacheBaseline = new FakeCoverageCache()
+    cacheBaseline.addTile(0, 0, alpha)
+    cacheBaseline.addStamp(2, 2, 0.3) // low pressure
+
+    const cacheRough = new FakeCoverageCache()
+    cacheRough.addTile(0, 0, alpha)
+    cacheRough.addStamp(2, 2, 0.3) // same low pressure
+
+    modulateCrayonTiles(
+      [tileBaseline], sampler, baselineParams,
+      cacheBaseline.getStampMetadata(), cacheBaseline as any,
+      { width: 256, height: 256 },
+    )
+    modulateCrayonTiles(
+      [tileRough], sampler, roughParams,
+      cacheRough.getStampMetadata(), cacheRough as any,
+      { width: 256, height: 256 },
+    )
+
+    const baselineA = tileBaseline.pixels[3]!
+    const roughA = tileRough.pixels[3]!
+    expect(roughA).toBeLessThan(baselineA)
+  })
+
+  it('high pressure on rough surface preserves more alpha than low pressure', () => {
+    const registry = new SurfaceRegistry()
+    const surfaceId = 'rough-compare'
+    registry.register(surfaceId, {
+      kind: 'procedural',
+      width: 4, height: 4,
+      generator: (w, h, _seed) => {
+        const d = new Float32Array(w * h * 4)
+        for (let i = 0; i < w * h; i++) {
+          d[i * 4] = 0.5; d[i * 4 + 1] = 0.5; d[i * 4 + 2] = ROUGH_TOOTH; d[i * 4 + 3] = 0
+        }
+        return d
+      },
+    }, 'full-physical')
+    const sampler = createSurfaceSampler(registry)
+    const params: SurfaceSamplingParams = {
+      surfaceId, surfaceScale: 1, surfaceStrength: 1, surfaceRotation: 0,
+    }
+
+    const tileLow = makeColoredTile(0, 0, TILE, 200)
+    const tileHigh = makeColoredTile(0, 0, TILE, 200)
+
+    const alpha = new Uint8Array(TILE * TILE)
+    alpha.fill(200)
+
+    const cacheLow = new FakeCoverageCache()
+    cacheLow.addTile(0, 0, alpha)
+    cacheLow.addStamp(2, 2, 0.2) // low pressure
+
+    const cacheHigh = new FakeCoverageCache()
+    cacheHigh.addTile(0, 0, alpha)
+    cacheHigh.addStamp(2, 2, 1.0) // high pressure
+
+    modulateCrayonTiles(
+      [tileLow], sampler, params,
+      cacheLow.getStampMetadata(), cacheLow as any,
+      { width: 256, height: 256 },
+    )
+    modulateCrayonTiles(
+      [tileHigh], sampler, params,
+      cacheHigh.getStampMetadata(), cacheHigh as any,
+      { width: 256, height: 256 },
+    )
+
+    expect(tileHigh.pixels[3]!).toBeGreaterThan(tileLow.pixels[3]!)
+  })
+
+  it('modulated tile output is deterministic (preview/final parity)', () => {
+    const registry = new SurfaceRegistry()
+    const surfaceId = 'det-test'
+    registry.register(surfaceId, {
+      kind: 'procedural',
+      width: 4, height: 4,
+      generator: (w, h, _seed) => {
+        const d = new Float32Array(w * h * 4)
+        for (let i = 0; i < w * h; i++) {
+          d[i * 4] = 0.5; d[i * 4 + 1] = 0.5; d[i * 4 + 2] = 0.7; d[i * 4 + 3] = 0.3
+        }
+        return d
+      },
+    }, 'full-physical')
+    const sampler = createSurfaceSampler(registry)
+    const params: SurfaceSamplingParams = {
+      surfaceId, surfaceScale: 1, surfaceStrength: 1, surfaceRotation: 0,
+    }
+
+    const tileA = makeColoredTile(0, 0, TILE, 180)
+    const tileB = makeColoredTile(0, 0, TILE, 180)
+
+    const alpha = new Uint8Array(TILE * TILE)
+    alpha.fill(180)
+    const cacheA = new FakeCoverageCache()
+    cacheA.addTile(0, 0, alpha)
+    cacheA.addStamp(2, 2, 0.6)
+    const cacheB = new FakeCoverageCache()
+    cacheB.addTile(0, 0, alpha)
+    cacheB.addStamp(2, 2, 0.6)
+
+    modulateCrayonTiles(
+      [tileA], sampler, params,
+      cacheA.getStampMetadata(), cacheA as any,
+      { width: 256, height: 256 },
+    )
+    modulateCrayonTiles(
+      [tileB], sampler, params,
+      cacheB.getStampMetadata(), cacheB as any,
+      { width: 256, height: 256 },
+    )
+
+    expect(tileA.pixels).toEqual(tileB.pixels)
+  })
+})

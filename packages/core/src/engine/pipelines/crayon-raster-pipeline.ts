@@ -35,6 +35,68 @@ export type CrayonRasterPipelineState = PipelineStrokeState & {
   dirty: DirtyTracker
 }
 
+/**
+ * Apply crayon substrate modulation to an array of colored tiles.
+ * Exported for testability — called by the pipeline's appendInput.
+ * Mutates the tile pixel arrays in place.
+ */
+export function modulateCrayonTiles(
+  tiles: readonly ColoredStrokeTile[],
+  sampler: SurfaceSampler,
+  params: SurfaceSamplingParams,
+  stampsMeta: readonly import('../operations/stroke-coverage.js').StrokeStampMetadata[],
+  coverage: import('../operations/stroke-coverage.js').StrokeCoverageCache,
+  documentSize: import('../../types/primitives.js').Size,
+): void {
+  const tileSize = tiles.length > 0 ? tiles[0]!.tileSize : 128
+
+  for (const tile of tiles) {
+    const tileX = tile.tileX
+    const tileY = tile.tileY
+    const tileOriginX = tileX * tileSize
+    const tileOriginY = tileY * tileSize
+    const cov = coverage.getTile(tileX, tileY)
+
+    for (let r = 0; r < tileSize; r++) {
+      const docY = tileOriginY + (tileSize - 1 - r)
+      if (docY < 0 || docY >= documentSize.height) continue
+      for (let lx = 0; lx < tileSize; lx++) {
+        const localIdx = r * tileSize + lx
+        const docX = tileOriginX + lx
+        if (docX < 0 || docX >= documentSize.width) continue
+
+        const coverageAlpha = cov ? (cov.alpha[localIdx] ?? 0) / 255 : 0
+        if (coverageAlpha <= 0) continue
+
+        const nearestStamp = stampsMeta.length > 0
+          ? stampsMeta.reduce((best, st) => {
+              const dx = docX + 0.5 - st.position.x
+              const dy = docY + 0.5 - st.position.y
+              const d2 = dx * dx + dy * dy
+              return d2 < best.d2 ? { st, d2 } : best
+            }, { st: stampsMeta[0]!, d2: Number.POSITIVE_INFINITY })
+          : null
+        const pressure = nearestStamp?.st.opacity ?? 0.5
+        const passCount = Math.max(1, nearestStamp ? Math.round(nearestStamp.st.opacity * 2) : 1)
+
+        const sample = sampler.sample({ x: docX + 0.5, y: docY + 0.5 }, params)
+        const result = crayonDeposit({ coverageAlpha, pressure, surface: sample, passCount })
+
+        const pixel4 = localIdx * 4
+        const existingA = tile.pixels[pixel4 + 3]! / 255
+        if (existingA > 0) {
+          const newA = result.depositAlpha * (existingA / coverageAlpha)
+          const clamped = Math.max(0, Math.min(1, newA))
+          tile.pixels[pixel4] = Math.round(tile.pixels[pixel4]! * (clamped / existingA))
+          tile.pixels[pixel4 + 1] = Math.round(tile.pixels[pixel4 + 1]! * (clamped / existingA))
+          tile.pixels[pixel4 + 2] = Math.round(tile.pixels[pixel4 + 2]! * (clamped / existingA))
+          tile.pixels[pixel4 + 3] = Math.round(clamped * 255)
+        }
+      }
+    }
+  }
+}
+
 export const createCrayonRasterPipeline = (): MaterialPipeline => ({
   routeKind: 'crayon-raster',
 
@@ -48,8 +110,11 @@ export const createCrayonRasterPipeline = (): MaterialPipeline => ({
       config.brush.texture?.mapping as 'document' | 'per-stroke' | 'per-stamp' | undefined,
       config.resolvedPaintSamplingSpace ?? 'document',
     )
-    // Use host-provided surface sampling params if available (tests, future Phase 7),
-    // otherwise default to SURFACE_ID_NONE (no substrate modulation).
+    // Phase 6 accepts surfaceSamplingParams through PipelineContext for tests
+    // and future wiring of document/layer substrate params. Normal demo strokes
+    // do not yet supply active substrate selection — this pipeline intentionally
+    // falls back to SURFACE_ID_NONE (paint-source-raster-equivalent behavior)
+    // until the substrate selection bridge lands in a later phase.
     const surfaceParams = ctx.surfaceSamplingParams ?? resolveSurfaceLayerParams()
     return ok({
       strokeId: config.strokeId,
@@ -91,61 +156,17 @@ export const createCrayonRasterPipeline = (): MaterialPipeline => ({
 
     // Apply crayon substrate modulation if sampler is available
     if (s.surfaceSampler && s.surfaceParams.surfaceId !== SURFACE_ID_NONE) {
-      const sampler = s.surfaceSampler
-      const params = s.surfaceParams
-      const stampsMeta = s.cache.getStampMetadata()
-
+      modulateCrayonTiles(
+        colored,
+        s.surfaceSampler,
+        s.surfaceParams,
+        s.cache.getStampMetadata(),
+        s.cache,
+        documentSize,
+      )
       for (const tile of colored) {
-        const tileX = tile.tileX
-        const tileY = tile.tileY
-        const tileOriginX = tileX * tileSize
-        const tileOriginY = tileY * tileSize
-        const coverage = s.cache.getTile(tileX, tileY)
-
-        for (let r = 0; r < tileSize; r++) {
-          const docY = tileOriginY + (tileSize - 1 - r)
-          if (docY < 0 || docY >= documentSize.height) continue
-          for (let lx = 0; lx < tileSize; lx++) {
-            const localIdx = r * tileSize + lx
-            const docX = tileOriginX + lx
-            if (docX < 0 || docX >= documentSize.width) continue
-
-            const coverageAlpha = coverage ? (coverage.alpha[localIdx] ?? 0) / 255 : 0
-            if (coverageAlpha <= 0) continue
-
-            // Estimate pressure and pass count from nearest stamp metadata.
-            // StrokeStampMetadata carries opacity as a pressure proxy —
-            // higher stamp opacity implies higher applied pressure.
-            const nearestStamp = stampsMeta.length > 0
-              ? stampsMeta.reduce((best, st) => {
-                  const dx = docX + 0.5 - st.position.x
-                  const dy = docY + 0.5 - st.position.y
-                  const d2 = dx * dx + dy * dy
-                  return d2 < best.d2 ? { st, d2 } : best
-                }, { st: stampsMeta[0]!, d2: Number.POSITIVE_INFINITY })
-              : null
-            const pressure = nearestStamp?.st.opacity ?? 0.5
-            const passCount = Math.max(1, nearestStamp ? Math.round(nearestStamp.st.opacity * 2) : 1)
-
-            const sample = sampler.sample({ x: docX + 0.5, y: docY + 0.5 }, params)
-            const result = crayonDeposit({ coverageAlpha, pressure, surface: sample, passCount })
-
-            // Scale pixel alpha by ratio of depositAlpha to coverageAlpha
-            const pixel4 = localIdx * 4
-            const existingA = tile.pixels[pixel4 + 3]! / 255
-            if (existingA > 0) {
-              const newA = result.depositAlpha * (existingA / coverageAlpha)
-              const clamped = Math.max(0, Math.min(1, newA))
-              tile.pixels[pixel4] = Math.round(tile.pixels[pixel4]! * (clamped / existingA))
-              tile.pixels[pixel4 + 1] = Math.round(tile.pixels[pixel4 + 1]! * (clamped / existingA))
-              tile.pixels[pixel4 + 2] = Math.round(tile.pixels[pixel4 + 2]! * (clamped / existingA))
-              tile.pixels[pixel4 + 3] = Math.round(clamped * 255)
-            }
-          }
-        }
-        // Track dirty region for finalize and store modulated tiles
-        s.modulatedTiles.set(`${tileX}:${tileY}`, tile)
-        s.dirty.add(tileX * tileSize, tileY * tileSize, tileSize)
+        s.modulatedTiles.set(`${tile.tileX}:${tile.tileY}`, tile)
+        s.dirty.add(tile.tileX * tileSize, tile.tileY * tileSize, tileSize)
       }
     } else {
       // No substrate modulation — store tiles as-is for preview/final parity
