@@ -250,6 +250,9 @@ export { resolveSurfaceLayerParams } from './materials/surface-params.js'
 export type { SurfaceRegistration } from './surfaces/surface-registry.js'
 export type { SurfaceSample, SurfaceSamplingParams, SurfaceSampler } from './types/surface-sampling.js'
 
+export { crayonDeposit } from './materials/crayon-deposit.js'
+export type { CrayonDepositParams, CrayonDepositResult } from './materials/crayon-deposit.js'
+
 export type { SurfaceProfileId, SurfaceProfileMeta } from './types/surface.js'
 export { BUILT_IN_SURFACE_PROFILES } from './types/surface.js'
 export {

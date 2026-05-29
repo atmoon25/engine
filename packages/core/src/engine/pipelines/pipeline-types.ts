@@ -11,6 +11,7 @@ import type { ModuleContext } from '../../types/module.js'
 import type { StampCommand } from '../../types/renderer.js'
 import type { ProcessedPoint } from '../../stroke/point-history.js'
 import type { SurfaceSampler } from '../../types/surface-sampling.js'
+import type { SurfaceSamplingParams } from '../../types/surface-sampling.js'
 
 export type MaterialStrokeRouteKind =
   | 'classic-raster'
@@ -18,6 +19,7 @@ export type MaterialStrokeRouteKind =
   | 'watercolor-wet'
   | 'live-material-acrylic'
   | 'live-material-oil'
+  | 'crayon-raster'
 
 export type PipelineStrokeState = {
   readonly strokeId: StrokeId
@@ -33,6 +35,7 @@ export type PipelineContext = {
   store: SnapshotStore | null
   buildModuleContext: () => ModuleContext
   surfaceSampler?: SurfaceSampler
+  surfaceSamplingParams?: SurfaceSamplingParams
 }
 
 export interface MaterialPipeline {
