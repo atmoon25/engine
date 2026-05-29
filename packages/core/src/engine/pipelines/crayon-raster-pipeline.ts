@@ -113,8 +113,8 @@ export const createCrayonRasterPipeline = (): MaterialPipeline => ({
     // Phase 6 accepts surfaceSamplingParams through PipelineContext for tests
     // and future wiring of document/layer substrate params. Normal demo strokes
     // do not yet supply active substrate selection — this pipeline intentionally
-    // falls back to SURFACE_ID_NONE (paint-source-raster-equivalent behavior)
-    // until the substrate selection bridge lands in a later phase.
+    // falls back to SURFACE_ID_NONE (visually equivalent fallback to
+    // paint-source-raster behavior) until the substrate bridge lands.
     const surfaceParams = ctx.surfaceSamplingParams ?? resolveSurfaceLayerParams()
     return ok({
       strokeId: config.strokeId,
@@ -154,25 +154,42 @@ export const createCrayonRasterPipeline = (): MaterialPipeline => ({
 
     const tileSize = s.cache.getTileSize()
 
-    // Apply crayon substrate modulation if sampler is available
+    // Apply crayon substrate modulation if sampler is available.
+    // Clone tiles first — colorCoverageWithPaintSource may return
+    // pixel buffers owned by the paint-aware cache. Mutating them
+    // in place would corrupt later colorCoverageWithPaintSource calls
+    // that encounter the same dirty tile again mid-stroke.
     if (s.surfaceSampler && s.surfaceParams.surfaceId !== SURFACE_ID_NONE) {
+      const crayonTiles = colored.map(tile => ({
+        tileX: tile.tileX,
+        tileY: tile.tileY,
+        tileSize: tile.tileSize,
+        pixels: new Uint8Array(tile.pixels),
+      }))
       modulateCrayonTiles(
-        colored,
+        crayonTiles,
         s.surfaceSampler,
         s.surfaceParams,
         s.cache.getStampMetadata(),
         s.cache,
         documentSize,
       )
-      for (const tile of colored) {
+      for (const tile of crayonTiles) {
         s.modulatedTiles.set(`${tile.tileX}:${tile.tileY}`, tile)
         s.dirty.add(tile.tileX * tileSize, tile.tileY * tileSize, tileSize)
       }
     } else {
-      // No substrate modulation — store tiles as-is for preview/final parity
+      // No substrate modulation — store tiles as-is for preview/final parity.
+      // Still clone to avoid cache-mutation risk.
       for (const tile of colored) {
-        s.modulatedTiles.set(`${tile.tileX}:${tile.tileY}`, tile)
-        s.dirty.add(tile.tileX * tileSize, tile.tileY * tileSize, tileSize)
+        const safe = {
+          tileX: tile.tileX,
+          tileY: tile.tileY,
+          tileSize: tile.tileSize,
+          pixels: new Uint8Array(tile.pixels),
+        }
+        s.modulatedTiles.set(`${safe.tileX}:${safe.tileY}`, safe)
+        s.dirty.add(safe.tileX * tileSize, safe.tileY * tileSize, tileSize)
       }
     }
 

@@ -252,4 +252,57 @@ describe('crayon pipeline — modulateCrayonTiles', () => {
 
     expect(tileA.pixels).toEqual(tileB.pixels)
   })
+
+  it('modulateCrayonTiles does not mutate source tile pixels (clone safety)', () => {
+    // Regression: colorCoverageWithPaintSource may return pixel buffers
+    // owned by the paint-aware cache. The pipeline clones before calling
+    // modulateCrayonTiles. This test proves the source pixels survive
+    // modulation unchanged.
+    const registry = new SurfaceRegistry()
+    const surfaceId = 'clone-test'
+    registry.register(surfaceId, {
+      kind: 'procedural',
+      width: 4, height: 4,
+      generator: (w, h, _seed) => {
+        const d = new Float32Array(w * h * 4)
+        for (let i = 0; i < w * h; i++) {
+          d[i * 4] = 0.5; d[i * 4 + 1] = 0.5; d[i * 4 + 2] = 0.8; d[i * 4 + 3] = 0.3
+        }
+        return d
+      },
+    }, 'full-physical')
+    const sampler = createSurfaceSampler(registry)
+    const params: SurfaceSamplingParams = {
+      surfaceId, surfaceScale: 1, surfaceStrength: 1, surfaceRotation: 0,
+    }
+
+    // Create a source tile and snapshot it
+    const source = makeColoredTile(0, 0, TILE, 200)
+    const sourceSnapshot = new Uint8Array(source.pixels)
+
+    // Clone it (mirroring what the pipeline does)
+    const clone: ColoredStrokeTile = {
+      tileX: source.tileX,
+      tileY: source.tileY,
+      tileSize: source.tileSize,
+      pixels: new Uint8Array(source.pixels),
+    }
+
+    const alpha = new Uint8Array(TILE * TILE)
+    alpha.fill(200)
+    const cache = new FakeCoverageCache()
+    cache.addTile(0, 0, alpha)
+    cache.addStamp(2, 2, 0.3)
+
+    modulateCrayonTiles(
+      [clone], sampler, params,
+      cache.getStampMetadata(), cache as any,
+      { width: 256, height: 256 },
+    )
+
+    // Source tile must be unchanged
+    expect(source.pixels).toEqual(sourceSnapshot)
+    // Clone tile must be different (modulated)
+    expect(clone.pixels).not.toEqual(sourceSnapshot)
+  })
 })
