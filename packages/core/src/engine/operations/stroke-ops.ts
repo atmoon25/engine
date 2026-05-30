@@ -719,10 +719,10 @@ export const beginStrokeOp = (
   const isWatercolorStroke = locked.value.brush.material?.family === 'watercolor'
     && layer.kind === 'material_raster'
     && layer.materialFamily === 'watercolor'
-  // Wire classic-raster and paint-source-raster through pipelines.
+  // Wire classic-raster, paint-source-raster, and crayon-raster through pipelines.
   // Watercolor and live-material stay on old WeakMap paths for now.
   const pipeline = pipelineRegistry.get(route.kind)
-  if (pipeline && (route.kind === 'classic-raster' || route.kind === 'paint-source-raster')) {
+  if (pipeline && (route.kind === 'classic-raster' || route.kind === 'paint-source-raster' || route.kind === 'crayon-raster')) {
     const pipelineCtx = buildPipelineContext(ctx, locked.value.targetLayerId)
     const state = pipeline.begin(locked.value, pipelineCtx)
     if (state.ok) {
