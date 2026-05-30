@@ -191,17 +191,23 @@ pipelineRegistry.register('crayon-raster', createCrayonRasterPipeline())
 
 const pipelineStrokeStates = new WeakMap<ManagedSession, PipelineStrokeState>()
 
-const buildPipelineContext = (ctx: StrokeOpsContext): PipelineContext => {
-  // Phase 7: Read active layer's material params for surface fields.
-  // Every material layer stores surfaceId / surfaceScale / surfaceStrength /
-  // surfaceRotation in its materialParams. Extract them so the pipeline
-  // receives active substrate params rather than falling through to
-  // SURFACE_ID_NONE defaults.
+const buildPipelineContext = (
+  ctx: StrokeOpsContext,
+  targetLayerId?: import('../../types/ids.js').LayerId,
+): PipelineContext => {
+  // Phase 7: Read the stroke's target layer material params for surface fields.
+  // Uses the explicit targetLayerId (from the stroke config) when available —
+  // this is the canonical source because strokes always target a specific layer.
+  // Falls back to snapshot.activeLayerId for callers that don't carry a stroke
+  // context (e.g. non-pipeline paths that still build a context).
+  // TODO(phase-8): If all callers acquire targetLayerId (e.g. from the stroke
+  // session or renderer state), remove the activeLayerId fallback entirely.
   let surfaceSamplingParams: SurfaceSamplingParams | undefined
   if (ctx.store) {
     const snapshot = ctx.store.getSnapshot()
-    if (snapshot.activeLayerId) {
-      const layer = findLayer(snapshot, snapshot.activeLayerId)
+    const layerId = targetLayerId ?? snapshot.activeLayerId
+    if (layerId) {
+      const layer = findLayer(snapshot, layerId)
       if (layer && layer.kind === 'material_raster' && layer.materialParams) {
         const mp = layer.materialParams as Readonly<Record<string, unknown>>
         if (typeof mp.surfaceId === 'string' && mp.surfaceId !== SURFACE_ID_NONE) {
@@ -284,7 +290,7 @@ const drawStampsOrSplats = (
   if (pipelineState) {
     const pipeline = pipelineRegistry.get(pipelineState.pipelineKind)
     if (pipeline) {
-      const pipelineCtx = buildPipelineContext(ctx)
+      const pipelineCtx = buildPipelineContext(ctx, managed.session.config.targetLayerId)
       pipeline.appendInput(pipelineState, pipelineCtx, stamps, processedPoints)
       return
     }
@@ -717,7 +723,7 @@ export const beginStrokeOp = (
   // Watercolor and live-material stay on old WeakMap paths for now.
   const pipeline = pipelineRegistry.get(route.kind)
   if (pipeline && (route.kind === 'classic-raster' || route.kind === 'paint-source-raster')) {
-    const pipelineCtx = buildPipelineContext(ctx)
+    const pipelineCtx = buildPipelineContext(ctx, locked.value.targetLayerId)
     const state = pipeline.begin(locked.value, pipelineCtx)
     if (state.ok) {
       pipelineStrokeStates.set(managed, state.value)
@@ -995,7 +1001,7 @@ export const finalizeStrokeOp = (
   if (pipelineState) {
     const pipeline = pipelineRegistry.get(pipelineState.pipelineKind)
     if (pipeline) {
-      const pipelineCtx = buildPipelineContext(ctx)
+      const pipelineCtx = buildPipelineContext(ctx, managed.session.config.targetLayerId)
       const result = pipeline.finalize(pipelineState, pipelineCtx)
       if (result.ok) {
         undoPayload = result.value.undoPayload
