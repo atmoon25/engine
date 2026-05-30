@@ -14,6 +14,7 @@ import type { HistoryStore } from '../../history/store.js'
 import type { HistoryPayload } from '../../types/history.js'
 import type { DrawingRenderer } from '../../types/renderer.js'
 import { findLayer } from '../../document/layer-lookup.js'
+import { SURFACE_ID_NONE } from '../../types/surface.js'
 import { validateInputEvent } from '../../input/validate.js'
 import { flattenMoveSamples } from '../../input/normalize-samples.js'
 import { DirtyTracker } from '../../history/dirty-tracker.js'
@@ -35,7 +36,7 @@ import type { RegionMapRegistry } from '../../regions/region-map-registry.js'
 import type { PaintImageRegistry } from '../../paint/paint-image-registry.js'
 import type { AssetRegistry } from '../../registry/asset-registry.js'
 import type { SurfaceRegistry } from '../../surfaces/surface-registry.js'
-import type { SurfaceSampler } from '../../types/surface-sampling.js'
+import type { SurfaceSampler, SurfaceSamplingParams } from '../../types/surface-sampling.js'
 
 import { resolveRasterConstraint } from '../../constraints/constraint-resolver.js'
 import { isPointAllowedByConstraint } from '../../constraints/constraint-evaluator.js'
@@ -190,15 +191,42 @@ pipelineRegistry.register('crayon-raster', createCrayonRasterPipeline())
 
 const pipelineStrokeStates = new WeakMap<ManagedSession, PipelineStrokeState>()
 
-const buildPipelineContext = (ctx: StrokeOpsContext): PipelineContext => ({
-  renderer: ctx.renderer,
-  modules: ctx.modules,
-  sessions: ctx.sessions,
-  history: ctx.history,
-  store: ctx.store,
-  buildModuleContext: ctx.buildModuleContext,
-  surfaceSampler: ctx.surfaceSampler,
-})
+const buildPipelineContext = (ctx: StrokeOpsContext): PipelineContext => {
+  // Phase 7: Read active layer's material params for surface fields.
+  // Every material layer stores surfaceId / surfaceScale / surfaceStrength /
+  // surfaceRotation in its materialParams. Extract them so the pipeline
+  // receives active substrate params rather than falling through to
+  // SURFACE_ID_NONE defaults.
+  let surfaceSamplingParams: SurfaceSamplingParams | undefined
+  if (ctx.store) {
+    const snapshot = ctx.store.getSnapshot()
+    if (snapshot.activeLayerId) {
+      const layer = findLayer(snapshot, snapshot.activeLayerId)
+      if (layer && layer.kind === 'material_raster' && layer.materialParams) {
+        const mp = layer.materialParams as Readonly<Record<string, unknown>>
+        if (typeof mp.surfaceId === 'string' && mp.surfaceId !== SURFACE_ID_NONE) {
+          surfaceSamplingParams = {
+            surfaceId: mp.surfaceId,
+            surfaceScale: typeof mp.surfaceScale === 'number' ? mp.surfaceScale : 1,
+            surfaceStrength: typeof mp.surfaceStrength === 'number' ? mp.surfaceStrength : 1,
+            surfaceRotation: typeof mp.surfaceRotation === 'number' ? mp.surfaceRotation : 0,
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    renderer: ctx.renderer,
+    modules: ctx.modules,
+    sessions: ctx.sessions,
+    history: ctx.history,
+    store: ctx.store,
+    buildModuleContext: ctx.buildModuleContext,
+    surfaceSampler: ctx.surfaceSampler,
+    ...(surfaceSamplingParams !== undefined ? { surfaceSamplingParams } : {}),
+  }
+}
 
 const isPaintSourceStroke = (managed: ManagedSession): boolean =>
   paintSourceStrokes.has(managed)

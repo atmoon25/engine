@@ -98,6 +98,13 @@ for (const { ref, build } of DEFAULT_PAPER_ASSETS) {
   engine.registerPaperTexture(ref, build())
 }
 
+// Phase 7: Register built-in substrate surfaces for crayon + future brushes.
+// These are always available so the surface selector can list them.
+for (const profile of BUILT_IN_SURFACE_PROFILES) {
+  const source = createBuiltInSurfaceSource(profile.id, 256, 256)
+  engine.registerSurface(profile.id, source)
+}
+
 const created = engine.createDocument({
   id: documentId('demo'),
   name: 'Demo',
@@ -116,10 +123,18 @@ const layerRes = engine.addLayer({
   kind: 'material_raster',
   name: 'Layer 1',
   materialFamily: 'watercolor',
-  materialParams: { ...DEFAULT_WATERCOLOR_LAYER_PARAMS },
+  materialParams: {
+    ...DEFAULT_WATERCOLOR_LAYER_PARAMS,
+    surfaceId: 'cold-press-paper',
+    surfaceScale: 1,
+    surfaceStrength: 1,
+    surfaceRotation: 0,
+  },
 })
 if (!layerRes.ok) throw new Error(layerRes.error.message)
 engine.setActiveLayer(layerRes.value.layerId)
+// Track active layer id for surface selector
+let currentLayerId = layerRes.value.layerId
 
 // Substrate capture mode: register the requested surface and set it active
 if (substrateCaptureMode) {
@@ -140,6 +155,43 @@ if (substrateCaptureMode) {
 }
 
 const palette = wireColorPalette()
+
+// Phase 7: Surface selector — sets the active layer's surfaceId.
+const surfaceSelect = document.getElementById('surface-select') as HTMLSelectElement | null
+if (surfaceSelect) {
+  const noneOpt = document.createElement('option')
+  noneOpt.value = 'none'
+  noneOpt.textContent = 'None (flat)'
+  surfaceSelect.appendChild(noneOpt)
+  for (const profile of BUILT_IN_SURFACE_PROFILES) {
+    const opt = document.createElement('option')
+    opt.value = profile.id
+    opt.textContent = profile.name
+    surfaceSelect.appendChild(opt)
+  }
+  surfaceSelect.value = 'cold-press-paper'
+
+  surfaceSelect.addEventListener('change', () => {
+    const val = surfaceSelect.value
+    const snapshot = engine.getSnapshot()
+    const activeLayer = snapshot.layers.find(l => l.id === currentLayerId)
+    const existing = (activeLayer?.kind === 'material_raster' && activeLayer.materialParams)
+      ? { ...activeLayer.materialParams as Readonly<Record<string, unknown>> }
+      : {}
+    if (val === 'none') {
+      engine.setLayerMaterialParams(currentLayerId, { ...existing, surfaceId: 'none' })
+    } else {
+      engine.setLayerMaterialParams(currentLayerId, {
+        ...existing,
+        surfaceId: val,
+        surfaceScale: 1,
+        surfaceStrength: 1,
+        surfaceRotation: 0,
+      })
+    }
+  })
+}
+
 const toolbar = wireBrushToolbar({ engine, workbench })
 
 // Bucket tool — the fill itself is an engine primitive (`engine.fillAtPoint`);
