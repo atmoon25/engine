@@ -6,6 +6,7 @@ import {
   buildDocumentPresentation,
   BUILT_IN_SURFACE_PROFILES,
   createBuiltInSurfaceSource,
+  crayonSubstrateReviewPreset,
 } from '@drawtopia/engine-core'
 import { createWebGLRenderer } from '@drawtopia/engine-renderer-webgl'
 import { createWebInputAdapter, standardPolicy, noneRejection, fromEngineViewport, screenToDocumentPoint } from '@drawtopia/engine-web'
@@ -154,10 +155,68 @@ if (substrateCaptureMode) {
   }
 }
 
+// Register the substrate review preset so the demo toolbar can select it.
+// This preset has no internal texture noise — substrate effects are visible.
+engine.registerBrush(crayonSubstrateReviewPreset)
+
 const palette = wireColorPalette()
+
+// Phase 7: Substrate surface tints for renderer underlay.
+// Maps surface profile id to a warm paper tint for visual confirmation.
+const SURFACE_TINTS: Record<string, { readonly r: number; readonly g: number; readonly b: number; readonly a: number }> = {
+  'smooth-paper': { r: 0.97, g: 0.96, b: 0.92, a: 1 },
+  'cold-press-paper': { r: 0.94, g: 0.90, b: 0.83, a: 1 },
+  'fine-canvas': { r: 0.91, g: 0.88, b: 0.82, a: 1 },
+}
 
 // Phase 7: Surface selector — sets the active layer's surfaceId.
 const surfaceSelect = document.getElementById('surface-select') as HTMLSelectElement | null
+const surfaceStatus = document.getElementById('surface-status') as HTMLElement | null
+const reviewToggle = document.getElementById('substrate-review-toggle') as HTMLInputElement | null
+const reviewStrength = document.getElementById('substrate-review-strength') as HTMLInputElement | null
+const reviewStrengthVal = document.getElementById('substrate-review-strength-val') as HTMLElement | null
+
+const updateSurfaceStatus = () => {
+  if (!surfaceStatus) return
+  const snapshot = engine.getSnapshot()
+  const activeLayer = snapshot.layers.find(l => l.id === currentLayerId)
+  const mp = activeLayer?.kind === 'material_raster' && activeLayer.materialParams
+    ? activeLayer.materialParams as Readonly<Record<string, unknown>>
+    : null
+  if (!mp || mp.surfaceId === 'none' || mp.surfaceId === undefined) {
+    surfaceStatus.textContent = 'Surface: none (flat)'
+  } else {
+    const name = BUILT_IN_SURFACE_PROFILES.find(p => p.id === mp.surfaceId)?.name ?? String(mp.surfaceId)
+    const strength = typeof mp.surfaceStrength === 'number' ? mp.surfaceStrength : 1
+    const mode = reviewToggle?.checked ? ' [Review mode]' : ''
+    surfaceStatus.textContent = `Surface: ${name} (s=${strength.toFixed(1)})${mode}`
+  }
+}
+
+/// Set the active surface: update layer params, renderer tint, and status text.
+const applySurface = (val: string, strength: number) => {
+  const snapshot = engine.getSnapshot()
+  const activeLayer = snapshot.layers.find(l => l.id === currentLayerId)
+  const existing = (activeLayer?.kind === 'material_raster' && activeLayer.materialParams)
+    ? { ...activeLayer.materialParams as Readonly<Record<string, unknown>> }
+    : {}
+  if (val === 'none') {
+    engine.setLayerMaterialParams(currentLayerId, { ...existing, surfaceId: 'none', surfaceStrength: strength })
+    renderer.setActiveSubstrate?.(null, { r: 1, g: 1, b: 1, a: 1 })
+  } else {
+    engine.setLayerMaterialParams(currentLayerId, {
+      ...existing,
+      surfaceId: val,
+      surfaceScale: 1,
+      surfaceStrength: strength,
+      surfaceRotation: 0,
+    })
+    const tint = SURFACE_TINTS[val] ?? { r: 0.94, g: 0.90, b: 0.83, a: 1 }
+    renderer.setActiveSubstrate?.(val, tint)
+  }
+  updateSurfaceStatus()
+}
+
 if (surfaceSelect) {
   const noneOpt = document.createElement('option')
   noneOpt.value = 'none'
@@ -172,25 +231,37 @@ if (surfaceSelect) {
   surfaceSelect.value = 'cold-press-paper'
 
   surfaceSelect.addEventListener('change', () => {
-    const val = surfaceSelect.value
-    const snapshot = engine.getSnapshot()
-    const activeLayer = snapshot.layers.find(l => l.id === currentLayerId)
-    const existing = (activeLayer?.kind === 'material_raster' && activeLayer.materialParams)
-      ? { ...activeLayer.materialParams as Readonly<Record<string, unknown>> }
-      : {}
-    if (val === 'none') {
-      engine.setLayerMaterialParams(currentLayerId, { ...existing, surfaceId: 'none' })
-    } else {
-      engine.setLayerMaterialParams(currentLayerId, {
-        ...existing,
-        surfaceId: val,
-        surfaceScale: 1,
-        surfaceStrength: 1,
-        surfaceRotation: 0,
-      })
+    const st = reviewToggle?.checked && reviewStrength
+      ? parseFloat(reviewStrength.value)
+      : 1
+    applySurface(surfaceSelect.value, st)
+  })
+}
+
+// Review mode toggle: amplify substrate strength for visible comparison.
+if (reviewToggle) {
+  reviewToggle.addEventListener('change', () => {
+    const st = reviewToggle.checked && reviewStrength
+      ? parseFloat(reviewStrength.value)
+      : 1
+    applySurface(surfaceSelect?.value ?? 'none', st)
+    updateSurfaceStatus()
+  })
+}
+
+// Review strength slider: 1–10, default 5 for exaggerated effect.
+if (reviewStrength && reviewStrengthVal) {
+  reviewStrengthVal.textContent = reviewStrength.value
+  reviewStrength.addEventListener('input', () => {
+    reviewStrengthVal.textContent = reviewStrength.value
+    if (reviewToggle?.checked) {
+      applySurface(surfaceSelect?.value ?? 'none', parseFloat(reviewStrength.value))
     }
   })
 }
+
+// Initial status display
+updateSurfaceStatus()
 
 const toolbar = wireBrushToolbar({ engine, workbench })
 

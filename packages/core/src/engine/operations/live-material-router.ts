@@ -73,7 +73,7 @@ export const decideMaterialStrokeRoute = (
   }
 
   // Crayon substrate-reactive route
-  if (input.brush.id === 'preset-crayon') {
+  if (input.brush.id === 'preset-crayon' || input.brush.id === 'preset-crayon-substrate-review') {
     if (hasPaintSourceRasterCoverage(input.lockedConfig)) {
       return { kind: 'crayon-raster', reason: 'crayon brush on paint_raster layer' }
     }

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest'
 import { createDrawingEngine } from '../../src/engine/create.js'
 import { MockRenderer } from '../helpers/mock-renderer.js'
 import { documentId } from '../../src/types/ids.js'
-import { crayonPreset } from '../../src/brush/presets.js'
+import { crayonPreset, crayonSubstrateReviewPreset } from '../../src/brush/presets.js'
 import { beginEvent, endEvent } from '../helpers/input-fixtures.js'
 import type { BrushTextureSource } from '../../src/types/renderer.js'
 
@@ -42,6 +42,7 @@ describe('crayon normal stroke routing', () => {
     // mapping='per-stroke' — the crayon-raster route returns 'crayon-raster'
     // when resolvedBrushCoverage is present and brush.id === 'preset-crayon'.
     engine.registerBrush(crayonPreset)
+    engine.registerBrush(crayonSubstrateReviewPreset)
 
     // Register a texture asset so lockStrokeConfig resolves brush coverage
     // for the crayon's per-stroke texture mapping (needed for the
@@ -100,5 +101,43 @@ describe('crayon normal stroke routing', () => {
     const crayonEntry = configLog.find(e => e.config.brush.id === 'preset-crayon')
     expect(crayonEntry).toBeDefined()
     expect(crayonEntry!.config.targetLayerId).toBe(testLayerId)
+  })
+
+  it('preset-crayon-substrate-review routes through crayon-raster pipeline', () => {
+    // The review preset must also route through crayon-raster so it
+    // receives surfaceSamplingParams and SurfaceSampler modulation.
+    const beginResult = engine.beginStroke(
+      {
+        brushId: 'preset-crayon-substrate-review',
+        paint: { kind: 'solid', color: { r: 0.3, g: 0.2, b: 0.1, a: 1 } },
+        toolMode: 'draw',
+        layerId: testLayerId,
+        paintSamplingSpace: 'document',
+      },
+      beginEvent(30, 30, 0),
+    )
+    expect(beginResult.ok).toBe(true)
+    if (!beginResult.ok) return
+
+    const strokeId = beginResult.value.strokeId
+
+    // Append input — should go through the pipeline path
+    engine.appendInput(strokeId, {
+      kind: 'move',
+      samples: [{
+        pointerId: 1, pointerType: 'mouse', phase: 'move',
+        x: 40, y: 35, timestamp: 5,
+        pressure: 0.5, tiltX: 0, tiltY: 0, isPrimary: true,
+      }],
+    })
+
+    // Finalize — should succeed (proves pipeline was started for review preset)
+    const finalResult = engine.finalizeStroke(strokeId, endEvent(40, 35, 10))
+    expect(finalResult.ok).toBe(true)
+
+    // Confirm the review preset was registered and routed
+    const configLog = renderer.getActiveConfigLog()
+    const reviewEntry = configLog.find(e => e.config.brush.id === 'preset-crayon-substrate-review')
+    expect(reviewEntry).toBeDefined()
   })
 })
