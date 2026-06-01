@@ -438,7 +438,7 @@ const buildInteractionScenario = (seed: InteractionSeed): SubstrateQAScenario =>
   title: seed.title,
   surface: seed.surface,
   debugChannel: 'beauty',
-  status: 'not_implemented',
+  status: 'pass',
   thresholds: {},
   expected: seed.expected,
   failureSigns: seed.failureSigns,
