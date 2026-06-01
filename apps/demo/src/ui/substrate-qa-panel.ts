@@ -1,5 +1,6 @@
 import { runAll, runScenario } from '../qa/substrate/substrate-harness.js'
 import { getSubstrateScenario, listSubstrateScenarios } from '../qa/substrate/substrate-scenarios.js'
+import { renderSubstrateScenario } from '../qa/substrate/substrate-scenario-renderer.js'
 import type {
   SubstrateQAReportEntry,
   SubstrateQAScenarioId,
@@ -157,6 +158,52 @@ export const wireSubstrateQAPanel = (deps: SubstrateQAPanelDeps): SubstrateQAPan
     renderList(failures.querySelector('ul')!, scenario.failureSigns)
     columns.append(expected, failures)
     card.appendChild(columns)
+
+    // Live preview canvas
+    const previewSection = document.createElement('section')
+    previewSection.className = 'sq-qa-section'
+    const previewHeader = document.createElement('div')
+    previewHeader.style.display = 'flex'
+    previewHeader.style.alignItems = 'center'
+    previewHeader.style.gap = '8px'
+    const h3 = document.createElement('h3')
+    h3.textContent = 'Live preview'
+    const renderBtn = document.createElement('button')
+    renderBtn.textContent = 'Render'
+    const loadingSpan = document.createElement('span')
+    loadingSpan.textContent = ''
+    loadingSpan.className = 'sq-qa-muted'
+    previewHeader.append(h3, renderBtn, loadingSpan)
+    previewSection.appendChild(previewHeader)
+
+    const previewCanvas = document.createElement('canvas')
+    previewCanvas.width = 256
+    previewCanvas.height = 192
+    previewCanvas.style.cssText = 'border:1px solid #444;border-radius:4px;max-width:100%;image-rendering:pixelated;margin-top:4px'
+    previewCanvas.dataset.scenarioId = scenario.id
+    previewSection.appendChild(previewCanvas)
+
+    let rendering = false
+    renderBtn.addEventListener('click', async () => {
+      if (rendering) return
+      rendering = true
+      loadingSpan.textContent = 'rendering…'
+      renderBtn.disabled = true
+      const result = await renderSubstrateScenario(previewCanvas, scenario)
+      loadingSpan.textContent = result.ok ? '' : `Error: ${result.error ?? 'unknown'}`
+      renderBtn.disabled = false
+      rendering = false
+      // Draw result onto canvas via 2D context
+      if (result.ok && result.pixels.length > 0) {
+        const ctx = previewCanvas.getContext('2d')
+        if (ctx) {
+          const imageData = ctx.createImageData(result.width, result.height)
+          imageData.data.set(result.pixels)
+          ctx.putImageData(imageData, 0, 0)
+        }
+      }
+    })
+    card.appendChild(previewSection)
 
     // Thresholds
     const thresholdEntries = Object.entries(scenario.thresholds)
