@@ -190,11 +190,36 @@ export const wireSubstrateQAPanel = (deps: SubstrateQAPanelDeps): SubstrateQAPan
       loadingSpan.textContent = 'rendering…'
       renderBtn.disabled = true
       const result = await renderSubstrateScenario(previewCanvas, scenario)
-      loadingSpan.textContent = result.ok ? '' : `Error: ${result.error ?? 'unknown'}`
+      const diag = result.diagnostics
+
+      // Build debug info
+      const debugLines: string[] = []
+      debugLines.push(`Stage: ${diag.strokeStage}`)
+      debugLines.push(`Canvas: ${result.width}x${result.height}`)
+      debugLines.push(`Non-white pixels: ${diag.nonWhitePixels}`)
+      debugLines.push(`Non-transparent pixels: ${diag.nonTransparentPixels}`)
+      if (result.error) debugLines.push(`Error: ${result.error}`)
+
+      // Pixel validation
+      const hasContent = diag.nonWhitePixels > 50
+      let statusText: string
+      if (!result.ok && result.error) {
+        statusText = `Error: ${result.error}`
+        loadingSpan.style.color = 'red'
+      } else if (hasContent) {
+        statusText = `Rendered ✓ (${diag.nonWhitePixels} non-white px)`
+        loadingSpan.style.color = 'green'
+      } else {
+        statusText = `Rendered but BLANK (no non-white pixels)`
+        loadingSpan.style.color = 'red'
+      }
+      loadingSpan.textContent = statusText
+      loadingSpan.style.fontSize = '0.8em'
       renderBtn.disabled = false
       rendering = false
-      // Draw result onto canvas via 2D context
-      if (result.ok && result.pixels.length > 0) {
+
+      // Draw pixel data onto the PREVIEW canvas via 2D context
+      if (result.pixels.length > 0) {
         const ctx = previewCanvas.getContext('2d')
         if (ctx) {
           const imageData = ctx.createImageData(result.width, result.height)
@@ -202,6 +227,15 @@ export const wireSubstrateQAPanel = (deps: SubstrateQAPanelDeps): SubstrateQAPan
           ctx.putImageData(imageData, 0, 0)
         }
       }
+
+      // Show debug info below canvas
+      const existingDebug = previewCanvas.parentElement?.querySelector('.sq-qa-debug')
+      if (existingDebug) existingDebug.remove()
+      const debugPre = document.createElement('pre')
+      debugPre.className = 'sq-qa-debug'
+      debugPre.style.cssText = 'font-size:0.7em;color:#888;margin-top:4px;max-height:100px;overflow:auto'
+      debugPre.textContent = debugLines.join('\n')
+      previewCanvas.insertAdjacentElement('afterend', debugPre)
     })
     card.appendChild(previewSection)
 
