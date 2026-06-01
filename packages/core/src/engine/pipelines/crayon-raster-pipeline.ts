@@ -85,11 +85,12 @@ export function modulateCrayonTiles(
         const pixel4 = localIdx * 4
         const existingA = tile.pixels[pixel4 + 3]! / 255
         if (existingA > 0) {
-          const newA = result.depositAlpha * (existingA / coverageAlpha)
+          const newA = result.depositAlpha
           const clamped = Math.max(0, Math.min(1, newA))
-          tile.pixels[pixel4] = Math.round(tile.pixels[pixel4]! * (clamped / existingA))
-          tile.pixels[pixel4 + 1] = Math.round(tile.pixels[pixel4 + 1]! * (clamped / existingA))
-          tile.pixels[pixel4 + 2] = Math.round(tile.pixels[pixel4 + 2]! * (clamped / existingA))
+          // Dry crayon: substrate modulation controls coverage (alpha)
+          // by leaving paper gaps — it does not darken the pigment.
+          // RGB stays unchanged; the source-over composite in finalize
+          // naturally shows white paper through transparent pixels.
           tile.pixels[pixel4 + 3] = Math.round(clamped * 255)
         }
       }

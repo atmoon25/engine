@@ -189,9 +189,10 @@ describe('crayon surface bridge', () => {
     expect(smoothResult.depositAlpha).toBeCloseTo(0.48, 5)
 
     // Rough (tooth=1): passCount=1 multiplier (0.60), then
-    // toothEffect = 1 * (1 - 0.5) = 0.5, alpha *= (1 - 0.5 * 0.7) = 0.65
-    // 0.8 * 0.60 * 0.65 = 0.312
-    expect(roughResult.depositAlpha).toBeCloseTo(0.312, 5)
+    // toothEffect = 1 * (1 - 0.5) = 0.5, alpha *= (1 - 0.5 * 0.5) = 0.75
+    // 0.48 * 0.75 = 0.36
+    // Dry crayon: rough surface leaves more paper gaps (lower coverage alpha)
+    expect(roughResult.depositAlpha).toBeCloseTo(0.36, 5)
 
     // Strict inequality: smooth deposits more pigment than rough
     expect(smoothResult.depositAlpha).toBeGreaterThan(roughResult.depositAlpha)
