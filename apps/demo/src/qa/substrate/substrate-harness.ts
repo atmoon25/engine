@@ -14,7 +14,6 @@ import {
 
 export const listScenarios = (): readonly SubstrateQAScenario[] => listSubstrateScenarios()
 
-
 /** Deterministic hash of a string for seed generation. */
 function hashString(s: string): number {
   let hash = 0
@@ -52,7 +51,16 @@ export const runScenario = async (
     throw new Error(`Substrate QA scenario not found: ${id}`)
   }
 
-  // Map surface name to generator
+  // Interaction scenarios (crayon strokes) — skip metric generation.
+  // These are visual-review-only scenarios. The engine draws a stroke
+  // modulated by the surface, and the reviewer inspects the result.
+  if (scenario.brushId) {
+    const metrics: SubstrateMetricPacket | null = null
+    const reportEntry = buildReportEntry(scenario, metrics)
+    return { scenario, metrics, reportEntry }
+  }
+
+  // Blank surface scenarios — generate surface and run metrics
   const surfaceGenMap: Record<string, (w: number, h: number, s: number) => Float32Array> = {
     'smooth-paper': generateSmoothPaperSurface,
     'cold-press': generateColdPressSurface,
@@ -61,7 +69,6 @@ export const runScenario = async (
 
   const generator = surfaceGenMap[scenario.surface]
   if (!generator) {
-    // Unknown surface — return null metrics
     const metrics: SubstrateMetricPacket | null = null
     const reportEntry = buildReportEntry(scenario, metrics)
     return { scenario, metrics, reportEntry }
@@ -70,13 +77,11 @@ export const runScenario = async (
   const GEN_SIZE = 256
   const genSeed = hashString(scenario.id)
 
-  // Generate the surface
   let surfaceData = generator(GEN_SIZE, GEN_SIZE, genSeed)
 
   // For grid artifact sweep: add a checkerboard overlay to verify the metric catches it
   if (scenario.id === 'substrate-grid-artifact-sweep') {
     const checkerboard = makeCheckerboardTestPattern(GEN_SIZE, GEN_SIZE)
-    // Blend checkerboard into height channel at 30% opacity
     for (let i = 0; i < GEN_SIZE * GEN_SIZE; i++) {
       const idx = i * 4
       surfaceData[idx] = surfaceData[idx]! * 0.7 + checkerboard[i]! * 0.3
@@ -96,14 +101,12 @@ export const runScenario = async (
     weaveChannel[i] = surfaceData[idx + 3]!
   }
 
-  // Run metrics
   const gridScore = measureGridAutocorrelation(heightChannel, GEN_SIZE, GEN_SIZE)
   const heightStats = measureChannelHistogram(heightChannel)
   const absorbencyStats = measureChannelHistogram(absorbencyChannel)
   const toothStats = measureChannelHistogram(toothChannel)
   const weaveStats = measureChannelHistogram(weaveChannel)
 
-  // Validate all values are in [0, 1]
   let valuesInRange = true
   for (let i = 0; i < surfaceData.length; i++) {
     if (surfaceData[i]! < 0 || surfaceData[i]! > 1) {
@@ -112,7 +115,6 @@ export const runScenario = async (
     }
   }
 
-  // Compute status
   let status: SubstrateQAScenario['status']
   if (gridScore < 0.3 && valuesInRange) {
     status = 'pass'

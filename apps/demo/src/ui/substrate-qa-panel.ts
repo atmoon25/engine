@@ -130,6 +130,10 @@ export const wireSubstrateQAPanel = (deps: SubstrateQAPanelDeps): SubstrateQAPan
       ['Surface', scenario.surface],
       ['Debug channel', scenario.debugChannel],
       ['Reviewer verdict', reviewLabels[reviewStatus]],
+      ...(scenario.brushId ? [['Brush', scenario.brushId] as [string, string]] : []),
+      ...(scenario.pressure !== undefined ? [['Pressure', String(scenario.pressure)] as [string, string]] : []),
+      ...(scenario.passCount !== undefined ? [['Passes', String(scenario.passCount)] as [string, string]] : []),
+      ...(scenario.reviewStrength !== undefined ? [['Review strength', `×${String(scenario.reviewStrength)}`] as [string, string]] : []),
     ]
     for (const [key, value] of metaRows) {
       const item = document.createElement('div')
