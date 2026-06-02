@@ -79,6 +79,47 @@ export const crayonPreset: BrushDefinition = {
 }
 
 /**
+ * Crayon substrate review preset — stripped of internal noise/jitter so
+ * SurfaceSampler tooth/height modulation is clearly visible.
+ * Same crayon-raster pipeline, same substrate bridge, same SurfaceSampler.
+ * Only differences:
+ *   - shape.hardness: higher (0.90 vs 0.40) for a clean stamp
+ *   - texture: none (no internal noise to mask substrate effects)
+ *   - jitter: zero (no position/size/opacity scatter)
+ *   - stamp.opacity: 1.0 (dense fill, substrate modulation on alpha is legible)
+ *   - spacing: tighter for solid coverage
+ *
+ * Use this preset paired with the "Substrate Review" toggle to compare
+ * crayon behavior across smooth-paper, cold-press-paper, and fine-canvas.
+ */
+export const crayonSubstrateReviewPreset: BrushDefinition = {
+  id: 'preset-crayon-substrate-review',
+  name: 'Crayon (Substrate Review)',
+  family: 'sketch',
+  description: 'Clean brush for substrate QA — no internal noise, full opacity, tight spacing.',
+  stamp: { size: 40, opacity: 1.0 },
+  path: {
+    spacing: { base: 0.08, minDistance: 0.3 },
+    smoothing: { mode: 'ema', amount: 0.35 },
+  },
+  shape: { kind: 'soft-circle', hardness: 0.90 },
+  // Minimal crayon texture to route through crayon-raster pipeline.
+  // Very fine grain (scale=100) makes the internal noise nearly invisible
+  // so substrate modulation from SurfaceSampler is what drives the visible difference.
+  texture: {
+    kind: 'crayon',
+    mapping: 'per-stroke',
+    scale: 100,
+  },
+  dynamics: {
+    pressure: { sizeInfluence: 0.10, opacityInfluence: 0.0 },
+  },
+  composite: {
+    strokeOpacity: 1.0,
+  },
+}
+
+/**
  * Watercolor — soft, low-hardness round, wide spacing with stroke-level
  * opacity to simulate pigment pooling. Speed makes the stroke ride lighter,
  * mimicking a fast wet brush losing pigment. The simplified bleed comes from

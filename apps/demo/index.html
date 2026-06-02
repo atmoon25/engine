@@ -1324,6 +1324,28 @@
 
         <div class="divider"></div>
 
+        <div class="group">
+          <label>
+            Surface:
+            <select id="surface-select"></select>
+          </label>
+          <span class="val" id="surface-status" style="font-size:0.8em;color:#888;margin-left:6px">Surface: —</span>
+        </div>
+
+        <div class="group" style="flex-direction:column;align-items:stretch;gap:4px">
+          <label class="toggle">
+            <input type="checkbox" id="substrate-review-toggle" />
+            Substrate Review (×5 strength)
+          </label>
+          <div style="display:flex;align-items:center;gap:6px;padding-left:4px">
+            <span class="name" style="font-size:0.8em">Boost</span>
+            <input id="substrate-review-strength" type="range" min="1" max="10" value="5" step="0.5" style="flex:1" />
+            <span class="val" id="substrate-review-strength-val" style="width:2.5em;text-align:center">5</span>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
         <div class="group" id="overlay-toggles">
           <label class="toggle"><input type="checkbox" id="toggle-smoothing" /> Smoothing</label>
           <label class="toggle"><input type="checkbox" id="toggle-spacing" /> Spacing</label>

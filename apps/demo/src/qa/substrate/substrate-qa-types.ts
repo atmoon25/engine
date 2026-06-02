@@ -9,6 +9,7 @@ export type SubstrateReviewStatus = 'not_reviewed' | 'pass' | 'warning' | 'fail'
 
 export type SubstrateQAScenario = {
   readonly id: SubstrateQAScenarioId
+  readonly group: string
   readonly title: string
   readonly surface: string
   readonly debugChannel: SubstrateDebugChannel
@@ -21,6 +22,14 @@ export type SubstrateQAScenario = {
     readonly channelStddevMin?: number
     readonly channelStddevMax?: number
   }
+  /** Optional brush preset id for stroke-based scenarios. */
+  readonly brushId?: string
+  /** Optional stroke pressure (0-1). */
+  readonly pressure?: number
+  /** Optional number of passes. */
+  readonly passCount?: number
+  /** Optional review strength multiplier. */
+  readonly reviewStrength?: number
 }
 
 export type SubstrateMetricPacket = {

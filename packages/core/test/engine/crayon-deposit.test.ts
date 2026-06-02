@@ -31,101 +31,95 @@ describe('crayonDeposit', () => {
     expect(result.depositAlpha).toBeCloseTo(0.8, 5)
   })
 
-  it('pass 1 applies ~0.6x reduction', () => {
+  it('neutral surface with moderate pressure deposits fully', () => {
     const result = crayonDeposit({
       coverageAlpha: 1.0,
       pressure: 0.5,
       surface: defaultSurface,
       passCount: 1,
     })
-    // pass 1 = 0.60, neutral tooth (0) -> no effect, neutral height (0.5) -> no effect
-    expect(result.depositAlpha).toBeCloseTo(0.60, 5)
+    // neutral height(0.5), tooth(0): rawContact = 0.5
+    // threshold at pressure=0.5: 0.27, smoothstep(0.5, 0.27, 0.39) = 1.0
+    expect(result.depositAlpha).toBeCloseTo(1.0, 3)
   })
 
-  it('pass 2 applies ~0.8x (higher than pass 1)', () => {
-    const pass1 = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 0.5, surface: defaultSurface, passCount: 1,
-    })
-    const pass2 = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 0.5, surface: defaultSurface, passCount: 2,
-    })
-    expect(pass2.depositAlpha).toBeGreaterThan(pass1.depositAlpha)
-    expect(pass2.depositAlpha).toBeCloseTo(0.80, 5)
-  })
-
-  it('pass 3 applies ~0.95x (higher than pass 2)', () => {
-    const pass2 = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 0.5, surface: defaultSurface, passCount: 2,
-    })
-    const pass3 = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 0.5, surface: defaultSurface, passCount: 3,
-    })
-    expect(pass3.depositAlpha).toBeGreaterThan(pass2.depositAlpha)
-    expect(pass3.depositAlpha).toBeCloseTo(0.95, 5)
-  })
-
-  it('tooth 1 + pressure 0 reduces significantly', () => {
-    const roughSurface: SurfaceSample = { ...defaultSurface, tooth: 1 }
+  it('deep valley (height=0.25, tooth=1) with no pressure drops out significantly', () => {
+    const valley: SurfaceSample = { ...defaultSurface, height: 0.25, tooth: 1 }
     const result = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 0, surface: roughSurface, passCount: 1,
+      coverageAlpha: 1.0, pressure: 0, surface: valley, passCount: 1,
     })
-    // pass 1=0.60, tooth 1 * (1-0) = 1, coverage *= (1 - 1*0.7) = 0.3
-    // 0.60 * 0.30 = 0.18
-    expect(result.depositAlpha).toBeCloseTo(0.18, 5)
+    // rawContact = 0.25 * (1 + 0.6) = 0.40
+    // threshold = 0.38, smoothstep(0.40, 0.38, 0.50): ~0.16
+    expect(result.depositAlpha).toBeLessThan(0.5)
   })
 
-  it('tooth 1 + pressure 1 cancels tooth reduction', () => {
-    const roughSurface: SurfaceSample = { ...defaultSurface, tooth: 1 }
+  it('same valley with high pressure fills the gap', () => {
+    const valley: SurfaceSample = { ...defaultSurface, height: 0.25, tooth: 1 }
+    const lowPressure = crayonDeposit({
+      coverageAlpha: 1.0, pressure: 0, surface: valley, passCount: 1,
+    })
+    const highPressure = crayonDeposit({
+      coverageAlpha: 1.0, pressure: 1, surface: valley, passCount: 1,
+    })
+    // High pressure (1): threshold = 0.38 - 0.22 = 0.16
+    // smoothstep(0.40, 0.16, 0.28): 0.40 > 0.28 => 1.0
+    expect(highPressure.depositAlpha).toBeGreaterThan(lowPressure.depositAlpha)
+    expect(highPressure.depositAlpha).toBeCloseTo(1.0, 2)
+  })
+
+  it('high peak (height=0.7) on any surface deposits fully at any pressure', () => {
+    const peak: SurfaceSample = { ...defaultSurface, height: 0.7, tooth: 1 }
     const result = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 1, surface: roughSurface, passCount: 1,
+      coverageAlpha: 1.0, pressure: 0, surface: peak, passCount: 1,
     })
-    // pressure 1 => toothEffect = 1 * 0 = 0, no tooth reduction
-    expect(result.depositAlpha).toBeCloseTo(0.60, 5)
+    // rawContact = 0.7 * (1 + 0.6) = 1.12
+    // threshold = 0.38, smoothstep(1.12, 0.38, 0.50): 1.0
+    expect(result.depositAlpha).toBeGreaterThan(0.95)
   })
 
-  it('height 1.0 reduces vs height 0.5', () => {
-    const tallSurface: SurfaceSample = { ...defaultSurface, height: 1.0 }
-    const resultTall = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 0.5, surface: tallSurface, passCount: 1,
+  it('repeated passes on valley fill gaps progressively', () => {
+    const valley: SurfaceSample = { ...defaultSurface, height: 0.3, tooth: 0.8 }
+    const pass1Result = crayonDeposit({
+      coverageAlpha: 1.0, pressure: 0, surface: valley, passCount: 1,
     })
-    const resultNeutral = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 0.5, surface: defaultSurface, passCount: 1,
+    const pass4Result = crayonDeposit({
+      coverageAlpha: 1.0, pressure: 0, surface: valley, passCount: 4,
     })
-    expect(resultTall.depositAlpha).toBeLessThan(resultNeutral.depositAlpha)
-    // height 1.0: heightDelta = (1.0-0.5)*0.20 = 0.10, coverage *= 0.90
-    expect(resultTall.depositAlpha).toBeCloseTo(0.60 * 0.90, 5)
+    // passCount lowers threshold: pass 1: 0.38, pass 4: 0.38 - 3*0.07 = 0.17
+    expect(pass4Result.depositAlpha).toBeGreaterThan(pass1Result.depositAlpha)
   })
 
-  it('height 0.0 increases vs height 0.5', () => {
-    const lowSurface: SurfaceSample = { ...defaultSurface, height: 0.0 }
-    const resultLow = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 0.5, surface: lowSurface, passCount: 1,
+  it('low height valley produces less deposit than high height peak on rough surface', () => {
+    const valley: SurfaceSample = { ...defaultSurface, height: 0.3, tooth: 0.5 }
+    const peak: SurfaceSample = { ...defaultSurface, height: 0.7, tooth: 0.5 }
+    const pressure = 0.3
+    const valleyResult = crayonDeposit({
+      coverageAlpha: 1.0, pressure, surface: valley, passCount: 1,
     })
-    const resultNeutral = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 0.5, surface: defaultSurface, passCount: 1,
+    const peakResult = crayonDeposit({
+      coverageAlpha: 1.0, pressure, surface: peak, passCount: 1,
     })
-    expect(resultLow.depositAlpha).toBeGreaterThan(resultNeutral.depositAlpha)
-    // height 0.0: heightDelta = (0.0-0.5)*0.20 = -0.10, coverage *= 1.10
-    expect(resultLow.depositAlpha).toBeCloseTo(0.60 * 1.10, 5)
+    expect(peakResult.depositAlpha).toBeGreaterThan(valleyResult.depositAlpha)
+  })
+
+  it('high weave causes more dropout than low weave on same height', () => {
+    const lowWeave: SurfaceSample = { ...defaultSurface, height: 0.5, tooth: 0.5, weave: 0 }
+    const highWeave: SurfaceSample = { ...defaultSurface, height: 0.5, tooth: 0.5, weave: 1 }
+    const lowResult = crayonDeposit({
+      coverageAlpha: 1.0, pressure: 0, surface: lowWeave, passCount: 1,
+    })
+    const highResult = crayonDeposit({
+      coverageAlpha: 1.0, pressure: 0, surface: highWeave, passCount: 1,
+    })
+    // Weave adds directional thread gap dropout
+    expect(highResult.depositAlpha).toBeLessThanOrEqual(lowResult.depositAlpha)
   })
 
   it('result is clamped to [0, 1]', () => {
-    // Extreme negative height modulation pushing above 1
-    const extremeLow: SurfaceSample = { ...defaultSurface, height: 0 }
     const r1 = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 0, surface: extremeLow, passCount: 3,
+      coverageAlpha: 1.0, pressure: 0.5, surface: defaultSurface, passCount: 1,
     })
-    // pass 3 = 0.95, heightDelta = -0.10, coverage *= 1.10, tooth=0 => 0.95*1.10 = 1.045, clamped to 1
     expect(r1.depositAlpha).toBeLessThanOrEqual(1)
     expect(r1.depositAlpha).toBeGreaterThanOrEqual(0)
-
-    // Extreme values that push below 0
-    const extremeRough: SurfaceSample = { ...defaultSurface, tooth: 1 }
-    const r2 = crayonDeposit({
-      coverageAlpha: 1.0, pressure: 0, surface: extremeRough, passCount: 1,
-    })
-    // 0.60 * 0.30 = 0.18 — still positive
-    expect(r2.depositAlpha).toBeLessThanOrEqual(1)
-    expect(r2.depositAlpha).toBeGreaterThanOrEqual(0)
   })
 })

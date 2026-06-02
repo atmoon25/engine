@@ -2,7 +2,7 @@ export { createDrawingEngine } from './engine/create.js'
 export { validateBrushDefinition } from './brush/validate.js'
 export {
   builtInBrushPresets,
-  pencilPreset, markerPreset, crayonPreset, watercolorPreset, eraserPreset,
+  pencilPreset, markerPreset, crayonPreset, crayonSubstrateReviewPreset, watercolorPreset, eraserPreset,
 } from './brush/presets.js'
 
 export {
